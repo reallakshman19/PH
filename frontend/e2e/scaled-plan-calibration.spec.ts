@@ -1,4 +1,4 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -18,7 +18,7 @@ test('Scaled Plan needs two in-area witnesses before showing a preview distance'
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'scaled-plan.pdf',mimeType:'application/pdf',buffer:Buffer.from(await src.save())});
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
   await port.getByTestId('port-page-vectors-btn').click();
@@ -83,6 +83,6 @@ test('Scaled Plan needs two in-area witnesses before showing a preview distance'
   await expect(propose).toBeDisabled();
   await expect(measure).toBeDisabled();
   await expect(c.getByTestId('plan-distance-result')).toHaveCount(0);
-  await page.getByRole('button',{name:'Return to 2D'}).click();
+  await page.getByRole('button',{name:'Back to PDF'}).click();
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });

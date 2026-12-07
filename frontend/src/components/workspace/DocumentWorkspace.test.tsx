@@ -1186,9 +1186,11 @@ describe('PageSurface gesture consistency', () => {
     });
 
     expect(screen.queryByTestId('workspace-3d-canvas-container')).toBeNull();
-    expect(screen.queryByRole('button', { name: '3D Canvas' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Canvas$/ })).toBeVisible();
+    expect(screen.queryByTestId('cad-tools-toggle-btn')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Workspace tools' }));
-    expect(screen.getByRole('button', { name: '3D Canvas' })).toBeVisible();
+    expect(screen.getByTestId('cad-tools-toggle-btn')).toBeVisible();
+    expect(screen.queryByTestId('workspace-3d-canvas-container')).not.toBeInTheDocument();
     expect(screen.queryByTestId('drawing-scale-bar')).toBeNull();
 
     await act(async () => {

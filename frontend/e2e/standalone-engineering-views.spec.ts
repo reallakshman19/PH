@@ -1,0 +1,33 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+
+test('native Canvas switches views and exports partial geometry without inventing elevation', async ({page})=>{
+  await page.setViewportSize({width:1440,height:960});
+  await page.goto('./');
+  await page.getByRole('button',{name:'New Blank Document',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'New Blank Document'});
+  await dialog.getByRole('tab',{name:'Canvas / 3D Canvas'}).click();
+  await dialog.getByRole('button',{name:'Create Canvas'}).click();
+  const workspace=page.getByRole('region',{name:'Standalone Engineering V3'});
+  await workspace.getByRole('button',{name:'line',exact:true}).click();
+  const native=workspace.getByTestId('source-cad-canvas');
+  await native.click({position:{x:60,y:70}});
+  await native.click({position:{x:155,y:110}});
+  const convert=workspace.getByRole('button',{name:'Convert selected CAD to engineering routes'});
+  await expect(convert).toBeEnabled();
+  await convert.click();
+  await expect(workspace.getByRole('status')).toHaveText('Selected native paths copied as engineering routes.');
+  await workspace.getByRole('button',{name:'3D Canvas',exact:true}).click();
+  await expect(workspace.getByLabel('V3 drawing-space preview')).toBeVisible();
+  await expect(workspace.getByRole('button',{name:'Export native 3D PDF (U3D)'})).toBeDisabled();
+  await workspace.getByText('Branches & exports',{exact:true}).click();
+  const [artifact]=await Promise.all([page.waitForEvent('download'),workspace.getByRole('button',{name:'Export partial XYZ / topology'}).click()]);
+  const result=JSON.parse(await readFile(await artifact.path(),'utf8'));
+  expect(result.rows).toHaveLength(0);
+  expect(result.missing).toHaveLength(1);
+  expect(result.partial).toHaveLength(2);
+  for(const node of result.partial) expect(node.physical).not.toHaveProperty('z');
+  await workspace.getByRole('button',{name:'2D Canvas',exact:true}).click();
+  await expect(native).toBeVisible();
+  await expect(workspace.getByTestId('source-cad-project-count')).toContainText('2 CAD edits');
+});

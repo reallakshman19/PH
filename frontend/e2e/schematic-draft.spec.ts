@@ -1,4 +1,4 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -14,7 +14,7 @@ async function createPage(page: Page) {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({ name:'nts-schematic.pdf', mimeType:'application/pdf', buffer:Buffer.from(await source.save()) });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const port = page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
   await port.getByTestId('port-page-vectors-btn').click();
@@ -61,7 +61,7 @@ test('explicit schematic markings separate crossing process and signal lines',as
   await expect(controls.getByTestId('schematic-summary')).toContainText('4 symbols');
   await controls.getByRole('button',{name:'Undo schematic action'}).click();
   await expect(controls.getByTestId('schematic-summary')).toContainText('1 process link (1 group) · 0 signal links (0 groups)');
-  await page.getByRole('button',{name:'Return to 2D'}).click();
+  await page.getByRole('button',{name:'Back to PDF'}).click();
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });
 
@@ -117,7 +117,7 @@ test('Save Project restores reviewed schematic links in an independent browser c
     });
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
     const inspector=restored.getByTestId('pdf-vector-port-panel');
-    if (!(await inspector.isVisible())) await openCanvasAndMto(restored);
+    if (!(await inspector.isVisible())) await openCanvasPdfTools(restored);
     await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     await inspector.getByTestId('port-page-vectors-btn').click();
     const reopened=restored.getByTestId('source-cad-preview');

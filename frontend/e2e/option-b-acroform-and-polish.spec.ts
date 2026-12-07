@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { engineeringTools, openEngineeringWorkspaceTools } from './fixtures/enggTools';
 import { test, expect, type Download } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
@@ -40,16 +40,17 @@ test.describe('Option B AcroForm, CAD Gating & Built-in Customization E2E', () =
     });
     await expect(page.locator('[data-page="1"]')).toBeVisible({ timeout: 15_000 });
 
-    const launcher = (await openEngineeringWorkspaceTools(page))
-      .getByRole('button', { name: '3D Canvas' });
+    const launcher = (await engineeringTools(page))
+      .getByRole('button', { name: 'Canvas', exact: true });
     const viewer = page.getByTestId('piping-3d-viewer');
     await expect(launcher).toBeVisible();
     await expect(viewer).toHaveCount(0);
     await expect(page.getByTestId('drawing-scale-bar')).toBeHidden();
     await expect(page.getByTestId('cad-drafting-toolbar')).toBeHidden();
-    await expect(page.getByTestId('cad-tools-toggle-btn')).toBeVisible();
-
-    await page.getByTestId('cad-tools-toggle-btn').click();
+    await expect(page.getByTestId('cad-tools-toggle-btn')).toHaveCount(0);
+    const draftingToggle = (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'CAD & Scale', exact: true });
+    await expect(draftingToggle).toBeVisible();
+    await draftingToggle.click();
     await expect(page.getByTestId('drawing-scale-bar')).toBeVisible();
     await expect(page.getByTestId('cad-drafting-toolbar')).toBeVisible();
     await expect(launcher).toBeVisible();
@@ -57,7 +58,7 @@ test.describe('Option B AcroForm, CAD Gating & Built-in Customization E2E', () =
 
     await launcher.click();
     await expect(viewer).toBeVisible();
-    await page.getByRole('button', { name: 'Return to 2D' }).click();
+    await page.getByRole('button', { name: 'Back to PDF' }).click();
     await expect(viewer).toHaveCount(0);
     await expect(page.getByTestId('cad-drafting-toolbar')).toBeVisible();
 

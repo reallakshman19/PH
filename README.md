@@ -62,7 +62,6 @@ domain (session, annotations, OCR, writer, review, ...). Guard scripts in
 `scripts/` (`guard-scope.mjs`, `guard-forbidden.mjs`, `guard-ratchet.mjs`)
 enforce a handful of structural rules — see `AGENT_PROTOCOL.md`.
 
-
 ## License
 
 MIT — see `LICENSE-frontend`.

@@ -1,4 +1,4 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -15,7 +15,7 @@ test('Measured Auto Join requires actual XYZ, measures the inclusive 25 mm gap, 
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name:'Browse Files' }).click()]);
   await chooser.setFiles({ name: 'review-host.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await pdf.save()) });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const takeoff = page.getByTestId('pdf-vector-port-panel');
   await takeoff.getByRole('button', { name:'Pipe Runs', exact: true }).click();
   await takeoff.getByTestId('port-page-vectors-btn').click();

@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasWorkspace } from './fixtures/enggTools';
 import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import {expect,test,type Page} from '@playwright/test';
 import {PDFDocument} from 'pdf-lib';
@@ -12,8 +12,8 @@ async function openDraft(page:Page,bytes:Buffer,name:string){
   await chooser.setFiles({name:name+'.pdf',mimeType:'application/pdf',buffer:bytes});
   const pdf=page.getByRole('region',{name:'Normal PDF'});
   await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button',{name:'PDF sources',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await regions.getByRole('button',{name:'Draw new region'}).click();
   const box=(await regions.getByTestId('source-region-page').boundingBox())!;

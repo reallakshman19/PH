@@ -1,9 +1,9 @@
+import { openEnggTools, openCanvasWorkspace, openCanvasPdfTools } from './fixtures/enggTools';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import JSZip from 'jszip';
-import { openCanvasAndMto, openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { drawSourceRectangle, expandRegionTools, openPortRegion } from './fixtures/sourceRegionSelection';
 
@@ -93,7 +93,8 @@ test('the mixed benchmark routes Canvas, real OCR, and an editable table without
   await canvasReview.getByRole('button', { name: 'Open editable Canvas' }).click();
   const editable = page.getByRole('region', { name: 'Editable Canvas', exact: true });
   await expect(editable.getByTestId('v3-engine-used')).toContainText('schematic-v3');
-  await editable.getByRole('button', { name: 'Back to PDF', exact: true }).click();
+  await page.getByRole('region', { name: 'Canvas V3 workspace', exact: true })
+    .getByRole('button', { name: 'Back to PDF', exact: true }).click();
 
   const ocrButton = tools.getByRole('button', { name: 'Region based OCR', exact: true });
   await ocrButton.click();
@@ -147,8 +148,8 @@ test('the mixed benchmark routes Canvas, real OCR, and an editable table without
     expect(await reopenedZip.file('original.pdf')!.async('nodebuffer')).toEqual(input);
     expect(JSON.parse(await reopenedZip.file('writer-elements.json')!.async('text')))
       .toContainEqual(expect.objectContaining({ type: 'tableBox', tableData: model.tableData }));
-    await (await openEngineeringWorkspaceTools(reopened)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-    await reopened.getByRole('button', { name: 'Source Regions', exact: true }).click();
+    await openCanvasWorkspace(reopened);
+    await reopened.getByRole('button', { name: 'PDF sources', exact: true }).click();
     const sourcePage = reopened.getByRole('spinbutton', { name: 'Source page' });
     await sourcePage.fill('8');
     await sourcePage.press('Enter');
@@ -160,7 +161,7 @@ test('confirmed R01 section shows exact outline radii',async({page})=>{
   await page.setViewportSize({width:1536,height:1030});
   await launch(page);
   const index=page.getByRole('textbox',{name:/Page \d+ of 8/}); await index.fill('5'); await index.press('Enter');
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
   const pane=await openPortRegion(page,port);

@@ -125,7 +125,7 @@ import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridM
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
-import { EngineeringWorkspacePane } from './EngineeringWorkspacePane';
+import { EngineeringTakeoffPane, EngineeringWorkspacePane } from './EngineeringWorkspacePane';
 import { EngineeringSplit } from './EngineeringSplit';
 import { GuidedCanvasReview, GuidedCanvasResult, GuidedCropOverlay, type GuidedCrop, type GuidedCanvasOutput } from './GuidedPdfCanvas';
 import { GuidedPdfRegionWork } from './GuidedPdfRegionWork';
@@ -330,8 +330,6 @@ export const DocumentWorkspace: React.FC = () => {
 
   const sessionGeneration = useSessionStore(getDocumentSessionGeneration);
   const is3DOpen = useCanvasPresentation((state) => state.visible && state.generation === sessionGeneration);
-  const cad3dTrigger = React.useRef<HTMLButtonElement>(null);
-  const mtoTrigger = React.useRef<HTMLButtonElement>(null);
   const engg = useEnggTools();
   const setPdfTools = engg?.setPdfTools;
   const focusPdfTool = engg?.focusTool;
@@ -345,6 +343,8 @@ export const DocumentWorkspace: React.FC = () => {
   const sourceRegionMode = useTakeoffPresentation(state =>
     state.generation===sessionGeneration ? state.sourceRegionMode : null);
   const sourceRegionRequest = sourceRegionMode ? takeoffRequest : null;
+  const [canvasVisitedGeneration,setCanvasVisitedGeneration]=React.useState<number|null>(null);
+  const [sourceOcrGeneration,setSourceOcrGeneration]=React.useState<number|null>(null);
   const [narrowPdfAt, setNarrowPdfAt] = React.useState<{ request: number; canvas: boolean } | null>(null);
   const showPdfOnNarrow = narrowPdfAt?.request === takeoffRequest && narrowPdfAt.canvas === is3DOpen;
   const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
@@ -387,8 +387,19 @@ export const DocumentWorkspace: React.FC = () => {
     if (!setPdfTools || !pdfDoc) return;
     setPdfTools({
       busy: Boolean(guidedTool),
+      openWorkspace(tool) {
+        setSourceOcrGeneration(null);
+        setNarrowPdfAt(null);
+        if(tool==='takeoff') {openTakeoffWorkspace();return;}
+        closeTakeoffWorkspace();
+        useCanvasPresentation.getState().open();
+      },
       run: (tool) => {
         if (!guidedTool) {
+          setSourceOcrGeneration(null);
+          closeTakeoffWorkspace();
+          useCanvasPresentation.getState().close();
+          setNarrowPdfAt(null);
           setGuidedPanelCollapsed(false);
           setGuided({tool,pdf:pdfDoc,owner:captureDocumentMutationOwner()});
         }
@@ -741,7 +752,7 @@ export const DocumentWorkspace: React.FC = () => {
       if(!controller.signal.aborted && isDocumentOpenIntentCurrent(openIntent)){
         setSampleGeneration(getDocumentSessionGeneration());
         setNarrowPdfAt(null);
-        openTakeoffWorkspace();
+        useCanvasPresentation.getState().open();
       }
     } catch(error) {
       if(!controller.signal.aborted&&isDocumentOpenIntentCurrent(openIntent)&&isDocumentMutationOwnerCurrent(owner)){
@@ -1614,9 +1625,10 @@ export const DocumentWorkspace: React.FC = () => {
     || ['line', 'arrow', 'perimeter-takeoff', 'shape-rect', 'shape-polygon'].includes(activeTool);
 
   const close3D = () => {
+    setSourceOcrGeneration(null);
     setNarrowPdfAt({ request: takeoffRequest, canvas: false });
     useCanvasPresentation.getState().close();
-    requestAnimationFrame(() => cad3dTrigger.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => focusPdfTool?.('canvas-workspace'));
   };
 
   const locateCadSourcePath = (preview: SourceScenePreview, pathId: string) => {
@@ -1807,8 +1819,8 @@ export const DocumentWorkspace: React.FC = () => {
           role="toolbar" aria-label="Drawing controls"
           className={`absolute left-4 z-40 flex max-w-[90%] flex-wrap items-center gap-2 ${showDraftingHud ? 'bottom-16' : 'bottom-4'}`}
         >
-          {(takeoffOpen || is3DOpen) && <button type="button" onClick={() => setNarrowPdfAt(null)}
-            className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900 @[40rem]:hidden">Show engineering pane</button>}
+          {takeoffOpen && !is3DOpen && <button type="button" onClick={() => setNarrowPdfAt(null)}
+            className="rounded border bg-white px-2 py-1 text-xs dark:bg-slate-900 @[40rem]:hidden">Show MTO Takeoff</button>}
           {showCadChrome && <>
             <DrawingScaleBar
               calibration={getPageCalibration(viewState.currentPage)}
@@ -1868,36 +1880,36 @@ export const DocumentWorkspace: React.FC = () => {
       )}
     </div>
   );
-  const engineeringPane = !is3DOpen && !takeoffOpen ? null : (
-    <EngineeringWorkspacePane is3DOpen={is3DOpen} takeoffOpen={takeoffOpen} pageNumber={viewState.currentPage} pdf={pdfDoc ?? null}
-      sourceRegionRequest={sourceRegionRequest} sourceRegionMode={sourceRegionMode} sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
-      onShowPdf={() => setNarrowPdfAt({ request: takeoffRequest, canvas: is3DOpen })} onReturnToPdf={close3D}
+  const showCanvasWorkspace = !tracingEngineering && (Boolean(guidedState?.output) || (!guidedState && (is3DOpen || sourceRegionRequest!==null)));
+  if(showCanvasWorkspace&&canvasVisitedGeneration!==sessionGeneration)setCanvasVisitedGeneration(sessionGeneration);
+  const closeEngineeringCanvas = () => {
+    closeTakeoffWorkspace();
+    close3D();
+    if(guidedState?.output)cancelGuided();
+  };
+  const takeoffPane = takeoffOpen && !is3DOpen && sourceRegionRequest===null ? (
+    <EngineeringTakeoffPane onShowPdf={()=>setNarrowPdfAt({request:takeoffRequest,canvas:false})}
+      onClose={()=>{closeTakeoffWorkspace();setNarrowPdfAt(null);requestAnimationFrame(()=>focusPdfTool?.('takeoff'));}}/>
+  ) : null;
+  const canvasPane = showCanvasWorkspace||canvasVisitedGeneration===sessionGeneration ? (
+    <EngineeringWorkspacePane key={sessionGeneration} visible={showCanvasWorkspace} pageNumber={viewState.currentPage} pdf={pdfDoc ?? null}
+      convertedDrawing={guidedState?.output&&<GuidedCanvasResult pdf={guidedState.pdf} owner={guidedState.owner} output={guidedState.output}
+        onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>}
+      sourceRegionRequest={sourceRegionRequest} sourceRegionMode={sourceRegionMode}
+      sourceRevision={`${sessionGeneration}:${documentKey}:${activeRevisionId}`} sampleTour={sampleGeneration===sessionGeneration}
       onLocateSourcePath={locateCadSourcePath}
-      onOpenSaveProject={() => { closeTakeoffWorkspace(); useEditorStore.getState().setActiveMode('write'); close3D(); }}
-      onClose={() => {
-        closeTakeoffWorkspace();
-        useCanvasPresentation.getState().close();
-        setNarrowPdfAt(null);
-        requestAnimationFrame(() => {
-          if ((sourceRegionMode === 'ocr' || sourceRegionMode === 'mto')
-            && useEditorStore.getState().activeMode === 'engg') focusPdfTool?.(sourceRegionMode);
-          else mtoTrigger.current?.focus({ preventScroll: true });
-        });
-      }} />
-  );
-  return <div className="relative flex h-full min-h-0 min-w-0 flex-col" data-guided-canvas-focus={guidedState?'':undefined}
+      onOpenSaveProject={() => { closeEngineeringCanvas(); useEditorStore.getState().setActiveMode('write'); }}
+      onOpenTakeoff={()=>{handOffGuided();setSourceOcrGeneration(null);openTakeoffWorkspace();}}
+      onOcrSidebar={()=>setSourceOcrGeneration(sessionGeneration)}
+      onClose={closeEngineeringCanvas}/>
+  ) : null;
+  return <div className="relative flex h-full min-h-0 min-w-0 flex-col" data-guided-canvas-focus={(guidedState||showCanvasWorkspace)&&sourceOcrGeneration!==sessionGeneration?'':undefined}
     onKeyDown={event=>{
       if(!guidedState||event.key!=='Escape'||event.defaultPrevented||event.target instanceof HTMLSelectElement)return;
       event.stopPropagation();cancelGuided();
     }}>
     {!guidedState && engg?.workspaceToolsHost && createPortal(
       <div role="toolbar" aria-label="Engineering workspace tools" className="flex flex-wrap items-center gap-1 pb-1 pt-0.5">
-        <button ref={cad3dTrigger} type="button" aria-label="3D Canvas"
-          onClick={() => { setNarrowPdfAt(null); useCanvasPresentation.getState().open(); }}
-          className="min-h-7 rounded border px-2 text-xs max-md:min-h-11">3D Canvas</button>
-        <button ref={mtoTrigger} type="button" aria-label="Open Canvas & MTO" aria-expanded={takeoffOpen || is3DOpen}
-          onClick={() => { setNarrowPdfAt(null); openTakeoffWorkspace(); }}
-          className="min-h-7 rounded border px-2 text-xs max-md:min-h-11">Canvas &amp; MTO</button>
         <button type="button" data-testid="cad-tools-toggle-btn" aria-pressed={cadToolsOpen}
           onClick={() => setCadToolsOpen(!cadToolsOpen)}
           className="min-h-7 rounded border px-2 text-xs max-md:min-h-11">CAD &amp; Scale</button>
@@ -1906,13 +1918,13 @@ export const DocumentWorkspace: React.FC = () => {
     )}
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className="min-h-0 min-w-0 flex-1">
-        <EngineeringSplit pdf={pdfPane} engineering={engineeringPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
-          focus={guidedState?.output ? 'canvas' : guidedState ? 'pdf' : undefined} />
+        <EngineeringSplit pdf={pdfPane} engineering={takeoffPane} showPdfOnNarrow={tracingEngineering || showPdfOnNarrow}
+          focus={showCanvasWorkspace || guidedState?.output ? 'canvas' : guidedState ? 'pdf' : undefined} />
       </div>
-      {guidedState?.output&&<div className="dedicated-canvas-workspace absolute inset-0 z-10 flex min-h-0 min-w-0" data-testid="dedicated-canvas-workspace">
-        <GuidedCanvasResult pdf={pdfDoc} owner={guidedState.owner} output={guidedState.output}
-          onBack={cancelGuided} onLocateSourcePath={locateCadSourcePath}/>
-      </div>}
+      {canvasPane&&<div hidden={!showCanvasWorkspace} inert={!showCanvasWorkspace}
+        className="dedicated-canvas-workspace absolute inset-0 z-10 flex min-h-0 min-w-0"
+        style={!showCanvasWorkspace?{display:'none'}:undefined}
+        data-testid={showCanvasWorkspace?'dedicated-canvas-workspace':undefined}>{canvasPane}</div>}
       {showGuidedDock && <GuidedEnggDock
         title={guidedTool ? pdfEnggLabels[guidedTool] : pdfEnggLabels.canvas}
         collapsed={guidedPanelCollapsed}

@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
+import { openEnggTools, openCanvasWorkspace } from './fixtures/enggTools';
 import { expect,test,type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { concatTransformationMatrix,degrees,PDFDocument,popGraphicsState,pushGraphicsState,StandardFonts } from 'pdf-lib';
@@ -18,8 +18,8 @@ async function start(page:Page,source:Buffer,profile:string,box:[number,number,n
   await picker.setFiles({name:'guided-ocr.pdf',mimeType:'application/pdf',buffer:source});
   const pdf=page.getByRole('region',{name:'Normal PDF'});
   await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button',{name:'PDF sources',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await regions.getByRole('button',{name:'Draw new region'}).click();
   const view=regions.getByTestId('source-region-page');
@@ -255,7 +255,7 @@ test('degraded scanned ruled table inserts editable OCR values and preserves sou
   await review.getByRole('button',{name:'Insert Table',exact:true}).click();
   await expect(review.getByRole('status').filter({hasText:'Table inserted into Writer'})).toBeVisible();
   await review.getByRole('button',{name:'Back to Source Regions'}).click();
-  await page.getByRole('button', { name: 'Close Canvas & MTO' }).click({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Back to PDF' }).click({ timeout: 5000 });
   await page.getByRole('tab',{name:'Write',exact:true}).click();
   const writerTable = page.locator('[data-writer-table-box-root]');
   await expect(writerTable).toBeVisible();
