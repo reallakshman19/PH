@@ -25,8 +25,10 @@ export function WorkflowPagePicker({bytes, resourceId, count, pages, onChange, s
     const controller=new AbortController();
     const resources:ThumbnailRenderResource[]=[];
     let lease:PdfDocumentLease|undefined;
-    setUrls({});setMessage('');
     void (async()=>{
+      await Promise.resolve();
+      if(controller.signal.aborted)return;
+      setUrls({});setMessage('');
       try {
         const input=bytes??(resourceId?(await loadWorkflowAsset(resourceId))?.bytes:undefined);
         if(!input) throw new Error('Source PDF not available. You can still enter page numbers.');

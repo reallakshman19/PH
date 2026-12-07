@@ -13,8 +13,10 @@ export function WorkflowImageEditor({step,donors,onBind,onChange}:{step:ImageSte
   const local=id?donors[id]?.bytes:undefined;
   useEffect(()=>{
     let live=true;let url:string|undefined;
-    setPreview('');
     void (async()=>{
+      await Promise.resolve();
+      if(!live)return;
+      setPreview('');
       try {
         const bytes=local??(id&&assetKey(id)?(await loadWorkflowAsset(id))?.bytes:undefined);
         if(!live||!bytes)return;

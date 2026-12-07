@@ -16,7 +16,7 @@ export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onCh
   const [preview,setPreview]=useState<Preview>();
   const [message,setMessage]=useState('');
   const [drag,setDrag]=useState<{start:ViewPoint;end:ViewPoint}>();
-  const origin=useRef<ViewPoint>();
+  const origin=useRef<ViewPoint|undefined>(undefined);
   const pageNumber=Math.max(1,Math.min(page,count));
   const pointOnly=step.op==='draw_text_on_pages';
   useEffect(()=>{
@@ -24,8 +24,10 @@ export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onCh
     const controller=new AbortController();
     let resource:ThumbnailRenderResource|undefined;
     let lease:PdfDocumentLease|undefined;
-    setPreview(undefined);setMessage('');
     void (async()=>{
+      await Promise.resolve();
+      if(controller.signal.aborted)return;
+      setPreview(undefined);setMessage('');
       try{
         lease=await PdfRendererAdapter.acquireDocument(bytes);
         if(controller.signal.aborted)return;
@@ -37,7 +39,7 @@ export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onCh
       }catch(error){if(!controller.signal.aborted)setMessage('Preview unavailable; numeric placement remains available. '+String(error));}
       finally{await lease?.release();}
     })();
-    return()=>{controller.abort();resource?.dispose();origin.current=undefined;setDrag(undefined);};
+    return()=>{controller.abort();resource?.dispose();origin.current=undefined;};
   },[open,bytes,count,pageNumber]);
   function point(event:PointerEvent<HTMLDivElement>):ViewPoint {
     const rect=event.currentTarget.getBoundingClientRect();
@@ -50,7 +52,8 @@ export function WorkflowPlacementEditor({step,onChange}:{step:PlacementStep;onCh
     const result=capturePlacement(preview.viewport,preview.pageHeight,start,point(event),pointOnly);
     if(!pointOnly&&((result.width??0)<1||(result.height??0)<1)){setMessage('Drag a rectangle or enter numeric dimensions.');return;}
     setMessage('');
-    const rounded=Object.fromEntries(Object.entries(result).map(([key,value])=>[key,Math.round(value*100)/100])) as PdfPlacement;
+    const round=(value:number)=>Math.round(value*100)/100;
+    const rounded:PdfPlacement={x:round(result.x),y:round(result.y),...(result.width!==undefined?{width:round(result.width)}:{}),...(result.height!==undefined?{height:round(result.height)}:{})};
     onChange(pointOnly?{x:rounded.x,y:rounded.y,align:'left'}:{...rounded});
   }
   const geometry:PdfPlacement={x:step.x,y:step.y,...('width'in step?{width:step.width,height:step.height}:{})};
