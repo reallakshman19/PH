@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { WorkflowWorkerScheduler } from './workflowWorkerScheduler';
+import { WorkflowWorkerScheduler } from '@/core/execution/workflowWorkerScheduler';
 import { inspectMacroRecipeBudget } from '../resourceBudget';
 
 describe('workflow worker dispatch', () => {

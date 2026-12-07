@@ -1,7 +1,7 @@
 import {createDefaultTesseractRecognizer,createDefaultTesseractWorker,createTesseractJsEngine,type TesseractWorkerFactory,type TesseractWorkerLike} from './tesseractJsEngine';
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
 import {createOcrEngineRegistry} from './ocrEngineRegistry';
-import {workflowWorkerScheduler} from '@/core/macro/workers/workflowWorkerScheduler';
+import {workflowWorkerScheduler} from '@/core/execution/workflowWorkerScheduler';
 
 /** One serial worker per workflow. Language changes, failures and cancellation
  * retire the worker; independent jobs never share mutable Tesseract parameters. */

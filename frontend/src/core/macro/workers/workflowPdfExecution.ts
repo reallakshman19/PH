@@ -6,7 +6,7 @@ import type {RetainedWorkflowPdfSession} from './retainedPdfSession';
 import type {MacroExecutionContext,MacroRecipe} from '../types';
 import type {PdfMutationCommitResult} from '@/core/pdf-mutation/types';
 import {getMacroExecutionBudget,MacroResourceLimitError} from '../resourceBudget';
-import {workflowWorkerScheduler} from './workflowWorkerScheduler';
+import {workflowWorkerScheduler} from '@/core/execution/workflowWorkerScheduler';
 
 type Mode=NonNullable<MacroRecipe['pdfMutationMode']>;
 type Recovery=NonNullable<MacroRecipe['pdfWorkerRecovery']>;

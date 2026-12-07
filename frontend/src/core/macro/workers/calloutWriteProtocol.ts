@@ -17,8 +17,12 @@ export type WorkflowPdfOperation=(
  | {kind:'annotations';annotations:import('@/core/annotations/types').PdfAnnotation[]}
  | {kind:'header-footer';pages:readonly import('@/core/pdf-mutation/types').PdfMutationHeaderFooterPage[];resources:Readonly<Record<string,Uint8Array>>}
  | {kind:'mask';options:Omit<Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1],'signal'>}) & {checkpointMode?:'full'|'incremental'};
-export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkflowPdfOperation};
-export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;pageCount:number;detached:boolean;warnings?:string[]}|{id:number;error:string;errorName?:string};
+export type DonorResource = { id:number; bytes:Uint8Array };
+export type WorkerPdfOperation = WorkflowPdfOperation | (
+  ({kind:'insert';at:number;donorId:number}|{kind:'replace';at:number;donorId:number;donorPage:number}|{kind:'append';donorIds:number[]}) & {checkpointMode?:'full'|'incremental'}
+);
+export type CalloutWriteRequest={id:number;source?:Uint8Array;sourceId:number;operation:WorkerPdfOperation;donorResources?:DonorResource[]};
+export type CalloutWriteResponse={id:number;bytes:Uint8Array;append:boolean;pageCount:number;detached:boolean;warnings?:string[];retainedDonorIds?:number[]}|{id:number;error:string;errorName?:string};
 export function exactPrefix(source:Uint8Array,result:Uint8Array):boolean{
   if(result.length<source.length)return false;
   for(let i=0;i<source.length;i++)if(source[i]!==result[i])return false;
