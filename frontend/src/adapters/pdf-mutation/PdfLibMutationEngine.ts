@@ -1,4 +1,5 @@
 import { refreshGeneratedPdfContentStreams } from '@/core/pdf/refreshGeneratedPdfContentStreams';
+import { duplicateCheckpointObjectsPerTick } from '@/core/pdf/pdfMutationSaveCadence';
 import { planExistingFormTextEdit } from '@/adapters/pdf-text/PdfLibExistingTextForms';
 import {
   isOperationCancelledError,
@@ -837,7 +838,10 @@ export class PdfLibMutationSession implements PdfMutationSession {
     return cached?.originalBytes===source?cached:captureIncrementalPdfBaseline(this.document,this.lib,source);
   }
 
-  async checkpoint(baseline?:IncrementalPdfBaseline|null): Promise<PdfMutationCommitResult> {
+  async checkpoint(
+    baseline?: IncrementalPdfBaseline | null,
+    options?: { duplicateSourceBytes?: number },
+  ): Promise<PdfMutationCommitResult> {
     this.assertOpen('checkpoint mutation session');
     refreshGeneratedPdfContentStreams(this.document, this.lib);
     this.nextIncrementalBaseline=undefined;
@@ -849,8 +853,12 @@ export class PdfLibMutationSession implements PdfMutationSession {
       }catch{throwIfAborted(this.signal,'recover full mutation checkpoint');}
     }
 
+    const objectsPerTick = duplicateCheckpointObjectsPerTick(this.document, this.lib, options?.duplicateSourceBytes);
     const bytes = await raceWithAbort(
-      this.document.save(this.preserveFieldAppearances ? { updateFieldAppearances: false } : undefined),
+      this.document.save({
+        ...(this.preserveFieldAppearances ? { updateFieldAppearances: false } : {}),
+        ...(objectsPerTick === undefined ? {} : { objectsPerTick }),
+      }),
       this.signal,
       'commit PDF mutation session',
     );

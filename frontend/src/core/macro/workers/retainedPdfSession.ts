@@ -65,7 +65,9 @@ export class RetainedWorkflowPdfSession{
           }break;
           case 'header-footer':warnings=(await session.applyHeaderFooter(operation.pages,operation.resources)).warnings;break;
         }
-        result=await session.checkpoint(baseline);
+        result=operation.kind==='duplicate'
+          ? await session.checkpoint(baseline,{duplicateSourceBytes:source.byteLength})
+          : await session.checkpoint(baseline);
       }
       if(this.closed)throw Error('PDF workflow session closed during mutation.');
       this.revision=result.bytes;return {...result,rotationBases,warnings:[...(warnings??[]),...session.takeDependencyWarnings()]};
