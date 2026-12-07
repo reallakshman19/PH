@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { NormalizePageSizeDialog } from './NormalizePageSizeDialog';
 
 describe('NormalizePageSizeDialog', () => {
-  it('renders with A4 preset and fit strategy by default', () => {
+  it('defaults to A4 and keeps the original drawing scale', () => {
     render(
       <NormalizePageSizeDialog
         isOpen={true}
@@ -16,13 +16,13 @@ describe('NormalizePageSizeDialog', () => {
       />,
     );
 
-    expect(screen.getByText('Normalize Page Dimensions')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Resize pages' })).toBeInTheDocument();
     expect(screen.getByTestId('preset-A4')).toHaveClass('border-blue-600');
-    expect(screen.getByTestId('strategy-fit')).toHaveClass('border-blue-600');
-    expect(screen.getByRole('button', { name: 'Normalize Dimensions' })).toBeEnabled();
+    expect(screen.getByTestId('strategy-center')).toHaveClass('border-blue-600');
+    expect(screen.getByRole('button', { name: 'Apply resize' })).toBeEnabled();
   });
 
-  it('submits with default A4 fit options for all pages', () => {
+  it('submits original-scale A4 for the current page and closes after success', async () => {
     const handleConfirm = vi.fn();
     const handleClose = vi.fn();
 
@@ -41,12 +41,12 @@ describe('NormalizePageSizeDialog', () => {
 
     expect(handleConfirm).toHaveBeenCalledWith({
       preset: 'A4',
-      strategy: 'fit',
+      strategy: 'center',
       orientation: 'preserve',
-      pageIndices: undefined,
+      pageIndices: [0],
       customDimensions: undefined,
     });
-    expect(handleClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(handleClose).toHaveBeenCalledTimes(1));
   });
 
   it('allows selecting Letter preset, center strategy, and custom page range', () => {
@@ -106,9 +106,9 @@ describe('NormalizePageSizeDialog', () => {
 
     expect(handleConfirm).toHaveBeenCalledWith({
       preset: 'Custom',
-      strategy: 'fit',
+      strategy: 'center',
       orientation: 'preserve',
-      pageIndices: undefined,
+      pageIndices: [0],
       customDimensions: { width: 500, height: 700 },
     });
   });
