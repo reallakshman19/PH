@@ -59,7 +59,8 @@ export function changedEngineeringRegions(archive:EngineeringProjectArchive):Reg
   return archive.regions.filter(row=>!isEngineeringRegionPersisted(archive.documentId,row.key,row.document));
 }
 export class EngineeringRegionConflict extends Error{
-  constructor(readonly count:number){super(count+' Canvas region edit(s) retained as alternate local recovery copies.');this.name='EngineeringRegionConflict';}
+  readonly count:number;
+  constructor(count:number){super(count+' Canvas region edit(s) retained as alternate local recovery copies.');this.name='EngineeringRegionConflict';this.count=count;}
 }
 export async function countEngineeringRegionConflicts(documentId:string):Promise<number>{
   const db=await open();

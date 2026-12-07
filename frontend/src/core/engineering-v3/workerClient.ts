@@ -11,8 +11,13 @@ type IdleWorker={worker:Worker;timer:ReturnType<typeof setTimeout>};
  * An aborted or broken worker is never handed to another region. */
 export class ReconstructionWorkerPool{
   private idle:IdleWorker[]=[];
-  constructor(private readonly factory:Factory,private readonly recover:Recovery,
-    private readonly idleMs=10_000,private readonly maxIdle=2){}
+  private readonly factory:Factory;
+  private readonly recover:Recovery;
+  private readonly idleMs:number;
+  private readonly maxIdle:number;
+  constructor(factory:Factory,recover:Recovery,idleMs=10_000,maxIdle=2){
+    this.factory=factory;this.recover=recover;this.idleMs=idleMs;this.maxIdle=maxIdle;
+  }
   private discard(worker:Worker){
     worker.onmessage=null;worker.onerror=null;worker.onmessageerror=null;
     worker.terminate();

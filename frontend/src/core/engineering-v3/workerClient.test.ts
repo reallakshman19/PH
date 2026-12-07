@@ -4,7 +4,7 @@ import type {ReconstructionRequest} from './worker';
 import type {RegionResult} from './contracts';
 
 const request={} as ReconstructionRequest;
-const result={notes:['result']} as RegionResult;
+const result={notes:['result']} as unknown as RegionResult;
 class TestWorker{
   onmessage:Worker['onmessage']=null;
   onerror:Worker['onerror']=null;
