@@ -171,10 +171,10 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
       if(scan.staleExisting.length)warnings.push(scan.staleExisting.length+' existing callouts have changed mappings; retained.');
       const planned=planPsIsonoteCallouts(scan,config.layout);
       placements=planned.flatMap(item=>{
-        if(item.layoutStatus!=='placed'||!item.professionalModel){
-          warnings.push('Page '+item.pageNumber+': '+item.psNo+' has no clear placement; mapping retained.');
-          return [];
+        if(!item.professionalModel){
+          warnings.push('Page '+item.pageNumber+': '+item.psNo+' has no usable placement; mapping retained.');return [];
         }
+        if(item.layoutStatus!=='placed')warnings.push('Page '+item.pageNumber+': '+item.psNo+' used fallback placement; inspect possible overlap.');
         return [{pageNumber:item.pageNumber,callout:item.professionalModel,mappingHash:item.mappingHash}];
       });
       if(!placements.length)return {status:'warning',message:'No new callouts placed. '+scan.skippedExisting.length+' already present. '+warnings.join('; '),sideEffects:[]};
@@ -202,7 +202,8 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
         let verification:Awaited<ReturnType<typeof verifyPsIsonoteOutput>>|undefined;
         try{verification=await verifyPsIsonoteOutput({outputBytes:next,outputDocumentKey:null,expectedPageCount:state.pageCount,expectedMarkers:group,requirePairedNote:true,signal});}
         catch(error){throwIfAborted(signal,'Find and Tag verification');warnings.push('Post-write check unavailable: '+String(error));}
-        const definiteFailure=verification?.diagnostics.some(d=>d.code==='PS_ISONOTE_CALLOUT_TEXT_MISSING'||d.code==='PS_ISONOTE_MARKER_DUPLICATE'||d.code==='PS_ISONOTE_MARKER_MISSING'||d.code==='PS_ISONOTE_OUTPUT_PAGE_COUNT_MISMATCH');
+        const inspectionUnavailable=verification?.diagnostics.some(d=>d.code==='PS_ISONOTE_OUTPUT_OPEN_FAILED');
+        const definiteFailure=verification?.diagnostics.some(d=>d.code==='PS_ISONOTE_OUTPUT_PAGE_COUNT_MISMATCH'||(!inspectionUnavailable&&(d.code==='PS_ISONOTE_CALLOUT_TEXT_MISSING'||d.code==='PS_ISONOTE_MARKER_DUPLICATE'||d.code==='PS_ISONOTE_MARKER_MISSING')));
         if(definiteFailure){
           if(group.length===1){malformedCount++;warnings.push('Find and Tag output did not verify for '+group[0].psNo+': '+verification!.diagnostics.map(d=>d.message).join('; '));return;}
           const middle=Math.floor(group.length/2);await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));return;

@@ -40,7 +40,12 @@ export async function exportWorkflowPackage(recipe:MacroRecipe,explicit:Record<s
   }
   entries['manifest.json']=encode({version:1,members} satisfies Manifest);
   const archive=new JSZip();
-  for(const [name,bytes] of Object.entries(entries))archive.file(name,bytes,{createFolders:false,compression:'STORE'});
+  for(const [name,bytes] of Object.entries(entries)){
+    // TextEncoder, workers and browser file sources can supply typed arrays
+    // from a different realm. JSZip uses instanceof for binary detection.
+    const local=bytes instanceof Uint8Array?bytes:Uint8Array.from(bytes);
+    archive.file(name,local,{binary:true,createFolders:false,compression:'STORE'});
+  }
   return {bytes:await archive.generateAsync({type:'uint8array',compression:'STORE'}),warnings};
 }
 export async function importWorkflowPackage(bytes:Uint8Array){

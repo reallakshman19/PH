@@ -41,7 +41,7 @@ describe('macro cooperative cancellation', () => {
       ...context,
       options: { abortSignal: controller.signal },
     });
-    await Promise.resolve();
+    await vi.waitFor(()=>expect(typeof resolveRotate).toBe('function'));
     controller.abort('cancelled by user');
 
     const result = await pending;
@@ -55,6 +55,12 @@ describe('macro cooperative cancellation', () => {
     resolveRotate(new Uint8Array([9, 9, 9]));
     await Promise.resolve();
     expect(Array.from(result.finalBytes)).toEqual([1, 2, 3]);
+  });
+
+  it('honors cancellation before the PDF adapter starts',async()=>{
+    pdfMocks.rotatePages.mockClear();const controller=new AbortController();controller.abort('cancel before start');
+    const result=await executeMacroRecipe(recipe,{...context,options:{abortSignal:controller.signal}});
+    expect(result.status).toBe('cancelled');expect(result.finalBytes).toEqual(context.workingBytes);expect(pdfMocks.rotatePages).not.toHaveBeenCalled();
   });
 
   it('reports deadline expiry separately from ordinary failure', async () => {

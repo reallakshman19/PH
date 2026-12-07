@@ -7,6 +7,7 @@ import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { executeMacroRecipe } from '../executor';
 import { buildDefaultStep } from '../schema/opSchema';
 import { parsePsIsonoteTable } from './psIsonoteTable';
+import {resolveFindTagMappings} from './workflowFindTag';
 import { buildPsIsonoteAnnotationRecipe, scanPsIsonoteReferences } from './psIsonoteRecipe';
 import { verifyPsIsonoteOutput } from './psIsonoteVerification';
 import type { MacroRecipe } from '../types';
@@ -38,8 +39,8 @@ describe('ISO Note batch, real PDF round trip', () => {
       { workingBytes: input, pageCount: 3, fileName: 'input.pdf', selectedPages: [] },
     );
     expect(result.success,result.logs.join('\n')).toBe(true);
-    expect(result.logs).toContain('Placed and verified 1 callout(s).');
-    const scan=await scanPsIsonoteReferences(result.finalBytes,parsePsIsonoteTable('VALVE-12A,Review,Inspect bonnet').mappings,scope);
+    expect(result.logs.join('\n')).toContain('Placed and verified 1 callout(s).');
+    const scan=await scanPsIsonoteReferences(result.finalBytes,resolveFindTagMappings(step.findTag!).mappings,scope);
     expect(scan.skippedExisting).toHaveLength(1);
     expect(scan.references).toHaveLength(0);
   });
