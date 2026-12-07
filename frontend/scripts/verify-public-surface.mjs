@@ -33,4 +33,4 @@ function inspect(dir) {
 
 inspect(dist);
 if (failures.length) throw new Error(failures.join('\n'));
-console.log('Verified fresh public DocSpace output: ' + files + ' files at ' + mount);
+console.log('Verified fresh public DocPlane output: ' + files + ' files at ' + mount);

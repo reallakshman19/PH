@@ -120,7 +120,7 @@ export function exportNativeDxf(input: readonly NativePathEntity[], region: Scen
   }
   const pairs: Pair[] = [
     [0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1015'], [9, '$INSUNITS'], [70, 0],
-    [999, 'DocSpace Native CAD: 1 unit = 1 source sheet point, not a calibrated physical dimension.'],
+    [999, 'DocPlane Native CAD: 1 unit = 1 source sheet point, not a calibrated physical dimension.'],
     [0, 'ENDSEC'], [0, 'SECTION'], [2, 'TABLES'],
     [0, 'TABLE'], [2, 'LAYER'], [5, '10'], [100, 'AcDbSymbolTable'], [70, names.size],
   ];
