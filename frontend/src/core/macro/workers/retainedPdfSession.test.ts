@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe,it,expect,vi} from 'vitest';
-import {PDFDocument,PDFName,PDFDict,PDFString,PDFArray} from 'pdf-lib';
+import {PDFDocument,PDFName,PDFDict,PDFString,PDFArray,PDFRawStream,decodePDFRawStream} from 'pdf-lib';
 import {executeMacroRecipe} from '../executor';
 import type {MacroRecipe} from '../types';
 import {PdfLibMutationEngine} from '@/adapters/pdf-mutation/PdfLibMutationEngine';
@@ -10,6 +10,41 @@ import {capturePageLabels} from '@/adapters/pdf-mutation/nativePageDependencies'
 import {pdfLib} from '@/core/pdf/lazyPdfLib';
 
 describe('retained native PDF session',()=>{
+
+  it.each(['incremental', 'full'] as const)('reopens every appended same-page edit after successive %s checkpoints', async (mode) => {
+    const doc = await PDFDocument.create();
+    doc.addPage([300, 400]).drawText('ORIGINAL BASE', { x: 30, y: 35 });
+    const source = await doc.save();
+    const session = new RetainedWorkflowPdfSession();
+    const textOnPage = async (bytes: Uint8Array) => {
+      const reopened = await PDFDocument.load(bytes);
+      const content = reopened.getPage(0).node.lookup(PDFName.of('Contents'), PDFArray);
+      const streams = Array.from({ length: content.size() }, (_, index) => content.lookup(index, PDFRawStream));
+      return streams.map((stream) => new TextDecoder().decode(decodePDFRawStream(stream).decode())).join('\n');
+    };
+    const encoded = (text: string) => Buffer.from(text, 'ascii').toString('hex').toUpperCase();
+    try {
+      const notes = ['FIRST RETAINED', 'SECOND RETAINED', 'THIRD RETAINED'];
+      let bytes = source;
+      for (const [index, text] of notes.entries()) {
+        const next = await session.execute(bytes, {
+          kind: 'text', checkpointMode: mode,
+          options: { pages: [0], text, x: 30, y: 75 + index * 20, fontSize: 12, color: '#000000', opacity: 1, align: 'left',
+            fileName: 'source.pdf', now: new Date(0), enablePageNumberToken: false, enableFileNameToken: false, enableDateToken: false },
+        });
+        if (mode === 'incremental') expect(exactPrefix(bytes, next.bytes)).toBe(true);
+        const output = await textOnPage(next.bytes);
+        for (const note of ['ORIGINAL BASE', ...notes.slice(0, index + 1)]) {
+          expect(output.split(encoded(note)).length - 1).toBe(1);
+        }
+        for (const nextNote of notes.slice(index + 1)) expect(output).not.toContain(encoded(nextNote));
+        bytes = next.bytes;
+      }
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('does not report an intentional full structural checkpoint as incremental fallback',async()=>{
     const doc=await PDFDocument.create();doc.addPage([300,400]);doc.addPage([500,600]);const source=await doc.save();
     const recipe:MacroRecipe={id:'structural',name:'Structural group',pdfMutationMode:'main',pdfCheckpointMode:'incremental',steps:[{op:'select_pages',selector:{mode:'list',pages:[1]}},{op:'duplicate_pages',selector:{mode:'selected'}}]};

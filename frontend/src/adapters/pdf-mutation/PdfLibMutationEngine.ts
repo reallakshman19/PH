@@ -1,3 +1,4 @@
+import { refreshGeneratedPdfContentStreams } from '@/core/pdf/refreshGeneratedPdfContentStreams';
 import { planExistingFormTextEdit } from '@/adapters/pdf-text/PdfLibExistingTextForms';
 import {
   isOperationCancelledError,
@@ -838,6 +839,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
 
   async checkpoint(baseline?:IncrementalPdfBaseline|null): Promise<PdfMutationCommitResult> {
     this.assertOpen('checkpoint mutation session');
+    refreshGeneratedPdfContentStreams(this.document, this.lib);
     this.nextIncrementalBaseline=undefined;
     if(baseline){
       try{

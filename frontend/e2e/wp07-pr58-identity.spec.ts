@@ -1278,7 +1278,9 @@ test('Find and Tag workflow annotates both native and raster tags on a mixed she
   const builder=page.locator('[data-macro-builder="true"]');
   await builder.getByTestId('macro-builder-run').click();
   await expect(builder.getByRole('status').filter({hasText:/Workflow completed with warnings|Workflow complete/})).toBeVisible({timeout:120_000});
-  process.stdout.write('WORKFLOW_MIXED_OCR_RESULT '+JSON.stringify(await builder.innerText())+'\n');
+  const details=builder.locator('details').filter({hasText:'Run details'});
+  await details.locator('summary').click();
+  process.stdout.write('WORKFLOW_MIXED_OCR_RESULT '+JSON.stringify(await details.innerText())+'\n');
   await builder.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('tab',{name:'File'}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.locator('button:has(svg.lucide-save.w-4)').click()]);
@@ -1288,7 +1290,7 @@ test('Find and Tag workflow annotates both native and raster tags on a mixed she
     expect(out.numPages).toBe(2);
     const items=(await (await out.getPage(1)).getTextContent()).items;
     const text=items.map(item=>'str' in item?item.str:'').join(' ').replace(/\s+/g,' ');
-    expect(text).toContain('Inspect native valve');expect(text).toContain('Inspect scanned actuator');
+    expect(text.split('Inspect native valve')).toHaveLength(2); expect(text.split('Inspect scanned actuator')).toHaveLength(2);
     const secondText=(await (await out.getPage(2)).getTextContent()).items.map(item=>'str' in item?item.str:'').join(' ').replace(/\s+/g,' ');
     expect(secondText).toContain('Inspect native valve');expect(secondText).not.toContain('Inspect scanned actuator');
   }finally{await out.destroy();}
