@@ -17,6 +17,7 @@ import {
   normalizeOcrPageAnchoredState,
 } from '../ocr/ocrPageAnchor';
 import { recomputeOcrDerivedState, useOcrStore } from '../ocr/ocrStore';
+import {bindEngineeringRevision,useEngineeringStore} from '../engineering-workspace/store';
 import { useHistoryStore } from './store';
 import { retainVolatileHistoryManifest, hasVolatileHistory, publishHistoryJournalManifest, persistVolatileHistoryManifest, HistoryPublicationConflict } from './journal/registry';
 import { warn } from '@/core/logger/service';
@@ -194,6 +195,7 @@ function restoreHistoryState(
     );
   }
 
+  if(state.engineering!==undefined)bindEngineeringRevision(state.engineering,pdf.bytes);
   documentBus.emit({ type: 'DOCUMENT_REPLACED' });
 }
 
@@ -204,6 +206,7 @@ function captureHistoryRestoreSnapshot() {
     annotations: useAnnotationStore.getState(),
     writer: useWriterV2Store.getState(),
     ocr: useOcrStore.getState(),
+    engineering:useEngineeringStore.getState(),
     history: {
       baseTransactionId:history.baseTransactionId??null,
       undoStack: [...history.undoStack],
@@ -228,13 +231,15 @@ function restoreHistoryRestoreSnapshot(
       &&annotations.annotations===snapshot.annotations.annotations&&annotations.nativeDeletionTombstones===snapshot.annotations.nativeDeletionTombstones
       &&annotations.pageCalibrations===snapshot.annotations.pageCalibrations&&writer.elements===snapshot.writer.elements
       &&writer.assetRecords===snapshot.writer.assetRecords&&writer.documentMeta===snapshot.writer.documentMeta
-      &&ocr.result===snapshot.ocr.result&&ocr.corrections===snapshot.ocr.corrections&&ocr.regions===snapshot.ocr.regions;
+      &&ocr.result===snapshot.ocr.result&&ocr.corrections===snapshot.ocr.corrections&&ocr.regions===snapshot.ocr.regions
+      &&useEngineeringStore.getState().current===snapshot.engineering.current&&useEngineeringStore.getState().bytes===snapshot.engineering.bytes;
   };
   const models=()=>{
     restore('session',()=>useSessionStore.setState(snapshot.session));
     restore('annotations',()=>useAnnotationStore.setState(snapshot.annotations));
     restore('Writer',()=>useWriterV2Store.setState(snapshot.writer));
     restore('OCR',()=>useOcrStore.setState(snapshot.ocr));
+    restore('Engineering',()=>useEngineeringStore.setState(snapshot.engineering));
     return matching();
   };
   if(!(models()||models()))throw new Error('History navigation rollback incomplete; working models retained.');

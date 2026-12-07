@@ -42,6 +42,8 @@ export interface HistoryState {
   nativeDeletionTombstones?: NativeDeletionTombstone[];
   writer?: WriterHistoryState;
   ocr?: OcrPageAnchoredState;
+  /** Null explicitly restores a revision without engineering objects. */
+  engineering?:import('@/core/engineering-workspace/projectCodec').EngineeringData|null;
 }
 
 export interface Transaction {

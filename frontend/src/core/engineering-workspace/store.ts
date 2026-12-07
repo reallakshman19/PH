@@ -62,6 +62,11 @@ export function noteEngineeringProjectZipHandoff(
   useEngineeringStore.setState({zipSnapshot:snapshot??EMPTY});
 }
 
+/** Install the exact revision-bound engineering snapshot, including an empty after-state. */
+export function bindEngineeringRevision(data:EngineeringData|null,bytes:Uint8Array|null){
+  useEngineeringStore.setState({generation:getDocumentSessionGeneration(),bytes,current:data??EMPTY,previous:[],zipSnapshot:EMPTY,traceOwner:null});
+}
+
 export function restoreEngineeringProject(project?:EngineeringProjectV1) {
   const current=project ? { objects:project.objects, calibrations:project.calibrations,
     ...(project.regions?.length ? {regions:project.regions} : {}),

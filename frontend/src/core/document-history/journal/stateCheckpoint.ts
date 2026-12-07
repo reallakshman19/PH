@@ -28,6 +28,7 @@ export interface HistoryStateCheckpointPayloadV2 {
   pageCalibrations?: HistoryState['pageCalibrations'];
   writer: WriterHistoryState;
   ocr: OcrPageAnchoredState;
+  engineering?:HistoryState['engineering'];
 }
 
 export type HistoryStateCheckpointPayload =
@@ -45,11 +46,11 @@ const FORBIDDEN_RECOVERY_BACKING_KEYS = [
 
 /** Build the structured checkpoint from an immutable revision-bound model,
  * never from PDF bytes. This projection is also the worker message contract. */
-export type HistoryCheckpointInput = Pick<HistoryState,'documentKey'|'writer'|'ocr'|'pageCount'|'pageGraph'|'selectedPageIds'|'selectedPages'|'currentPageId'|'currentPage'|'annotations'|'pageCalibrations'>;
+export type HistoryCheckpointInput = Pick<HistoryState,'documentKey'|'writer'|'ocr'|'pageCount'|'pageGraph'|'selectedPageIds'|'selectedPages'|'currentPageId'|'currentPage'|'annotations'|'pageCalibrations'|'engineering'>;
 export function projectHistoryCheckpointInput(input:HistoryState):HistoryCheckpointInput{
   return {documentKey:input.documentKey,writer:input.writer,ocr:input.ocr,pageCount:input.pageCount,pageGraph:input.pageGraph,
     selectedPageIds:input.selectedPageIds,selectedPages:input.selectedPages,currentPageId:input.currentPageId,currentPage:input.currentPage,
-    annotations:input.annotations,pageCalibrations:input.pageCalibrations};
+    annotations:input.annotations,pageCalibrations:input.pageCalibrations,engineering:input.engineering};
 }
 export function createHistoryStateCheckpointPayload(
   input: HistoryState|HistoryCheckpointInput,
@@ -85,6 +86,7 @@ export function createHistoryStateCheckpointPayload(
     // unsupported values; normalize only ordinary object property absence.
     annotations: omitUndefinedObjectProperties(input.annotations) as PdfAnnotation[],
     ...(input.pageCalibrations ? { pageCalibrations: input.pageCalibrations } : {}),
+    ...(input.engineering!==undefined?{engineering:omitUndefinedObjectProperties(input.engineering) as HistoryState['engineering']}:{}),
     writer: omitUndefinedObjectProperties(input.writer) as WriterHistoryState,
     ocr: omitUndefinedObjectProperties(
       input.ocr,

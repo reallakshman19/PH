@@ -1,6 +1,7 @@
 import {transformOcrPageResult,transformRectForRotation} from '@/core/ocr/ocrPageAnchor';
 import {detachChartLocations} from '@/core/chart/chartCodec';
 import {createOcrProjectPayload} from '@/core/ocr/ocrProjectCodec';
+import {rotateEngineeringData} from '@/core/engineering-workspace/revisionGeometry';
 import {remapWorkflowProject,type WorkflowProjectDependencies} from './workflowProjectDependencies';
 
 export type WorkflowRotation={pageIndex:number;angle:90|180|270;width:number;height:number};
@@ -31,9 +32,10 @@ export function rotateWorkflowProject(project:WorkflowProjectDependencies,rotati
   const affected=engineering?.objects.some(item=>byPage.has(item.pageNumber-1))||engineering?.regions?.some(item=>byPage.has(item.pageNumber-1))||Object.keys(engineering?.calibrations??{}).some(key=>byPage.has(Number(key)-1))||archive?.regions.some(row=>byPage.has(row.document.base.acquired.input.region.pageNumber-1));
   // Legacy engineering and V3 contain display-space and cross-region evidence.
   // Do not attach old coordinates to a changed view; original recovery remains.
-  const mapped=affected?remapWorkflowProject({...project,ocrProject:undefined},index=>byPage.has(index)?undefined:index):project;
+  const mapped=affected?remapWorkflowProject({...project,ocrProject:undefined,engineering:undefined},index=>byPage.has(index)?undefined:index):project;
   const warnings=[...(mapped?.warnings??[])];
-  if(affected)warnings.push('Rotated engineering source geometry remains in the original editable project; cross-region geometry requires reconciliation.');
+  const rotatedEngineering=engineering?rotateEngineeringData(engineering,rotations,warnings):undefined;
+  if(archive?.regions.some(row=>byPage.has(row.document.base.acquired.input.region.pageNumber-1)))warnings.push('Rotated Canvas V3 route evidence remains in the original editable project; cross-region geometry requires reconciliation.');
   if(original&&ocrProject&&original.writerInsertionQueue.candidates.length!==ocrProject.writerInsertionQueue.candidates.length)warnings.push('Rotated OCR insertion drafts remain in the original editable project.');
-  return {...project,engineering:mapped?.engineering,engineeringV3:mapped?.engineeringV3,ocrProject,warnings:[...new Set(warnings)]};
+  return {...project,engineering:rotatedEngineering,engineeringV3:mapped?.engineeringV3,ocrProject,warnings:[...new Set(warnings)]};
 }

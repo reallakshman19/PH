@@ -65,7 +65,7 @@ export function remapWorkflowProject(project:WorkflowProjectDependencies|undefin
     const regions=engineering.regions?.flatMap(region=>{const index=indexFor(region.pageNumber-1);return index===undefined?[]:[{...region,pageNumber:index+1,pageId:undefined}];});
     const regionIds=new Set(regions?.map(region=>region.id));
     mappedEngineering={
-      objects:engineering.objects.flatMap(item=>{const index=indexFor(item.pageNumber-1);return index===undefined?[]:[{...item,pageNumber:index+1}];}),
+      objects:engineering.objects.flatMap(item=>{const index=indexFor(item.pageNumber-1);return index===undefined?[]:[{...item,pageNumber:index+1,pageId:undefined}];}),
       calibrations:Object.fromEntries(Object.entries(engineering.calibrations).flatMap(([page,calibration])=>{const index=indexFor(Number(page)-1);return index===undefined?[]:[[index+1,calibration]];})),
       regions,recognitionGroups:engineering.recognitionGroups?.filter(group=>group.primaryRegionIds.every(id=>regionIds.has(id))&&group.relatedRegions.every(relation=>regionIds.has(relation.regionId))),
     };
