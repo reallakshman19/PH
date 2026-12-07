@@ -112,6 +112,7 @@ describe('MacroGenerateDocumentPanel', () => {
 
     await waitFor(() => {
       expect(onOutputsProduced).toHaveBeenCalledWith([
+        expect.objectContaining({bytes: new Uint8Array([9])}),
         expect.objectContaining({
           name: 'generated-report.pdf',
         }),

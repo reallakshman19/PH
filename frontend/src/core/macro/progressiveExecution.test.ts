@@ -8,6 +8,22 @@ async function context(): Promise<MacroExecutionContext> {
   return { workingBytes: await doc.save(), pageCount: 2, currentPage: 1, selectedPages: [1], fileName: 'base.pdf' };
 }
 describe('progressive production workflow', () => {
+  it('retains the source and reports unchanged output when every donor is missing', async () => {
+    const ctx = await context();
+    const result = await executeMacroRecipe({id:'missing',name:'Missing',steps:[{op:'merge_files',donorFileIds:['missing']}]},ctx);
+    expect(result.outcome).toBe('no_changes_applied');
+    expect(result.finalBytes).toBe(ctx.workingBytes);
+    expect((await PDFDocument.load(result.finalBytes)).getPageCount()).toBe(2);
+  });
+  it('uses current page positions only when configured and retains a warning', async () => {
+    const result = await executeMacroRecipe({id:'recover',name:'Recover',pageTargetRecovery:'use-current-document',steps:[
+      {op:'insert_pdf',donorFileId:'missing',atIndex:0},
+      {op:'rotate_pages',selector:{mode:'list',pages:[2]},degrees:90},
+    ]},await context());
+    expect(result.stepResults.map(s=>s.status)).toEqual(['warning','warning']);
+    expect(result.logs.join(' ')).toContain('Configured recovery');
+    expect((await PDFDocument.load(result.finalBytes)).getPage(1).getRotation().angle).toBe(90);
+  });
   it('retains prior and later independent changes when a configuration is invalid', async () => {
     const result = await executeMacroRecipe({ id:'p', name:'Partial', steps:[
       { op:'rotate_pages', selector:{mode:'current'}, degrees:90 },

@@ -38,7 +38,8 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
   let result: StepResult;
   try {
     const dependency = progressive ? dependentTarget(step, state) : undefined;
-    if (dependency) result = errorResult('Not applied: ' + dependency);
+    const useCurrent = ctx.options?.pageTargetRecovery === 'use-current-document';
+    if (dependency && !useCurrent) result = errorResult('Not applied: ' + dependency);
     else {
       // Validate each operation rather than requiring every unrelated step to
       // be valid before a usable workflow can run. Branch children validate independently.
@@ -52,6 +53,9 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
         const operation = macroRegistry.execute(step, {...ctx,donorFiles:files}, local);
         result = budget ? await budget.run(operation, step.op) : await operation;
         budget?.checkpoint(step.op + ' result');
+        if (dependency && useCurrent && result.status !== 'error') {
+          result = {...result, status:'warning', message: (result.message ?? '') + ' Configured recovery: used current document targets. ' + dependency};
+        }
         if (result.status !== 'error' || result.effectsApplied) {
           commitMacroStepEffects(local, step, result, budget);
           const alias=outputAlias(step);

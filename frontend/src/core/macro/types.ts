@@ -201,6 +201,8 @@ export interface MacroRecipe {
   /** Saved unfinished configuration; execution still uses normal per-step checks. */
   draft?: boolean;
   runtimeVariables?: Record<string,string>;
+  /** Explicit policy for numeric targets after a structural step is incomplete. */
+  pageTargetRecovery?: 'skip-uncertain' | 'use-current-document';
   steps: MacroStep[];
 }
 
@@ -216,6 +218,7 @@ export interface MacroExecutionContext {
   options?: {
     /** Continue independent operations and retain successful mutations. */
     progressive?: boolean;
+    pageTargetRecovery?: MacroRecipe['pageTargetRecovery'];
     abortOnError?: boolean;
     rollbackOnError?: boolean;
     resourceLimits?: Partial<MacroResourceLimits>;

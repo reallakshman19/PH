@@ -32,6 +32,8 @@ import {
 
 export type MacroExecutionStatus = 'success' | 'failed' | 'cancelled' | 'timed-out';
 
+export type MacroExecutionOutcome = 'completed' | 'completed_with_warnings' | 'partially_completed' | 'not_completed' | 'no_changes_applied';
+
 export interface MacroExecutionResult {
   /**
    * Real executor results always include status. It remains optional only for
@@ -40,7 +42,7 @@ export interface MacroExecutionResult {
   status?: MacroExecutionStatus;
   success: boolean;
   /** Success means a usable result exists; outcome distinguishes incomplete work. */
-  outcome?: 'completed' | 'completed_with_warnings' | 'partially_completed' | 'not_completed';
+  outcome?: MacroExecutionOutcome;
   outputFiles: { name: string; bytes: Uint8Array }[];
   stepResults: StepResult[];
   validationErrors?: import('./validator').ValidationError[];
@@ -108,13 +110,14 @@ export async function executeMacroRecipe(
   let resourceWarnings: string[] = [];
 
   try {
+    budget = new MacroExecutionBudget(resourceLimits, ctx.options?.abortSignal);
+    budget.checkpoint('macro start');
     inspectMacroRecipeBudget(recipe, resourceLimits);
-    const resolved = await resolveWorkflowResources(recipe, ctx.donorFiles);
+    const resolved = await budget.run(resolveWorkflowResources(recipe, ctx.donorFiles), 'workflow resource resolution');
     ctx = { ...ctx, donorFiles: resolved.files };
     resourceWarnings = resolved.warnings;
     assertMacroInputResources(ctx.workingBytes, ctx.donorFiles ?? {}, resourceLimits);
-    budget = new MacroExecutionBudget(resourceLimits, ctx.options?.abortSignal);
-    budget.checkpoint('macro start');
+    budget.checkpoint('workflow resources resolved');
   } catch (error) {
     if (isOperationCancelledError(error)) return cancelledBeforeExecution(ctx, error);
     if (error instanceof MacroResourceLimitError) return failedBeforeExecution(ctx, error);
@@ -144,12 +147,13 @@ export async function executeMacroRecipe(
     ...ctx,
     options: {
       ...ctx.options,
+      pageTargetRecovery: recipe.pageTargetRecovery ?? ctx.options?.pageTargetRecovery,
       __runtimeBudget: budget,
       __onCommittedStep: state => {
         // Adapters publish new immutable byte arrays; retain references, not
         // full copies at every nested step. Bookkeeping arrays are copied.
-        budget.checkpoint('completed step checkpoint');
         latestCheckpoint={bytes:state.workingBytes,outputs:[...state.outputFiles],writer:state.writerState};
+        budget.checkpoint('completed step checkpoint');
       },
     },
   };
@@ -280,13 +284,15 @@ export async function executeMacroRecipe(
   const hasErrors = stepResults.some(step => step.status === 'error');
   const hasWarnings = resourceWarnings.length > 0 || stepResults.some(step => step.status === 'warning');
   const hasUsableWork = stepResults.some(step => (step.status === 'success' && !step.skipped) || step.sideEffects.some(effect => effect.type !== 'log'));
+  const noChanges = state.workingBytes === ctx.workingBytes && !state.outputFiles.length && !state.writerState?.elements.length;
+  if (progressive && status === 'success' && noChanges && (hasWarnings || hasErrors)) state.logs.push('[warning] No document changes were applied; original PDF remains available.');
   if (progressive && status === 'success' && hasErrors && !hasUsableWork) status = 'failed';
   if(recoveryFiles.length)state.logs.push('[recovered] '+recoveryFiles.length+' completed PDF output(s) retained separately; source restored.');
   return {
     status,
     success: status === 'success',
     ...(recoveryFiles.length?{recoveryOutcome:'recovered' as const}:{}),
-    outcome: status !== 'success' ? 'not_completed' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
+    outcome: status !== 'success' ? 'not_completed' : noChanges && (hasErrors || hasWarnings) ? 'no_changes_applied' : hasErrors ? 'partially_completed' : hasWarnings ? 'completed_with_warnings' : 'completed',
     outputFiles: recoveryFiles.length?recoveryFiles:state.outputFiles,
     stagedWriterState:status==='success'&&state.writerState?.elements.length?state.writerState:undefined,
     stepResults,

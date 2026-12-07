@@ -106,12 +106,13 @@ export const MacroBatchRunPanel: React.FC<MacroBatchRunPanelProps> = ({
       }
 
       addToast({
-        type: report.summary.failed > 0 ? 'info' : 'success',
+        type: report.summary.failed || report.summary.partiallyCompleted || report.summary.noChangesApplied || report.summary.completedWithWarnings ? 'info' : 'success',
         title: 'Batch Run Complete',
         message:
           `Processed ${report.summary.processed} file(s): `
           + `${report.summary.succeeded} succeeded, `
-          + `${report.summary.failed} failed. `
+          + `${report.summary.partiallyCompleted ?? 0} partial, ${report.summary.noChangesApplied ?? 0} unchanged, ${report.summary.failed} failed. `
+          + `${report.summary.completedWithWarnings ?? 0} completed with warnings (included in succeeded). `
           + `${report.summary.outputsHandedOff} PDFs (including auxiliary files) are queued for explicit saving; `
           + (reportDownloadInitiated
             ? 'report download was initiated but receipt is unverified.'

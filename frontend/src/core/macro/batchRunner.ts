@@ -18,7 +18,7 @@ import {
   throwIfAborted,
 } from '@/core/cancellation/operationCancellation';
 import { log } from '@/core/logger/service';
-import { executeMacroRecipe } from './executor';
+import { executeMacroRecipe, type MacroExecutionOutcome } from './executor';
 import type { MacroRecipe, MacroOutputFile } from './types';
 
 export type BatchOutputKind = 'working-copy' | 'auxiliary';
@@ -85,6 +85,8 @@ interface BatchFileRecordBase {
 
 export interface BatchFileSuccessRecord extends BatchFileRecordBase {
   readonly status: 'success';
+  /** Custody success does not imply every requested operation completed. */
+  readonly executionOutcome?: MacroExecutionOutcome;
   readonly pageCount: number;
   readonly sourceSha256: string;
   readonly outputBytes: number;
@@ -133,6 +135,9 @@ export interface BatchRunResult {
     readonly selected: number;
     readonly processed: number;
     readonly succeeded: number;
+    readonly partiallyCompleted?: number;
+    readonly completedWithWarnings?: number;
+    readonly noChangesApplied?: number;
     /** The sum of complete manifests produced by successful inputs only. */
     readonly outputsPrepared: number;
     /** Handoff to a caller, never evidence of an OS or browser file receipt. */
@@ -597,6 +602,7 @@ async function executeValidatedBatchPdf(
     outputs: manifest(disposition),
     outputDisposition: disposition,
     status: 'success',
+    executionOutcome: execution.outcome ?? 'completed',
     logs,
   });
   }catch(error){
@@ -691,7 +697,10 @@ function finishBatchRun(input: {
   const summary = Object.freeze({
     selected: input.preflight.selectedFileCount,
     processed: records.filter((record) => record.status !== 'not-run').length,
-    succeeded: records.filter((record) => record.status === 'success').length,
+    succeeded: records.filter(record => record.status === 'success' && (!record.executionOutcome || record.executionOutcome === 'completed' || record.executionOutcome === 'completed_with_warnings')).length,
+    partiallyCompleted: records.filter(record => record.status === 'success' && record.executionOutcome === 'partially_completed').length,
+    completedWithWarnings: records.filter(record => record.status === 'success' && record.executionOutcome === 'completed_with_warnings').length,
+    noChangesApplied: records.filter(record => record.status === 'success' && record.executionOutcome === 'no_changes_applied').length,
     outputsPrepared: records.reduce((sum, record) =>
       sum + (record.status === 'success' ? record.outputCount : 0), 0),
     outputsHandedOff: records.reduce((sum, record) =>

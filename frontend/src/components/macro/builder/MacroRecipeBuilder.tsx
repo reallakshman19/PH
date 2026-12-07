@@ -244,6 +244,12 @@ export function MacroRecipeBuilder({
         <hr style={{ margin: '12px 0', border: 0, borderTop: '1px solid var(--writer-border, #e2e8f0)' }} />
 
         <MacroValidationPanel validation={state.validation} />
+        <label className="block text-xs">Page target recovery after incomplete operations
+          <select className="block w-full" value={state.recipe.pageTargetRecovery ?? 'skip-uncertain'} onChange={event=>commit({...state,recipe:{...state.recipe,pageTargetRecovery:event.currentTarget.value as MacroRecipe['pageTargetRecovery']}})}>
+            <option value="skip-uncertain">Skip uncertain targets; continue independent operations</option>
+            <option value="use-current-document">Use current document page positions with warning</option>
+          </select>
+        </label>
 
         <WorkflowRuntimeInputs recipe={state.recipe} files={Object.fromEntries(Object.entries(donors).map(([id,item])=>[id,item.bytes]))} onBind={(id,item)=>setDonors(previous=>{const next={...previous};if(item)next[id]=item;else delete next[id];return next;})}/>
         <details className="text-xs border rounded p-2"><summary>Configure runtime variable defaults</summary><MacroFieldEditor field={{name:'runtimeVariables',label:'Variable defaults',kind:'variable-table'}} value={state.recipe.runtimeVariables??{}} onChange={value=>{setRuntimeValues({});commit({...state,recipe:{...state.recipe,runtimeVariables:value as Record<string,string>}});}}/><p>Use variable names in double curly braces in text fields or in conditional comparisons.</p></details>

@@ -201,14 +201,12 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
 
       setLogs([...(result.logs??[]),...(sourceChanged?['Source changed during generation; separate output retains the captured source snapshot.']:[])]);
 
-      const outputs: MacroOutputFile[] = result.outputFiles.length > 0
-        ? result.outputFiles
-        : [
-            {
-              name: buildGeneratedDocumentOutputName(selectedTemplate, generationValues),
-              bytes: result.finalBytes,
-            },
-          ];
+      const generatedName = buildGeneratedDocumentOutputName(selectedTemplate, generationValues);
+      const prefix = result.outcome === 'no_changes_applied' ? 'Unchanged-' : result.outcome === 'partially_completed' ? 'Partial-' : '';
+      const outputs: MacroOutputFile[] = [
+        {name: prefix + generatedName, bytes: result.finalBytes},
+        ...result.outputFiles,
+      ];
 
       await onOutputsProduced?.(outputs);
     } catch (error) {
