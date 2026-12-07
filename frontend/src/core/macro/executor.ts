@@ -1,5 +1,6 @@
 import {v4 as uuidv4} from 'uuid';
 import {hasWorkflowProject} from './workflowProjectDependencies';
+import {WorkflowDependencyExecution} from './workers/dependencyExecution';
 import {WorkflowPdfExecution} from './workers/workflowPdfExecution';
 import {WorkflowFindOcrCache} from './psIsonote/workflowOcrText';
 import {materializeWorkflowWriterPdf,prepareDetachedWorkflowSource,type WorkflowWriterState} from './workflowWriterState';
@@ -115,9 +116,10 @@ export async function executeMacroRecipe(
 ): Promise<MacroExecutionResult> {
   const cache=new WorkflowFindOcrCache();
   const mutation=new WorkflowPdfExecution(recipe.pdfMutationMode??(typeof Worker==='undefined'?'legacy':'worker'),recipe.pdfWorkerRecovery??'main',recipe.pdfCheckpointMode??'incremental');
+  const dependencies=new WorkflowDependencyExecution();
   mutation.remember(ctx.workingBytes,ctx.pageCount);
-  try{return await executeMacroRecipeWithResources(recipe,ctx,cache,mutation,onProgress);}
-  finally{mutation.dispose();await cache.dispose();}
+  try{return await executeMacroRecipeWithResources(recipe,{...ctx,options:{...ctx.options,__dependencies:dependencies}},cache,mutation,onProgress);}
+  finally{dependencies.dispose();mutation.dispose();await cache.dispose();}
 }
 
 async function executeMacroRecipeWithResources(

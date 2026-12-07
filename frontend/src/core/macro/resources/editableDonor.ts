@@ -38,7 +38,7 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
         const rebound=elements.map(element=>rebindWorkflowElementAssets(element,project.assets,ids));
         const dependencies:WorkflowProjectDependencies={fingerprint,ocrProject:project.ocrProject,engineering:project.engineeringProject?{objects:project.engineeringProject.objects,calibrations:project.engineeringProject.calibrations,regions:project.engineeringProject.regions,recognitionGroups:project.engineeringProject.recognitionGroups}:undefined,engineeringV3:project.engineeringV3};
         const hasDependencies=hasWorkflowProject(dependencies);
-        const transferred=hasDependencies&&ctx.options?.__detachedWriterPublication?remapWorkflowProject(dependencies,old=>indexByPage.get(old)):undefined;
+        const transferred=hasDependencies&&ctx.options?.__detachedWriterPublication?(ctx.options.__dependencies?await ctx.options.__dependencies.remap(dependencies,[...indexByPage],signal):remapWorkflowProject(dependencies,old=>indexByPage.get(old))):undefined;
         if(hasDependencies)warnings.push('Full donor project retained separately; page-local data transfers where compatible with the output project.');
         return {bytes:selected,elements:rebound,assets:assets.length?assets:undefined,warnings:[...project.warnings,...warnings,...(transferred?.warnings??[])],pageCount:indices.length,project:transferred,recoveryBytes:hasDependencies?recoveryBytes:undefined};
       }

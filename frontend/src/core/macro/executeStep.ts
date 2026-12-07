@@ -94,7 +94,7 @@ export async function executeMacroStep(step: MacroStep, ctx: MacroExecutionConte
           result = {...result, status:'warning', message: (result.message ?? '') + ' Configured recovery: used current document targets. ' + dependency};
         }
         if (result.status !== 'error' || result.effectsApplied) {
-          commitMacroStepEffects(local, step, result, budget);
+          await commitMacroStepEffects(local, step, result, budget,ctx);
           const alias=outputAlias(step);
           if(alias){
             const outputs=operationOutputs;

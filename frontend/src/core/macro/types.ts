@@ -238,6 +238,7 @@ export interface MacroExecutionContext {
     abortSignal?: AbortSignal;
     /** Internal shared counter/deadline used by nested conditional steps. */
     __runtimeBudget?: MacroExecutionBudget;
+    __dependencies?:import('./workers/dependencyExecution').WorkflowDependencyExecution;
     __pdfMutation?:import('./workers/workflowPdfExecution').WorkflowPdfExecution;
     /** Interactive and batch consumers need final bytes, not each intermediate revision. */
     compactStepResults?:boolean;

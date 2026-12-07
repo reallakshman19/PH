@@ -87,9 +87,20 @@ export function appendWorkflowWriter(state:MacroMutableState,elements:WriterElem
 export function selectWorkflowWriterPages(writer:WorkflowWriterState|undefined,zeroBasedPages:readonly number[],sourcePageCount?:number):WorkflowWriterState|undefined {
   if(!writer||(!writer.elements.length&&!hasWorkflowProject(writer.project)))return undefined;
   const indexByPage=new Map(zeroBasedPages.map((page,index)=>[page,index]));
-  const elements=zeroBasedPages.flatMap((pageIndex,index)=>writer.elements.filter(element=>element.pageIndex===pageIndex).map(element=>({...element,...rebaseWorkflowFlow(element,old=>indexByPage.get(old)),id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
+  const byPage=new Map<number,WriterElementV2[]>();
+  for(const element of writer.elements){const group=byPage.get(element.pageIndex)??[];group.push(element);byPage.set(element.pageIndex,group);}
+  const elements=zeroBasedPages.flatMap((pageIndex,index)=>(byPage.get(pageIndex)??[]).map(element=>({...element,...rebaseWorkflowFlow(element,old=>indexByPage.get(old)),id:uuidv4(),pageIndex:index,pageId:undefined,rect:{...element.rect}})));
   const project=remapWorkflowProject(writer.project,old=>indexByPage.get(old),sourcePageCount===zeroBasedPages.length&&zeroBasedPages.every((page,index)=>page===index));
   return elements.length||hasWorkflowProject(project)||project?.warnings?.length?{elements,project,assets:workflowWriterAssetsForElements(writer.assets,elements)}:undefined;
+}
+/** Move only dependency metadata through the worker; asset blobs remain in
+ * the existing Writer export pipeline. */
+export async function selectWorkflowWriterPagesAsync(writer:WorkflowWriterState|undefined,pages:readonly number[],count:number,ctx:import('./types').MacroExecutionContext){
+  const runtime=ctx.options?.__dependencies;
+  if(!runtime||!writer?.project)return selectWorkflowWriterPages(writer,pages,count);
+  const project=await runtime.remap(writer.project,pages.map((page,index)=>[page,index]),ctx.options?.abortSignal,count===pages.length&&pages.every((page,index)=>page===index));
+  const selected=selectWorkflowWriterPages({...writer,project:undefined},pages,count);
+  return selected||hasWorkflowProject(project)||project?.warnings?.length?{elements:selected?.elements??[],assets:selected?.assets,project}:undefined;
 }
 export async function materializeWorkflowWriterPdf(bytes:Uint8Array,writer?:WorkflowWriterState,fallbackPolicy:import('./types').MacroRecipe['editableFallback']='visible'):Promise<{bytes:Uint8Array;warnings:string[]}>{
   if(!writer||(!writer.elements.length&&!hasWorkflowProject(writer.project)))return {bytes,warnings:writer?.project?.warnings??[]};

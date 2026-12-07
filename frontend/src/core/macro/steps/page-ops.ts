@@ -1,5 +1,5 @@
 import {workflowPdfEdit} from '../workers/workflowPdfExecution';
-import {selectWorkflowWriterPages,materializeWorkflowWriterPdf,workflowFlowCrossesSelection,prepareWorkflowWriterVisibleTransition} from '../workflowWriterState';
+import {selectWorkflowWriterPagesAsync,materializeWorkflowWriterPdf,workflowFlowCrossesSelection,prepareWorkflowWriterVisibleTransition} from '../workflowWriterState';
 import {remapWriterAfterRotate} from '@/core/writer-v2/pageRemapper';
 import {readPdfFlowPageBasis} from '@/core/writer-v2/export/pdfFlowPageBasis';
 import {pdfLib} from '@/core/pdf/lazyPdfLib';
@@ -455,7 +455,7 @@ async function executeExtractPages(
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const writer=selectWorkflowWriterPages(state.writerState,toZeroBasedPageIndices(pages),state.pageCount);
+    const writer=await selectWorkflowWriterPagesAsync(state.writerState,toZeroBasedPageIndices(pages),state.pageCount,ctx);
     try{
       const output=await materializeWorkflowWriterPdf(outputBytes,writer,ctx.options?.editableFallback);
       const result=success(`Extracted ${pages.length} page(s) to ${outputName}`+(output.warnings.length?' '+output.warnings.join(' '):''),[outputFileEffect(outputName,output.bytes)]);
@@ -491,7 +491,7 @@ async function executeSplitPages(
       ...operationArgs(ctx.options?.abortSignal),
     );
 
-    const writer=selectWorkflowWriterPages(state.writerState,zeroBasedPages,state.pageCount);
+    const writer=await selectWorkflowWriterPagesAsync(state.writerState,zeroBasedPages,state.pageCount,ctx);
     let published:Awaited<ReturnType<typeof materializeWorkflowWriterPdf>>;
     try{published=await materializeWorkflowWriterPdf(extractedBytes,writer,ctx.options?.editableFallback);}
     catch(error){return {status:'warning',message:'Editable split output unavailable; source pages and objects retained. '+String(error),sideEffects:ctx.options?.editableFallback==='skip'?[]:[outputFileEffect(outputName,extractedBytes)],structuralIncomplete:true};}
