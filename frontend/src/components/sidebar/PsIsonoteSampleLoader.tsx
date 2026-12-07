@@ -1,3 +1,4 @@
+import { FIND_AND_TAG_NAME } from '@/core/macro/psIsonote/labels';
 import React from 'react';
 import { Download, FileSpreadsheet, FileText, Table2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -47,7 +48,7 @@ export const PsIsonoteSampleLoader: React.FC<PsIsonoteSampleLoaderProps> = ({
               variant="ghost"
               size="sm"
               className="h-8 flex-1 justify-start border border-slate-200 px-2 text-[10px] dark:border-slate-700"
-              aria-label={`Load ${sample.label} PS ISONOTE sample`}
+              aria-label={`Load ${sample.label} ${FIND_AND_TAG_NAME} sample`}
               title={sample.description}
               disabled={disabled}
               onClick={() => onLoad(sample)}
@@ -60,7 +61,7 @@ export const PsIsonoteSampleLoader: React.FC<PsIsonoteSampleLoaderProps> = ({
               variant="ghost"
               size="icon"
               className="h-8 w-8 border border-slate-200 dark:border-slate-700"
-              aria-label={`Download ${sample.label} PS ISONOTE sample`}
+              aria-label={`Download ${sample.label} ${FIND_AND_TAG_NAME} sample`}
               title={`Download ${sample.fileName}`}
               disabled={disabled}
               onClick={() => onDownload(sample)}
