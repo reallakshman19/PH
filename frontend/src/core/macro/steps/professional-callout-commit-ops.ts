@@ -187,14 +187,29 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
     });
     let candidate=state.workingBytes;
     const applied:typeof expectedMarkers=[];
+    let verifiedCount=0;
+    let malformedCount=0;
     async function writeGroup(group:typeof expectedMarkers):Promise<void>{
       if(!group.length)return;
       throwIfAborted(signal,'Find and Tag write');
+      const before=candidate;
       try{
-        candidate=await PdfEditAdapter.drawProfessionalCallouts(candidate,group.map(marker=>({
+        const next=await PdfEditAdapter.drawProfessionalCallouts(before,group.map(marker=>({
           callout:marker.professionalModel,pages:[marker.pageNumber-1],marker:versionedMarkerForOccurrence(marker),markerEnd:ISO_NOTE_CONTENT_END,
         })),signal);
-        applied.push(...group);
+        // A marker without the intended visible note would suppress later
+        // Find and Tag retries. Isolate only the malformed writes; keep good ones.
+        let verification:Awaited<ReturnType<typeof verifyPsIsonoteOutput>>|undefined;
+        try{verification=await verifyPsIsonoteOutput({outputBytes:next,outputDocumentKey:null,expectedPageCount:state.pageCount,expectedMarkers:group,requirePairedNote:true,signal});}
+        catch(error){throwIfAborted(signal,'Find and Tag verification');warnings.push('Post-write check unavailable: '+String(error));}
+        const definiteFailure=verification?.diagnostics.some(d=>d.code==='PS_ISONOTE_CALLOUT_TEXT_MISSING'||d.code==='PS_ISONOTE_MARKER_DUPLICATE'||d.code==='PS_ISONOTE_MARKER_MISSING'||d.code==='PS_ISONOTE_OUTPUT_PAGE_COUNT_MISMATCH');
+        if(definiteFailure){
+          if(group.length===1){malformedCount++;warnings.push('ISO Note candidate rejected for '+group[0].psNo+': '+verification!.diagnostics.map(d=>d.message).join('; '));return;}
+          const middle=Math.floor(group.length/2);await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));return;
+        }
+        if(verification?.verified)verifiedCount+=group.length;
+        else if(verification)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
+        candidate=next;applied.push(...group);
       }catch(error){
         throwIfAborted(signal,'Find and Tag write');
         if(group.length===1){warnings.push('Page '+group[0].pageNumber+': '+group[0].psNo+' not written: '+String(error));return;}
@@ -202,13 +217,16 @@ macroRegistry.register('place_isonote_batch', async (step, ctx, state) => {
         await writeGroup(group.slice(0,middle));await writeGroup(group.slice(middle));
       }
     }
-    await writeGroup(expectedMarkers);
-    if(!applied.length)return {status:'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
-    try{
-      const verification=await verifyPsIsonoteOutput({outputBytes:candidate,outputDocumentKey:null,expectedPageCount:state.pageCount,expectedMarkers:applied,requirePairedNote:true,signal});
-      if(!verification.verified)warnings.push('Post-write check: '+verification.diagnostics.map(d=>d.message).join('; '));
-    }catch(error){throwIfAborted(signal,'Find and Tag verification');warnings.push('Post-write check unavailable: '+String(error));}
-    return resultWithBytes(warnings.length?'warning':'success','Placed '+applied.length+' callout(s). '+warnings.join('; '),candidate);
+    // Empty visible primitives are a definite malformed operation, not a
+    // verification availability issue. Never write its hidden marker.
+    const usable=expectedMarkers.filter(marker=>{
+      if(marker.professionalModel.primitives.some(p=>p.type==='text'&&p.text.trim()))return true;
+      malformedCount++;warnings.push('ISO Note candidate rejected for '+marker.psNo+': no visible text primitives.');return false;
+    });
+    await writeGroup(usable);
+    if(!applied.length)return {status:malformedCount?'error':'warning',message:'No callouts written. '+warnings.join('; '),sideEffects:[]};
+    const message=verifiedCount===applied.length?'Placed and verified '+applied.length+' ISO Note callout(s).':'Placed '+applied.length+' callout(s); '+verifiedCount+' verified.';
+    return resultWithBytes(warnings.length?'warning':'success',message+(warnings.length?' '+warnings.join('; '):''),candidate);
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : String(error), sideEffects: [] };
   }

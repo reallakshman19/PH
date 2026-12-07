@@ -62,7 +62,7 @@ export interface BatchRunOptions {
   readonly selectAllPages?: boolean;
   readonly abortSignal?: AbortSignal;
   /** Recovery handoff is distinct from successful batch output custody. */
-  readonly onRecoveryOutputs?: (files:readonly MacroOutputFile[], identity:{inputIndex:number;fileName:string;sourceSha256:string;recipeId:string;recipeSha256:string;batchRunId:string})=>void|Promise<void>;
+  readonly onRecoveryOutputs?: (recoveredOutputs:readonly MacroOutputFile[], identity:{inputIndex:number;fileName:string;sourceSha256:string;recipeId:string;recipeSha256:string;batchRunId:string})=>void|Promise<void>;
   /** Legacy one-output handoff. Multi-output runs require onOutputs. */
   readonly onOutput?: (
     output: BatchOutputArtifact,

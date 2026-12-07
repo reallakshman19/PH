@@ -1,4 +1,6 @@
-import {zipSync,unzipSync} from 'fflate';
+import JSZip from 'jszip';
+import {inspectZipArchive} from '@/core/admission/zip/zipInventory';
+import {computeZipCrc32} from '@/core/admission/zip/zipCrc32';
 import {FileAdapter} from '@/adapters/file/FileAdapter';
 import {PdfEditAdapter} from '@/adapters/pdf-edit/PdfEditAdapter';
 import {DEFAULT_MACRO_RESOURCE_LIMITS as limits,parseMacroRecipeJson} from '../resourceBudget';
@@ -37,23 +39,30 @@ export async function exportWorkflowPackage(recipe:MacroRecipe,explicit:Record<s
     members.push({ref:input.id,kind:input.kind,name:input.name,sha256,path});
   }
   entries['manifest.json']=encode({version:1,members} satisfies Manifest);
-  return {bytes:zipSync(entries,{level:0}),warnings};
+  const archive=new JSZip();
+  for(const [name,bytes] of Object.entries(entries))archive.file(name,bytes,{createFolders:false,compression:'STORE'});
+  return {bytes:await archive.generateAsync({type:'uint8array',compression:'STORE'}),warnings};
 }
 export async function importWorkflowPackage(bytes:Uint8Array){
   if(bytes.byteLength>maxArchive)throw Error('Workflow ZIP exceeds available import budget.');
   let total=0,count=0;
   const seen=new Set<string>();
-  const entries=unzipSync(bytes,{filter:file=>{
-    if(file.name!=='workflow.json'&&file.name!=='manifest.json'&&!/^assets\/[a-f0-9]{64}\.bin$/.test(file.name))return false;
-    if(seen.has(file.name))throw Error('Duplicate workflow ZIP member: '+file.name);
-    seen.add(file.name);
-    // The exporter uses STORE; reject compressed members before allocating.
-    if(file.compression!==0||file.size!==file.originalSize)throw Error('Only store-only workflow ZIP files are supported.');
-    total+=file.originalSize;count++;
+  const inventory=inspectZipArchive(bytes);
+  if(inventory.outcome!=='ADMITTED')throw Error('Invalid workflow ZIP: '+inventory.diagnostics.map(item=>item.message).join('; '));
+  const entries:Record<string,Uint8Array>=Object.create(null);
+  for(const file of inventory.entries){
+    const name=file.decodedFilename;
+    if(file.directory|| (name!=='workflow.json'&&name!=='manifest.json'&&!/^assets\/[a-f0-9]{64}\.bin$/.test(name)))continue;
+    if(seen.has(name))throw Error('Duplicate workflow ZIP member: '+name);
+    seen.add(name);
+    if(file.compressionMethod!==0||file.compressedSize!==file.uncompressedSize||!file.compressedDataRange)throw Error('Only store-only workflow ZIP files are supported.');
+    total+=file.uncompressedSize;count++;
     if(total>maxArchive||count>limits.maxDonorFiles+2)throw Error('Workflow ZIP exceeds import budget.');
-    if(file.name.endsWith('.json')&&file.originalSize>limits.maxRecipeJsonBytes)throw Error('Workflow ZIP JSON is too large.');
-    return true;
-  }});
+    if(name.endsWith('.json')&&file.uncompressedSize>limits.maxRecipeJsonBytes)throw Error('Workflow ZIP JSON is too large.');
+    const data=bytes.subarray(file.compressedDataRange.start,file.compressedDataRange.end);
+    if(data.byteLength!==file.uncompressedSize||computeZipCrc32(data)!==file.crc32)throw Error('Workflow ZIP member is damaged: '+name);
+    entries[name]=data;
+  }
   if(!entries['workflow.json']||!entries['manifest.json'])throw Error('Workflow ZIP is missing its recipe or manifest.');
   const recipe=parseMacroRecipeJson(decode(entries['workflow.json']));
   if(typeof recipe.id!=='string'||typeof recipe.name!=='string'||!Array.isArray(recipe.steps)||!recipe.steps.every(step=>step&&typeof step.op==='string'))throw Error('Invalid workflow recipe structure.');

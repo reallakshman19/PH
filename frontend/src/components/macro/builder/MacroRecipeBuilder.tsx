@@ -142,7 +142,7 @@ export function MacroRecipeBuilder({
     const imported = importBuilderRecipeJson(jsonText);
 
     setExportText(jsonText);
-    if(imported.lastError){setStorageMessage('Import not applied; current workflow retained. '+imported.lastError);return;}
+    if(imported.lastError){commit({...state,lastError:'Import not applied; current workflow retained. '+imported.lastError});return;}
     setDonors({});setRuntimeValues({});commit(imported);
   }
 
@@ -150,7 +150,7 @@ export function MacroRecipeBuilder({
     try{
       const recipe={...state.recipe,id:state.recipe.id.trim()||crypto.randomUUID(),name:state.recipe.name.trim()||'Untitled workflow',draft:!state.validation.valid};
       upsertCustomMacroRecipe(recipe);
-      onSave?.(recipe);setStorageMessage(recipe.draft?'Draft saved with configuration warnings.':'Workflow saved.');
+      onSave?.(recipe);setStorageMessage(recipe.draft?'Draft saved with configuration warnings.':onSave?'':'Workflow saved.');
       commit({...state,recipe});
     }catch(error){setStorageMessage('Could not save workflow. Current draft retained. '+String(error));}
   }
