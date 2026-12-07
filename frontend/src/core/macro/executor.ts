@@ -1,6 +1,7 @@
+import { commitMacroStepEffects } from './stepEffects';
 import { resolveWorkflowResources } from './resources/workflowAssets';
 import './register-all';
-import { advanceMacroPageLineage, initialMacroPageLineage } from './pageLineage';
+import { initialMacroPageLineage } from './pageLineage';
 import type { MacroPageLineageEntry } from './pageLineage';
 import { macroRegistry } from './registry';
 import type { MacroMutableState, StepResult } from './registry';
@@ -13,7 +14,6 @@ import type {
 } from './types';
 import { simulateMacroDryRun } from './dry-run';
 import {
-  applyMacroSideEffects,
   beginMacroTransaction,
   buildMacroRollbackMessage,
   rollbackMacroTransaction,
@@ -216,9 +216,7 @@ export async function executeMacroRecipe(
       budget.checkpoint(`${step.op} result`);
       stepResults.push(result);
 
-      budget.afterStep(state, result.sideEffects);
-      advanceMacroPageLineage(state, step, result);
-      applyMacroSideEffects(result.sideEffects, state);
+      commitMacroStepEffects(state, step, result, budget);
 
       if (result.message) {
         state.logs.push(`[step ${index + 1}/${recipe.steps.length}] ${step.op}: ${result.message}`);

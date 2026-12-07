@@ -1,5 +1,3 @@
-import { useAnnotationStore } from '@/core/annotations/store';
-import { useCalloutStore } from '@/core/callout/store';
 import type { MacroMutableState, SideEffect } from './registry';
 import type { MacroPageLineageEntry } from './pageLineage';
 
@@ -11,8 +9,7 @@ export interface MacroTransactionSnapshot {
   pageLineage?: MacroPageLineageEntry[];
   lineageOrdinal?: number;
   outputFiles: { name: string; bytes: Uint8Array }[];
-  annotations: ReturnType<typeof useAnnotationStore.getState>['annotations'];
-  writerElements: ReturnType<typeof useCalloutStore.getState>['elements'];
+  templateVars: Record<string, string>;
 }
 
 export function beginMacroTransaction(
@@ -29,16 +26,7 @@ export function beginMacroTransaction(
       name: file.name,
       bytes: new Uint8Array(file.bytes),
     })),
-    annotations: useAnnotationStore.getState().annotations.map((annotation) => ({
-      ...annotation,
-      rect: { ...annotation.rect },
-      data: { ...annotation.data },
-    })),
-    writerElements: useCalloutStore.getState().elements.map((element) => ({
-      ...element,
-      styles: { ...(element.styles ?? {}) },
-      style: { ...(element.style ?? element.styles ?? {}) },
-    })),
+    templateVars: { ...state.templateVars },
   };
 }
 
@@ -57,18 +45,7 @@ export function rollbackMacroTransaction(
     bytes: new Uint8Array(file.bytes),
   }));
 
-  useAnnotationStore.setState({
-    annotations: snapshot.annotations,
-    selectedAnnotationIds: [],
-    activeAnnotationId: null,
-  });
-
-  useCalloutStore.setState({
-    elements: snapshot.writerElements,
-    selectedIds: [],
-    activeId: null,
-    activeTool: 'select',
-  });
+  state.templateVars = { ...snapshot.templateVars };
 }
 
 export function applyMacroSideEffects(

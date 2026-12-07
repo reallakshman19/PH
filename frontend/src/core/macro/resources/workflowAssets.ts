@@ -54,10 +54,10 @@ export function workflowResourceIds(recipe: MacroRecipe): string[] {
   function visit(steps: MacroStep[]) {
     for (const step of steps) {
       if (step.op === 'conditional') {
-        visit(step.then);
+        visit(step.then ?? []);
         visit(step.else ?? []);
       } else if (step.op === 'merge_files') {
-        for (const id of step.donorFileIds) if (typeof id === 'string') ids.add(id);
+        for (const id of step.donorFileIds ?? []) if (typeof id === 'string') ids.add(id);
       } else if ('donorFileId' in step && typeof step.donorFileId === 'string') ids.add(step.donorFileId);
     }
   }

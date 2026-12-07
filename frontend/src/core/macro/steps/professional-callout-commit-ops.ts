@@ -55,7 +55,7 @@ function resolvePages(
     {
       pageCount: state.pageCount,
       selectedPages: state.selectedPages,
-      currentPage: ctx.currentPage,
+      currentPage: state.currentPage ?? ctx.currentPage,
     },
   );
 }
@@ -65,8 +65,7 @@ function resolvePages(
  *
  * A committed PS/ISONOTE callout is written once into candidate PDF bytes. Editable
  * review overlays belong to the pre-commit review lifecycle and must not be created
- * by this executor. Import this module after content-ops so it intentionally replaces
- * the legacy executor that also inserted a second annotation-store rectangle.
+ * by this executor. This is the only production professional-callout mutation.
  */
 export async function executeCommittedProfessionalCallout(
   step: PlaceProfessionalCalloutStep,
@@ -138,7 +137,7 @@ export async function executeCommittedProfessionalCallout(
   }
 }
 
-/** Register the authoritative committed-callout executor as single-authority override. */
+/** Register the authoritative committed-callout executor. */
 export function registerCommittedProfessionalCallout(): void {
   macroRegistry.register(
     'place_professional_callout',

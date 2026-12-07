@@ -15,6 +15,8 @@ export interface StepResult {
   status: 'success' | 'warning' | 'error';
   message?: string;
   sideEffects: SideEffect[];
+  /** Composite operations have already applied child effects in sequence. */
+  effectsApplied?: boolean;
 }
 
 export interface MacroMutableState {

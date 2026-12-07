@@ -376,17 +376,19 @@ describe('macro executor', () => {
     expect(result.logs[0]).toContain('Skipped reorder_pages');
   });
   it('rolls back to pre-run bytes when any step fails even if abortOnError is false', async () => {
+    pdfMocks.replacePage.mockRejectedValueOnce(new Error('Donor mutation failed'));
     const recipe: MacroRecipe = {
       id: 'rollback-on-error',
       name: 'Rollback on error',
       steps: [
         { op: 'rotate_pages', selector: { mode: 'selected' }, degrees: 90 },
-        { op: 'replace_page', targetPage: 1, donorFileId: 'missing', donorPage: 1 },
+        { op: 'replace_page', targetPage: 1, donorFileId: 'donor', donorPage: 1 },
       ],
     };
 
     const result = await executeMacroRecipe(recipe, {
       ...baseContext,
+      donorFiles: { donor: new Uint8Array([7]) },
       options: { abortOnError: false },
     });
 
@@ -397,17 +399,19 @@ describe('macro executor', () => {
   });
 
   it('can keep partial bytes when rollbackOnError is explicitly disabled', async () => {
+    pdfMocks.replacePage.mockRejectedValueOnce(new Error('Donor mutation failed'));
     const recipe: MacroRecipe = {
       id: 'no-rollback-on-error',
       name: 'No rollback on error',
       steps: [
         { op: 'rotate_pages', selector: { mode: 'selected' }, degrees: 90 },
-        { op: 'replace_page', targetPage: 1, donorFileId: 'missing', donorPage: 1 },
+        { op: 'replace_page', targetPage: 1, donorFileId: 'donor', donorPage: 1 },
       ],
     };
 
     const result = await executeMacroRecipe(recipe, {
       ...baseContext,
+      donorFiles: { donor: new Uint8Array([7]) },
       options: { abortOnError: false, rollbackOnError: false },
     });
 

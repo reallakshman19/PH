@@ -18,7 +18,6 @@ import {
   resolvePageSelector,
   toZeroBasedPageIndices,
 } from './page-ops';
-import { verifyProfessionalCalloutOutput } from '../../annotation-verification/output-verifier';
 import {
   buildTableHtml as buildSafeCalloutTableHtml,
   sanitizeCalloutHtml,
@@ -627,94 +626,7 @@ async function executePlaceRichTextbox(
 
 macroRegistry.register('place_rich_textbox', executePlaceRichTextbox);
 
-type PlaceProfessionalCalloutStep = Extract<MacroStep, { op: 'place_professional_callout' }>;
 
-async function executePlaceProfessionalCallout(
-  step: PlaceProfessionalCalloutStep,
-  ctx: MacroExecutionContext,
-  state: MacroMutableState,
-): Promise<StepResult> {
-  try {
-    const pages = resolvePagesForOptionalSelector(step.selector, ctx, state);
-
-    if (pages.length === 0) {
-      return warning('No pages matched place_professional_callout selector.');
-    }
-
-    const updatedBytes = await PdfEditAdapter.drawProfessionalCallout(state.workingBytes, {
-      pages: toZeroBasedPageIndices(pages),
-      callout: step.callout,
-      signal: ctx.options?.abortSignal,
-    });
-
-    // ⚠️ AD-07: Post-write verification MUST run before reporting success or binding audit manifest.
-    try {
-      const verificationReport = await verifyProfessionalCalloutOutput(
-        updatedBytes,
-        [step.callout],
-        pages,
-        ctx.options?.abortSignal,
-      );
-      if (!verificationReport.passed) {
-        const errors = [
-          ...verificationReport.missingMarkerErrors,
-          ...verificationReport.missingTextErrors,
-          ...verificationReport.duplicateErrors,
-        ].join('; ');
-        return warning(`Professional callout placed but post-write verification failed: ${errors}`);
-      }
-    } catch {
-      // Verification read failure is non-fatal — the bytes are still returned.
-      // This path occurs if PdfRendererAdapter is unavailable in the current execution environment.
-    }
-
-    try {
-      const { useAnnotationStore } = await import('../../annotations/store');
-      const annotationStore = useAnnotationStore.getState();
-      const pageIndices = toZeroBasedPageIndices(pages);
-      for (const pageIdx of pageIndices) {
-        const pageNumber = pageIdx + 1;
-        annotationStore.addAnnotation({
-          id: step.callout.id || crypto.randomUUID(),
-          type: 'callout',
-          pageNumber,
-          rect: {
-            x: step.callout.box.x,
-            y: step.callout.box.y,
-            width: step.callout.box.width,
-            height: step.callout.box.height,
-          },
-          data: {
-            text: `${step.callout.tag}\n${step.callout.note}`,
-            title: step.callout.tag,
-            anchor: step.callout.targetPoint,
-            leaderStyle: 'elbow',
-            arrowHead: 'filled',
-            backgroundColor: step.callout.style.backgroundColor,
-            borderColor: step.callout.style.borderColor,
-            borderWidth: step.callout.style.borderWidth,
-            textColor: step.callout.style.textColor,
-            fontSize: step.callout.style.fontSize,
-            fontWeight: 'bold',
-          },
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
-      }
-    } catch {
-      // Non-fatal if annotation store is unavailable in headless CLI/worker contexts
-    }
-
-    return success(
-      `Placed professional vector callout on ${pages.length} page(s)`,
-      [bytesEffect(updatedBytes)],
-    );
-  } catch (err) {
-    return failure(err);
-  }
-}
-
-macroRegistry.register('place_professional_callout', executePlaceProfessionalCallout);
 
 type PlaceTableStep = Extract<MacroStep, { op: 'place_table' }>;
 
