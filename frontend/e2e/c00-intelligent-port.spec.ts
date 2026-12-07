@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasWorkspace } from './fixtures/enggTools';
 import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
@@ -37,8 +37,8 @@ test('C00 intelligent Port Region UI, group links, batch port, and fresh-profile
   const normalPdf = page.getByRole('region', { name: 'Normal PDF' });
   await expect(normalPdf.locator('[data-page="1"] canvas').first()).toBeVisible();
 
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button', { name: 'Source Regions', exact: true }).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button', { name: 'PDF sources', exact: true }).click();
   const regions = page.getByRole('region', { name: 'Source Regions', exact: true });
   await expect(regions.getByTestId('source-region-page')).toBeVisible();
 
@@ -136,8 +136,8 @@ test('C00 intelligent Port Region UI, group links, batch port, and fresh-profile
     });
     const reopenedPdf = reopened.getByRole('region', { name: 'Normal PDF' });
     await expect(reopenedPdf.locator('[data-page="1"] canvas').first()).toBeVisible({ timeout: 20_000 });
-    await (await openEngineeringWorkspaceTools(reopened)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-    await reopened.getByRole('button', { name: 'Source Regions', exact: true }).click();
+    await openCanvasWorkspace(reopened);
+    await reopened.getByRole('button', { name: 'PDF sources', exact: true }).click();
     const reopenedRegions = reopened.getByRole('region', { name: 'Source Regions', exact: true });
     await reopenedRegions.getByRole('button', { name: 'Main ISO-01', exact: true }).click();
     await expect(reopenedRegions.getByLabel('Purpose', { exact: true })).toHaveValue('piping');
@@ -175,8 +175,8 @@ test('single Port Region reads linked dimensions outside the primary crop', asyn
   await chooser.setFiles({ name: 'linked-dimension.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await doc.save()) });
   const normalPdf = page.getByRole('region', { name: 'Normal PDF' });
   await expect(normalPdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button', { name: 'Source Regions', exact: true }).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button', { name: 'PDF sources', exact: true }).click();
   const regions = page.getByRole('region', { name: 'Source Regions', exact: true });
   const sourcePage = regions.getByTestId('source-region-page');
   await expect(sourcePage).toBeVisible();
@@ -243,8 +243,8 @@ test('mixed PDF keeps native and raster route evidence separate through V3 proje
   await chooser.setFiles({ name: 'hybrid-provenance.pdf', mimeType: 'application/pdf', buffer: bytes });
   const normalPdf = page.getByRole('region', { name: 'Normal PDF' });
   await expect(normalPdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button', { name: 'Source Regions', exact: true }).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button', { name: 'PDF sources', exact: true }).click();
   const regions = page.getByRole('region', { name: 'Source Regions', exact: true });
   const sourcePage = regions.getByTestId('source-region-page');
   await expect(sourcePage).toBeVisible();

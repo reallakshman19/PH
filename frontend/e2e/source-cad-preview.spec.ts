@@ -1,4 +1,4 @@
-import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { engineeringTools, openCanvasPdfTools } from './fixtures/enggTools';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,7 @@ async function open(page: Page, onSource?: (bytes:Buffer)=>void, croppedAndRotat
   onSource?.(source);
   await chooser.setFiles({ name: 'source-scene.pdf', mimeType: 'application/pdf', buffer: source });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const port = page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
   return port;
@@ -51,7 +51,7 @@ test('reference and editable paths are separate and preview edits can be undone'
   await preview.getByRole('button', { name: 'PDF reference' }).click();
   await expect.poll(pixels).toBe(source);
   await expect(port.getByTestId('vector-port-status')).toHaveText('CAD preview ready. No annotations were added.');
-  await page.getByRole('button', { name: 'Return to 2D' }).click();
+  await page.getByRole('button', { name: 'Back to PDF' }).click();
   await expect(page.locator('[data-annotation-type="line"]')).toHaveCount(0);
 });
 
@@ -67,7 +67,7 @@ test('replacing a PDF with unbacked Canvas edits requires an explicit discard', 
   await canvas.click({position:{x:100*scale,y:100*scale}});
   await preview.getByRole('button',{name:'Hide path'}).click();
   await expect(preview.getByTestId('source-cad-project-count')).toContainText('1 CAD edit');
-  await page.getByRole('button',{name:'Return to 2D'}).click();
+  await page.getByRole('button',{name:'Back to PDF'}).click();
 
   await page.getByRole('tab',{name:'File'}).click();
   await page.getByRole('button',{name:'New Blank Document',exact:true}).first().click();
@@ -192,7 +192,7 @@ test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save P
   await page.getByLabel('Import editable Writer project or PDF').setInputFiles(legacyPath);
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
   const port=page.getByTestId('pdf-vector-port-panel');
-  if(!(await port.isVisible()))await openCanvasAndMto(page);
+  if(!(await port.isVisible()))await openCanvasPdfTools(page);
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
 
   await selectCadRegion(page,port);
@@ -216,7 +216,7 @@ test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save P
   await expect(preview.getByTestId('source-cad-project-count')).toContainText('0 CAD edits');
   await workspace.getByRole('button',{name:'Back to Source Regions',exact:true}).click();
 
-  await page.getByRole('button',{name:'Close Canvas & MTO',exact:true}).click();
+  await page.getByRole('button',{name:'Back to PDF',exact:true}).click();
   await page.getByRole('tab',{name:'Write',exact:true}).click();
   const [download]=await Promise.all([page.waitForEvent('download',d=>d.suggestedFilename().endsWith('.pdfhub.zip')),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
   const archive=await readFile(await download.path()),zip=await JSZip.loadAsync(archive);
@@ -229,7 +229,7 @@ test('matching legacy PDF CAD edits migrate and V3 changes survive normal Save P
     await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'cad-v3-region.pdfhub.zip',mimeType:'application/zip',buffer:archive});
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
     const inspector=restored.getByTestId('pdf-vector-port-panel');
-    if(!(await inspector.isVisible()))await openCanvasAndMto(restored);
+    if(!(await inspector.isVisible()))await openCanvasPdfTools(restored);
     await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     const regions=await openPortRegion(restored,inspector);
     await regions.getByRole('list',{name:'Saved source regions'}).getByRole('button',{name:'Page 1 selection',exact:true}).click();
@@ -436,7 +436,7 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
   });
   await page.getByRole('button', { name: 'Save Project', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-zip-handoff-failed', 'true');
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await (await engineeringTools(page)).getByRole('button', { name: 'Canvas', exact: true }).click();
   await expect(backup).toContainText('Canvas V3 edits: 1 scope to back up');
   await backup.getByRole('button', { name: 'Go to Save Project', exact: true }).click();
 
@@ -448,7 +448,7 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
   const edits=Object.values(canvasV3.regions[0].document.cadEdits);
   expect(edits).toMatchObject([{pageNumber:1,pathId,x:12.5,y:-8.25,hidden:true}]);
   expect(edits).toHaveLength(1);
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await (await engineeringTools(page)).getByRole('button', { name: 'Canvas', exact: true }).click();
   await expect(backup).toContainText('match the ZIP last sent to your browser');
   await preview.getByLabel('Edited CAD paths').selectOption(pathId);
   await btn('Reset to source').click();
@@ -463,7 +463,7 @@ test('explicit path edits undo, redo and reopen through the existing Save Projec
     await restored.getByRole('tab',{name:'Write',exact:true}).click();
     await restored.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'cad-edits.pdfhub.zip',mimeType:'application/zip',buffer:archive});
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
-    await openCanvasAndMto(restored);
+    await openCanvasPdfTools(restored);
     const panel=restored.getByTestId('pdf-vector-port-panel');
     await panel.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     await panel.getByTestId('port-page-vectors-btn').click();
@@ -512,7 +512,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
   const samples = await drawingSamples(canvas);
   expect(samples).toEqual([255, 0]); // hidden path is white; untouched line is still black.
 
-  await page.getByRole('button', { name: 'Return to 2D' }).click();
+  await page.getByRole('button', { name: 'Back to PDF' }).click();
   await page.getByRole('tab', { name: 'Write' }).click();
   const [download] = await Promise.all([
     page.waitForEvent('download'), page.getByRole('button', { name: 'Save Project',exact:true }).click(),
@@ -540,7 +540,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
     });
     await expect(restored.locator('[data-page="1"] canvas').first()).toBeVisible({ timeout: 30000 });
     const inspector = restored.getByTestId('pdf-vector-port-panel');
-    if (!(await inspector.isVisible())) await openCanvasAndMto(restored);
+    if (!(await inspector.isVisible())) await openCanvasPdfTools(restored);
     await inspector.getByRole('button', { name: 'CAD Shapes', exact: true }).click();
     await inspector.getByTestId('port-page-vectors-btn').click();
     const reopened = restored.getByTestId('source-cad-preview');
@@ -563,7 +563,7 @@ test('CAD path edits survive Save Project and reopen in an independent browser c
       });
       await expect(mismatch.locator('[data-page="1"] canvas').first()).toBeVisible({ timeout: 30000 });
       const inspector = mismatch.getByTestId('pdf-vector-port-panel');
-      if (!(await inspector.isVisible())) await openCanvasAndMto(mismatch);
+      if (!(await inspector.isVisible())) await openCanvasPdfTools(mismatch);
       await inspector.getByRole('button', { name: 'CAD Shapes', exact:true }).click();
       await inspector.getByTestId('port-page-vectors-btn').click();
       const unchanged = mismatch.getByTestId('source-cad-preview');

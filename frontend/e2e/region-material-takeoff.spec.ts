@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasPdfTools } from './fixtures/enggTools';
 import { expect,test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -30,7 +30,7 @@ test('MTO reads the source table and Canvas receives the single checked row',asy
   const normal=page.getByRole('region',{name:'Normal PDF'});
   const normalPage=page.locator('input[inputmode="numeric"][aria-label^="Page "]').first();
   await expect(normal.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
+  await openCanvasPdfTools(page);
   const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'Pipe Runs',exact:true}).click();
   await port.getByRole('checkbox',{name:'Auto Branch Tags'}).check();
@@ -49,7 +49,7 @@ test('MTO reads the source table and Canvas receives the single checked row',asy
   const both=(await lengths.allTextContents()).map(Number);
   const longer=String(Math.max(...both));
   expect(new Set(both).size).toBe(2);
-  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await page.getByRole('button',{name:'PDF sources',exact:true}).click();
   await regions.getByRole('tab',{name:'MTO',exact:true}).click();
   await drawSourceRectangle(page,regions,[40,70,507,320],[600,520]);
   await regions.getByRole('button',{name:'Preview material table'}).click();

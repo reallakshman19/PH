@@ -60,7 +60,16 @@ import {
 } from 'lucide-react';
 import { ScaleCalibrationDialog } from '@/components/dialogs/ScaleCalibrationDialog';
 
-export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegionPortOptions)=>void}> = ({onPortRegion}) => {
+type EngineeringToolPanel = 'all' | 'takeoff' | 'branches' | 'port';
+
+export const TakeoffInspectorTab: React.FC<{
+  mode?: EngineeringToolPanel;
+  onPortRegion?: (options: VectorRegionPortOptions) => void;
+  onCanvasOpened?: () => void;
+}> = ({ mode = 'all', onPortRegion, onCanvasOpened }) => {
+  const showTakeoff = mode === 'all' || mode === 'takeoff';
+  const showPort = mode === 'all' || mode === 'port';
+  const showBranches = mode === 'all' || mode === 'branches';
   usePipingModelSync();
   const [showCalibrationDialog, setShowCalibrationDialog] = useState(false);
   const [showAddBranchForm, setShowAddBranchForm] = useState(false);
@@ -121,7 +130,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
   const [portMode, setPortMode] = useState<VectorPortTargetMode>('pipe');
   const [portIncludeLabels, setPortIncludeLabels] = useState(false);
   const generation = useSessionStore(getDocumentSessionGeneration);
-  const [checkedGroups, setCheckedGroups] = useState<{ generation: number; keys: string[] }>({ generation, keys: [] });
+  const [selection, setSelection] = useState<{ generation: number; ids: ReadonlySet<string> }>();
   const [portAttachBranchTags, setPortAttachBranchTags] = useState(true);
   const [portSelectedLayer, setPortSelectedLayer] = useState('');
   const [portBusy, setPortBusy] = useState(false);
@@ -211,10 +220,36 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
   const canvasKindById = useMemo(() => new Map(filteredAnnotations.map((annotation) => [
     annotation.id, getCanvasGeometryKind(annotation),
   ])), [filteredAnnotations]);
-  const keys = checkedGroups.generation === generation ? checkedGroups.keys : [];
-  const checkedAnnotationIds = summary.groups
-    .filter((group) => keys.includes(group.key))
-    .flatMap((group) => group.annotationIds.filter((id) => canvasKindById.get(id)));
+  // Labels can change or be shared by another page. Keep the actual checked members.
+  const checkedIds = selection?.generation === generation ? selection.ids : undefined;
+  const checkedAnnotations = useMemo(
+    () => filteredAnnotations.filter(annotation => checkedIds?.has(annotation.id)),
+    [filteredAnnotations, checkedIds],
+  );
+  const checkedSummary = useMemo(
+    () => computeTakeoffSummary(checkedAnnotations, getPageCalibration),
+    [checkedAnnotations, getPageCalibration],
+  );
+  const checkedGeometry = checkedAnnotations.filter(annotation => canvasKindById.get(annotation.id));
+  const checkedKinds = new Set(checkedGeometry.map(annotation => canvasKindById.get(annotation.id)));
+  const checkedKind = checkedKinds.size === 1 ? canvasKindById.get(checkedGeometry[0].id) : null;
+  const checkedRows = summary.groups.filter(group => group.annotationIds.every(id => checkedIds?.has(id))).length;
+  const checkMembers = (ids: string[], checked: boolean) => setSelection(previous => {
+    const next = new Set(previous?.generation === generation ? previous.ids : []);
+    for (const id of ids) {
+      if (checked) next.add(id);
+      else next.delete(id);
+    }
+    return { generation, ids: next };
+  });
+  const showCheckedInCanvas = () => {
+    if (!checkedKind || staleEngineering || getDocumentSessionGeneration() !== generation) return;
+    useCanvasPresentation.getState().showGeometry(
+      checkedGeometry.map(annotation => annotation.id), checkedKind,
+      scope === 'page' ? currentPage : undefined,
+    );
+    onCanvasOpened?.();
+  };
   const autoBranchTags = portMode === 'pipe' && portAttachBranchTags;
 
   const fullModel = getFullModel();
@@ -340,15 +375,15 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
     window.open(launchUrl, '_blank', 'noopener,noreferrer');
   };
 
-  const handleExportCsv = () => {
-    const csvContent = generateTakeoffCsv(summary);
+  const handleExportCsv = (checkedOnly = false) => {
+    const csvContent = generateTakeoffCsv(checkedOnly ? checkedSummary : summary);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.setAttribute(
       'download',
-      `takeoff_summary_${scope === 'page' ? `page_${currentPage}` : 'all_pages'}.csv`,
+      `takeoff_${checkedOnly ? 'checked_' : 'summary_'}${scope === 'page' ? `page_${currentPage}` : 'all_pages'}.csv`,
     );
     document.body.appendChild(link);
     link.click();
@@ -399,7 +434,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
   };
 
   const legacyCandidates = useMemo(()=>selectLegacyEngineeringCandidates(legacy),[legacy]);
-  const checkedIdSet=new Set(checkedAnnotationIds);
+  const checkedIdSet = new Set(checkedGeometry.map(annotation => annotation.id));
   const checkedObjects = engineeringData.objects.filter(item=>checkedIdSet.has(item.id));
   const previewGeometryPublish = () => {
     const owner=captureDocumentMutationOwner();
@@ -444,18 +479,19 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
         }}>Confirm Publish to PDF</button>
       </section>}
       {/* Header & Scope Filter */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+      {(showTakeoff || showBranches) && <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-            Quantity Takeoff & Piping Stress
+            {mode === "takeoff" ? "MTO Takeoff" : mode === "branches" ? "Branches & exports" : "Quantity Takeoff & Piping Stress"}
           </h3>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            CAESAR II / XML Builder integration suite
+            {mode === "takeoff" ? "Quantities from drawing geometry, not a scanned material table." : "CAESAR II / XML Builder integration suite"}
           </p>
         </div>
         <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-md">
           <button
             type="button"
+            aria-pressed={scope === 'page'}
             onClick={() => setScope('page')}
             className={`px-2 py-1 text-[11px] font-medium rounded ${
               scope === 'page'
@@ -467,6 +503,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
           </button>
           <button
             type="button"
+            aria-pressed={scope === 'all'}
             onClick={() => setScope('all')}
             className={`px-2 py-1 text-[11px] font-medium rounded ${
               scope === 'all'
@@ -477,10 +514,10 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
             All Pages
           </button>
         </div>
-      </div>
+      </div>}
 
       {/* Summary KPI Cards */}
-      <div className="grid grid-cols-3 gap-2">
+      {(showTakeoff) && <div className="grid grid-cols-3 gap-2">
         <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60">
           <span className="block text-[10px] font-semibold text-blue-700 dark:text-blue-300 uppercase">
             Total Items
@@ -505,10 +542,10 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
             {fullModel.coordinateRows.length}
           </span>
         </div>
-      </div>
+      </div>}
 
       {/* Scale Status Banner */}
-      <div className="flex items-center justify-between p-2 rounded-md bg-slate-100 dark:bg-slate-800/80 text-xs text-slate-700 dark:text-slate-300">
+      {(showTakeoff || showPort) && <div className="flex items-center justify-between p-2 rounded-md bg-slate-100 dark:bg-slate-800/80 text-xs text-slate-700 dark:text-slate-300">
         <div className="flex items-center gap-1.5 truncate">
           <Ruler className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
           <span className="truncate">Scale: 1:{currentCalibration.scaleRatio} ({currentCalibration.unit})</span>
@@ -520,10 +557,10 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
         >
           Change
         </button>
-      </div>
+      </div>}
 
       {/* Layer 1-3: PDF Vector-to-Canvas Porting Card */}
-      <div
+      {(showPort) && <div
         data-testid="pdf-vector-port-panel"
         className="p-2.5 rounded-lg border border-cyan-200 dark:border-cyan-900/60 bg-cyan-50/60 dark:bg-cyan-950/20 space-y-2"
       >
@@ -630,7 +667,10 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
                   const page = await pdfDoc.getPage(currentPage);
                   if (portMode === 'cad' && !editableCanvasObjects) {
                     const scene = await openSourceCadPreview(pdfDoc, page, owner);
-                    if (scene) setVectorRoiStatus('CAD preview ready. No annotations were added.');
+                    if (scene) {
+                      setVectorRoiStatus('CAD preview ready. No annotations were added.');
+                      onCanvasOpened?.();
+                    }
                     return;
                   }
                   const activePageId = pageGraph?.pages[currentPage - 1]?.pageId;
@@ -657,6 +697,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
                       if (result === 'no-geometry') setVectorRoiStatus('No geometry for the selected Canvas mode was found.');
                       return;
                     }
+                    onCanvasOpened?.();
                     setVectorRoiStatus(
                       `Ported ${res.stats.polylinesCreated} polylines, ${res.stats.linesCreated} lines, ${res.stats.rectsCreated} rects, ${res.stats.polygonsCreated} polygons (${res.attachedBranchCount} tagged)`,
                     );
@@ -874,27 +915,30 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
             )}
           </div>
         )}
-      </div>
+      </div>}
 
+      {showTakeoff && <>
       {/* Grouped Items List */}
       <div className="space-y-1.5">
         <span className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
           Aggregated Takeoff Items ({summary.groups.length})
         </span>
 
-        {summary.groups.length > 0 && (
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={checkedAnnotationIds.length === 0}
-            onClick={() => useCanvasPresentation.getState().showGeometry(
-              checkedAnnotationIds,
-              checkedAnnotationIds.some((id) => canvasKindById.get(id) === 'piping') ? 'piping' : 'shapes',
-            )}
-          >
+        {summary.groups.length > 0 && <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="secondary" disabled={!checkedKind || staleEngineering} onClick={showCheckedInCanvas}>
             Load checked to 3D Canvas
           </Button>
-        )}
+          <Button type="button" variant="secondary" onClick={() => checkMembers(filteredAnnotations.map(item => item.id), true)}>
+            Check all in scope
+          </Button>
+          <Button type="button" variant="secondary" disabled={!checkedAnnotations.length}
+            onClick={() => checkMembers(filteredAnnotations.map(item => item.id), false)}>
+            Clear checks in scope
+          </Button>
+          <span role="status" className="text-xs">{checkedRows} of {summary.groups.length} rows checked</span>
+        </div>}
+        {checkedKinds.size > 1 && <p className="text-xs">Choose only pipe runs or only CAD shapes for the 3D handoff. You can export both together.</p>}
+        {checkedAnnotations.length > checkedGeometry.length && <p className="text-xs">Non-geometry items are available in CSV and are not sent to Canvas.</p>}
         {summary.groups.length === 0 ? (
           <div className="py-4 text-center text-xs text-slate-400">
             No annotations found on this {scope === 'page' ? 'page' : 'document'}.
@@ -905,14 +949,15 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
               <div key={group.key} className="p-2.5 text-xs flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors">
                 <input
                   type="checkbox"
-                  aria-label={`Load ${group.label} (${group.type}, ${group.unit}) to 3D Canvas`}
-                  title={group.annotationIds.some((id) => canvasKindById.get(id)) ? 'Include this geometry' : 'Text and other non-geometry items cannot be loaded into 3D Canvas'}
-                  disabled={!group.annotationIds.some((id) => canvasKindById.get(id))}
-                  checked={keys.includes(group.key)}
-                  onChange={(event) => setCheckedGroups({
-                    generation,
-                    keys: event.target.checked ? [...keys, group.key] : keys.filter((key) => key !== group.key),
-                  })}
+                  aria-label={mode === "takeoff"
+                    ? `Select ${group.label} (${group.type}, ${group.unit})`
+                    : `Load ${group.label} (${group.type}, ${group.unit}) to 3D Canvas`}
+                  title={group.annotationIds.some((id) => canvasKindById.get(id)) ? 'Include in checked export and Canvas handoff' : 'Include in checked CSV export'}
+                  checked={group.annotationIds.every(id => checkedIds?.has(id))}
+                  ref={node => {
+                    if (node) node.indeterminate = group.annotationIds.some(id => checkedIds?.has(id)) && !group.annotationIds.every(id => checkedIds?.has(id));
+                  }}
+                  onChange={event => checkMembers(group.annotationIds, event.target.checked)}
                 />
                 <div className="min-w-0 flex-1 pr-2">
                   <div className="font-medium text-slate-800 dark:text-slate-200 truncate" title={group.label}>
@@ -949,16 +994,22 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
         className="rounded border px-2 py-1 text-xs disabled:opacity-40">Publish checked geometry…</button>
 
       {/* Standard Takeoff Actions */}
-      <div className="grid grid-cols-2 gap-2 pt-1">
+      <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
         <Button
           type="button"
           variant="secondary"
-          onClick={handleExportCsv}
+          onClick={() => handleExportCsv()}
           disabled={summary.groups.length === 0}
           className="flex items-center justify-center gap-1.5 text-xs py-1.5"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Export CSV</span>
+        </Button>
+
+        <Button type="button" variant="secondary" onClick={() => handleExportCsv(true)} disabled={!checkedAnnotations.length}
+          className="flex items-center justify-center gap-1.5 text-xs py-1.5">
+          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+          Export checked rows as CSV
         </Button>
 
         <Button
@@ -973,9 +1024,10 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
           <span>Publish to PDF</span>
         </Button>
       </div>
+      </>}
 
       {/* XML Builder & CAESAR II Interoperability Suite */}
-      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+      {showBranches && <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <Code2 className="w-4 h-4 text-purple-600 dark:text-purple-400" />
@@ -989,7 +1041,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
         </div>
 
         {/* Branch, Elevation & 3D Routing Mode inputs */}
-        <div className="grid grid-cols-3 gap-2 text-xs">
+        <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
           <div>
             <label htmlFor="piping-branch-input" className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-0.5">
               Branch Name
@@ -1216,7 +1268,7 @@ export const TakeoffInspectorTab: React.FC<{onPortRegion?: (options:VectorRegion
           <ExternalLink className="w-3.5 h-3.5" />
           <span>Open in XML Builder (Web App)</span>
         </Button>
-      </div>
+      </div>}
 
       {showCalibrationDialog && (
         <ScaleCalibrationDialog

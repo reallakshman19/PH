@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
+import { openEnggTools, openCanvasWorkspace } from './fixtures/enggTools';
 import { expandRegionTools } from './fixtures/sourceRegionSelection';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
@@ -32,9 +32,9 @@ test('C01/C02 Engineering V3 renders native content, supports 3D extrusion, cali
   const normal = page.getByRole('region', { name: 'Normal PDF' });
   await expect(normal.locator('[data-page="1"] canvas').first()).toBeVisible();
 
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  const engineering = page.getByRole('region', { name: 'Canvas and MTO' });
-  await engineering.getByRole('button', { name: 'Source Regions', exact: true }).click();
+  await openCanvasWorkspace(page);
+  const engineering = page.getByRole('region', { name: 'Canvas V3 workspace' });
+  await engineering.getByRole('button', { name: 'PDF sources', exact: true }).click();
   const regions = engineering.getByRole('region', { name: 'Source Regions' });
   await expect(regions.getByLabel('Read-only PDF source page 1')).toBeVisible();
 

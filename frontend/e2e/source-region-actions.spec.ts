@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasWorkspace, openCanvasPdfTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { expandRegionTools, drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
@@ -21,7 +21,7 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   const normal=page.getByRole('region',{name:'Normal PDF'});
   const nav=page.locator('input[inputmode="numeric"][aria-label^="Page "]').first();
   await expect(normal.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
+  await openCanvasPdfTools(page);
   await page.getByTestId('pdf-vector-port-panel').getByRole('button',{name:'CAD Shapes',exact:true}).click();
   const region=await openPortRegion(page,page.getByTestId('pdf-vector-port-panel'));
   const sourcePage=region.getByRole('spinbutton',{name:'Source page'});
@@ -71,8 +71,8 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   await button('Preview CAD Shapes').click();
   const preview=page.getByRole('region',{name:'Guided CAD preview'});
   await expect(preview.getByTestId('source-cad-count')).toHaveText('Page 131 region: 2 source paths');
-  // Re-enter from MTO while a CAD preview was left open.
-  await page.getByRole('button',{name:'MTO tools',exact:true}).click();
+  // Re-enter through the Canvas PDF tools while a CAD preview was left open.
+  await openCanvasPdfTools(page);
   await openPortRegion(page,page.getByTestId('pdf-vector-port-panel'));
   await expect(sourcePage).toHaveValue('131');
   expect(await rect()).toEqual(originalRect);
@@ -109,6 +109,8 @@ test('Source page 131 supplies one rectangle to Canvas, MTO and sidebar OCR', as
   expect(await rect()).toEqual(originalRect);
   await mtoTab.click();
   await button('Open existing MTO tools').click();
+  await expect(page.getByRole('region',{name:'MTO Takeoff',exact:true})).toBeVisible();
+  await openCanvasPdfTools(page);
   await openPortRegion(page,page.getByTestId('pdf-vector-port-panel'));
   await expect(canvasTab).toHaveAttribute('aria-selected','true');
   await expect(sourcePage).toHaveValue('131');
@@ -141,8 +143,8 @@ test('on a narrow screen the source rectangle remains usable across region modes
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Browse Files'}).click()]);
   await chooser.setFiles({name:'narrow-source.pdf',mimeType:'application/pdf',buffer:Buffer.from(await input.save())});
   const normal=page.getByRole('region',{name:'Normal PDF'});
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button',{name:'PDF sources',exact:true}).click();
   const region=page.getByRole('region',{name:'Source Regions',exact:true});
   await expect(normal).toBeHidden();
   const raster=region.getByTestId('source-region-page');
@@ -156,7 +158,7 @@ test('on a narrow screen the source rectangle remains usable across region modes
   await expect(region.getByRole('tabpanel',{name:'MTO'})).toContainText('The same rectangle is selected');
   await expect(raster.locator('svg rect')).toHaveCount(1);
   await expect(normal).toBeHidden();
-  await page.getByRole('button',{name:'Show Normal PDF'}).click();
+  await page.getByRole('region',{name:'Canvas V3 workspace'}).getByRole('button',{name:'Back to PDF'}).click();
   await expect(normal.getByRole('region',{name:'PDF viewport'})).toBeVisible();
   await expect(region).toBeHidden();
 });

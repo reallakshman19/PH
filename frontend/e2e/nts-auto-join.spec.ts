@@ -1,4 +1,4 @@
-import { openCanvasAndMto, openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { engineeringTools, openCanvasPdfTools, openMtoTakeoff } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import JSZip from 'jszip';
@@ -21,18 +21,22 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
   const original = Buffer.from(await pdf.save());
   await chooser.setFiles({ name: 'nts-join.pdf', mimeType: 'application/pdf', buffer: original });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const takeoff = page.getByTestId('pdf-vector-port-panel');
   await takeoff.getByRole('button', { name:'Pipe Runs', exact: true }).click();
   await takeoff.getByTestId('port-page-vectors-btn').click();
   await expect(canvas(page)).toBeVisible();
-  await canvas(page).getByRole('button', { name: 'Return to 2D' }).click();
-  const mto=page.getByTestId('takeoff-inspector-tab');
+  await page.getByRole('button', { name: 'Back to PDF', exact: true }).click();
+  const mto=(await openMtoTakeoff(page)).getByTestId('takeoff-inspector-tab');
   await expect(mto.getByTestId('engineering-object-count')).toHaveText('2 Canvas/MTO objects');
   await expect(page.getByRole('region',{name:'Normal PDF'}).locator('[data-annotation-type]')).toHaveCount(0);
-  await mto.getByTestId('tab-branches').click();
+  await (await engineeringTools(page)).getByRole('button', { name: 'Canvas', exact: true }).click();
+  const workspace=page.getByRole('region',{name:'Canvas V3 workspace',exact:true});
+  await workspace.locator('summary').filter({hasText:/^Branches \& exports$/}).click();
+  const branches=workspace.getByTestId('takeoff-inspector-tab').filter({visible:true});
+  await branches.getByTestId('tab-branches').click();
   for (let i=0;i<2;i++) {
-    const edit=mto.getByTestId(/^edit-branch-btn-/).nth(i);
+    const edit=branches.getByTestId(/^edit-branch-btn-/).nth(i);
     const row=edit.locator('xpath=ancestor::tr');
     await row.getByRole('cell').first().dblclick();
     const tag=row.getByTestId(/^branch-edit-branchName-/);
@@ -45,7 +49,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
     await bore.press('Enter');
     await expect(row.getByRole('cell').nth(2)).toHaveText('80 mm');
   }
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas', exact: true }).click();
+  await workspace.locator('summary').filter({hasText:/^Branches \& exports$/}).click();
   await canvas(page).getByRole('button', { name: 'Auto Join', exact: true }).click();
   const feature = panel(page), tolerance = feature.getByLabel('Sheet tolerance in millimetres');
   await expect(tolerance).toHaveValue('6');
@@ -94,7 +98,7 @@ test('NTS Auto Join uses the PDF sheet gap, supports batch undo, and restores re
     await opened.getByLabel('Import editable Writer project or PDF')
       .setInputFiles({ name:'nts-review.pdfhub.zip', mimeType:'application/zip', buffer:archive });
     await expect(opened.locator('[data-page="1"] canvas').first()).toBeVisible();
-    await (await openEngineeringWorkspaceTools(opened)).getByRole('button', { name: '3D Canvas', exact: true }).click();
+    await (await engineeringTools(opened)).getByRole('button', { name: 'Canvas', exact: true }).click();
     await canvas(opened).getByRole('button', { name: 'Auto Join', exact:true }).click();
     await expect(panel(opened)).toContainText('1 review join on this page');
     await expect(panel(opened).getByRole('img', { name: 'NTS linked endpoints on the sheet' })).toBeVisible();

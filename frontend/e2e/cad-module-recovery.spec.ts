@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { engineeringTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
@@ -26,12 +26,12 @@ test('a missing Canvas module does not reload the workspace or discard pending m
   await surface.click({ position: { x: 180, y: 190 } });
   const note = surface.getByText('New note', { exact: true });
   await expect(note).toBeVisible();
-  const canvas = (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: '3D Canvas' });
+  const canvas = (await engineeringTools(page)).getByRole('button', { name: 'Canvas', exact: true });
   expect(blocked).toBe(0);
   await canvas.click();
   await expect(page.getByRole('alert').filter({ hasText: '3D Canvas couldn’t load' })).toBeVisible();
   expect(blocked).toBe(1);
-  await page.getByRole('button', { name: 'Return to 2D' }).click();
+  await page.getByRole('button', { name: 'Back to PDF' }).click();
   await expect(note).toBeVisible();
   await expect(canvas).toBeFocused();
 });

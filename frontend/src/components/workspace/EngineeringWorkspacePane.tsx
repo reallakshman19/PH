@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { ArrowLeft } from 'lucide-react';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import type { SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import type { VectorRegionPortOptions } from '@/core/cad-modeling/store';
-import { openTakeoffWorkspace, type SourceRegionTool } from '@/core/cad-modeling/takeoffPresentation';
+import { closeTakeoffWorkspace, type SourceRegionTool } from '@/core/cad-modeling/takeoffPresentation';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import type { SourceRegionMode } from './SourceRegionsPanel';
 import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
@@ -12,121 +11,142 @@ import { Cad3DWorkspace } from '../cad/LazyCad3DWorkspace';
 const WorkspaceTakeoff = React.lazy(async () => ({
   default: (await import('../inspector/TakeoffInspectorTab')).TakeoffInspectorTab,
 }));
-
 const SourceRegions = React.lazy(async () => ({
   default: (await import('./SourceRegionsPanel')).SourceRegionsPanel,
 }));
+const button = 'min-h-7 rounded border px-2 text-xs aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950 max-sm:min-h-11';
+
+export function EngineeringTakeoffPane({onShowPdf, onClose}: {onShowPdf:()=>void; onClose:()=>void}) {
+  const closeRef = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => { closeRef.current?.focus({preventScroll:true}); }, []);
+  return <section aria-label="MTO Takeoff" onKeyDown={event=>{
+    if(event.key==='Escape'&&!event.defaultPrevented) {event.preventDefault();event.stopPropagation();onClose();}
+  }} className="flex h-full min-h-0 flex-col bg-white dark:bg-slate-950">
+    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs dark:border-slate-800">
+      <h2 className="mr-auto font-semibold">MTO Takeoff</h2>
+      <button className={button+' @[40rem]:hidden'} type="button" onClick={onShowPdf}>Show Normal PDF</button>
+      <button ref={closeRef} className={button} type="button" onClick={onClose}>Close MTO Takeoff</button>
+    </header>
+    <div className="min-h-0 flex-1 overflow-auto">
+      <ErrorBoundary zone="MTO Takeoff">
+        <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading takeoff…</p>}>
+          <WorkspaceTakeoff mode="takeoff"/>
+        </React.Suspense>
+      </ErrorBoundary>
+    </div>
+  </section>;
+}
 
 export function EngineeringWorkspacePane({
-  is3DOpen, takeoffOpen, pageNumber, pdf, sourceRevision, sourceRegionRequest, sourceRegionMode, sampleTour=false, onShowPdf, onClose, onReturnToPdf, onLocateSourcePath, onOpenSaveProject,
+  visible,pageNumber,pdf,sourceRevision,sourceRegionRequest,sourceRegionMode,sampleTour=false,convertedDrawing,onClose,onLocateSourcePath,onOpenSaveProject,onOpenTakeoff,onOcrSidebar,
 }: {
-  is3DOpen: boolean;
-  takeoffOpen: boolean;
-  pageNumber: number;
-  pdf: PDFDocumentProxy | null;
-  sourceRevision: string;
-  sourceRegionRequest: number | null;
-  sourceRegionMode: SourceRegionTool | null;
-  sampleTour?: boolean;
-  onShowPdf: () => void;
-  onClose: () => void;
-  onReturnToPdf: () => void;
-  onLocateSourcePath: (preview: SourceScenePreview, pathId: string) => void;
-  onOpenSaveProject: () => void;
+  visible:boolean;
+  pageNumber:number;
+  pdf:PDFDocumentProxy|null;
+  sourceRevision:string;
+  sourceRegionRequest:number|null;
+  sourceRegionMode:SourceRegionTool|null;
+  sampleTour?:boolean;
+  convertedDrawing?:React.ReactNode;
+  onClose:()=>void;
+  onLocateSourcePath:(preview:SourceScenePreview,pathId:string)=>void;
+  onOpenSaveProject:()=>void;
+  onOpenTakeoff:()=>void;
+  onOcrSidebar:()=>void;
 }) {
-  const [showRegions, setShowRegions] = useState(sampleTour || sourceRegionRequest!==null);
-  const [regionMode,setRegionMode] = useState<SourceRegionMode>(sourceRegionMode??'canvas');
-  const [regionPort,setRegionPort] = useState<{revision:string;options:VectorRegionPortOptions}>();
-  // Preserve the drawn selection after a Canvas port without leaving an editable
-  // overlay mounted over the ordinary PDF.
-  const [regionsVisited,setRegionsVisited] = useState(sampleTour || sourceRegionRequest!==null);
+  const initialSources=sampleTour || sourceRegionRequest!==null;
+  const [tab,setTab]=useState<'canvas'|'sources'|'tools'|'converted'>(convertedDrawing?'converted':initialSources?'sources':'canvas');
+  const [regionMode,setRegionMode]=useState<SourceRegionMode>(sourceRegionMode??'canvas');
+  const [regionPort,setRegionPort]=useState<{revision:string;options:VectorRegionPortOptions}>();
+  const [regionsVisited,setRegionsVisited]=useState(initialSources);
+  const [toolsVisited,setToolsVisited]=useState(false);
   const [seenSourceRequest,setSeenSourceRequest]=useState(sourceRegionRequest);
   const [sourceEntry,setSourceEntry]=useState(0);
+  const [branchesOpen,setBranchesOpen]=useState(false);
+  const backRef=React.useRef<HTMLButtonElement>(null);
+  const setView=useCanvasPresentation(state=>state.setView);
+  const view=useCanvasPresentation(state=>state.view);
+  const selection=useCanvasPresentation(state=>state.sourceIds);
+  const [priorSelection,setPriorSelection]=useState(selection);
+  const hasConverted=Boolean(convertedDrawing);
+  const [priorConverted,setPriorConverted]=useState(hasConverted);
+  React.useEffect(()=>{if(visible)backRef.current?.focus({preventScroll:true});},[visible]);
+  if(priorConverted!==hasConverted) {
+    setPriorConverted(hasConverted);
+    if(hasConverted||tab==='converted')setTab(hasConverted?'converted':'canvas');
+  }
+  if(priorSelection!==selection) {
+    setPriorSelection(selection);
+    if(selection&&visible)setTab('canvas');
+  }
   if(seenSourceRequest!==sourceRegionRequest) {
     setSeenSourceRequest(sourceRegionRequest);
     if(sourceRegionRequest!==null && sourceRegionMode) {
-      setShowRegions(true);
-      setRegionsVisited(true);
-      setRegionMode(sourceRegionMode);
+      setTab('sources');setRegionsVisited(true);setRegionMode(sourceRegionMode);
       setSourceEntry(entry=>entry+1);
     }
   }
-  function setOutput(options: VectorRegionPortOptions) {
-    setRegionPort({revision:sourceRevision,options});
-  }
+
   function openRegions(options?:VectorRegionPortOptions) {
-    setRegionsVisited(true);
-    setSourceEntry(entry=>entry+1);
-    if(options) {
-      setRegionMode('canvas');
-      setOutput(options);
-    }
-    setShowRegions(true);
+    setRegionsVisited(true);setSourceEntry(entry=>entry+1);
+    if(options){setRegionMode('canvas');setRegionPort({revision:sourceRevision,options});}
+    setTab('sources');
   }
-  return (
-    <section className="flex h-full min-h-0 flex-col bg-white dark:bg-slate-950" aria-label="Canvas and MTO">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs dark:border-slate-800">
-        <h2 className="mr-auto font-semibold">Canvas &amp; MTO</h2>
-        <button type="button" aria-pressed={!showRegions && !is3DOpen} onClick={() => { setShowRegions(false); openTakeoffWorkspace(); }}
-          className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">MTO tools</button>
-        <button type="button" aria-pressed={!showRegions && is3DOpen} onClick={() => { setShowRegions(false); useCanvasPresentation.getState().open(); }}
-          className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">Canvas view</button>
-        <button type="button" aria-pressed={showRegions} onClick={() => openRegions()}
-          className="rounded border px-2 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-950">Source Regions</button>
-        <button type="button" onClick={onShowPdf}
-          className="rounded border px-2 py-1 @[40rem]:hidden">Show Normal PDF</button>
-        <button type="button" aria-label="Close Canvas & MTO" className="rounded border px-2 py-1" onClick={onClose}>Close</button>
-      </div>
-      {regionsVisited && <div hidden={!showRegions} className="min-h-0 flex-1 flex-col" style={{display:showRegions?'flex':undefined}}>
-        <ErrorBoundary zone="Source Regions">
-        <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading Source Regions…</p>}>
-          <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour}
-            visible={showRegions} portOptions={regionPort?.revision===sourceRevision?regionPort.options:undefined}
-            mode={regionMode} entry={sourceEntry} onModeChange={setRegionMode} onPortOptionsChange={setOutput}
+  function showCanvas(next:'shapes'|'piping') {
+    useCanvasPresentation.getState().open();
+    closeTakeoffWorkspace();
+    setView(next);
+    setTab('canvas');
+  }
+  return <section aria-label="Canvas V3 workspace"
+    className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-slate-950"
+    onKeyDown={event=>{
+      if(event.key!=='Escape'||event.defaultPrevented||event.target instanceof HTMLSelectElement)return;
+      event.preventDefault();event.stopPropagation();
+      if(tab!=='canvas'&&tab!=='converted')setTab(convertedDrawing?'converted':'canvas');
+      else if(tab==='converted'||!useCanvasPresentation.getState().goBack())onClose();
+    }}>
+    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs dark:border-slate-800">
+      <button ref={backRef} type="button" title="Back to PDF" className={button} onClick={onClose}>Back to PDF</button>
+      <h2 className="mr-auto font-semibold">Canvas V3</h2>
+      {convertedDrawing && <button type="button" className={button} aria-pressed={tab==='converted'} onClick={()=>setTab('converted')}>Converted drawing</button>}
+      <button type="button" className={button} title="2D view of existing PDF drawing geometry" aria-pressed={tab==='canvas'&&view==='shapes'} onClick={()=>showCanvas('shapes')}>2D</button>
+      <button type="button" className={button} aria-pressed={tab==='canvas'&&view!=='shapes'} onClick={()=>showCanvas('piping')}>3D</button>
+      <button type="button" className={button} aria-pressed={tab==='sources'} onClick={()=>openRegions()}>PDF sources</button>
+      <button type="button" className={button} aria-pressed={tab==='tools'} onClick={()=>{setToolsVisited(true);setTab('tools');}}>PDF tools</button>
+    </header>
+    {regionsVisited&&<div hidden={tab!=='sources'} className="min-h-0 flex-1 flex-col" style={{display:tab==='sources'?'flex':undefined}}>
+      <ErrorBoundary zone="PDF source manager">
+        <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading PDF sources…</p>}>
+          <SourceRegions key={sourceRevision} pdf={pdf} initialPage={pageNumber} sampleTour={sampleTour} visible={visible&&tab==='sources'}
+            portOptions={regionPort?.revision===sourceRevision?regionPort.options:undefined}
+            mode={regionMode} entry={sourceEntry} onModeChange={setRegionMode}
+            onPortOptionsChange={options=>setRegionPort({revision:sourceRevision,options})}
             onLocateSourcePath={onLocateSourcePath}
-            onOpenMto={()=>{setShowRegions(false);openTakeoffWorkspace();}}
-            onPorted={() => setShowRegions(false)} />
+            onOpenMto={onOpenTakeoff} onOcrSidebar={onOcrSidebar}
+            onPorted={()=>{closeTakeoffWorkspace();useCanvasPresentation.getState().open();setTab('canvas');}}/>
         </React.Suspense>
-        </ErrorBoundary>
-      </div>}
-      {is3DOpen && !showRegions ? (
-        <section
-          aria-label="3D Canvas"
-          data-testid="workspace-3d-canvas-container"
-          onKeyDown={event=>{
-            if(event.key!=='Escape'||event.defaultPrevented)return;
-            event.preventDefault();event.stopPropagation();
-            if(!useCanvasPresentation.getState().goBack())onReturnToPdf();
-          }}
-          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-100 dark:bg-slate-950"
-        >
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">3D Canvas</h2>
-            <button
-              type="button"
-              title="Back to PDF"
-              onClick={onReturnToPdf}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Return to 2D
-            </button>
-          </div>
-          <ErrorBoundary zone="3D Canvas">
-            <React.Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Loading 3D Canvas…</p>}>
-              <Cad3DWorkspace pageNumber={pageNumber} onLocateSourcePath={onLocateSourcePath}
-                onOpenSaveProject={onOpenSaveProject} />
-            </React.Suspense>
-          </ErrorBoundary>
-        </section>
-      ) : null}
-      {takeoffOpen && <div hidden={is3DOpen || showRegions} className="min-h-0 flex-1 overflow-hidden">
-          <ErrorBoundary zone="Canvas & MTO">
-            <React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading MTO…</p>}>
-              <WorkspaceTakeoff onPortRegion={openRegions} />
-            </React.Suspense>
-          </ErrorBoundary>
-        </div>}
-    </section>
-  );
+      </ErrorBoundary>
+    </div>}
+    {convertedDrawing&&<div hidden={tab!=='converted'} inert={tab!=='converted'}
+      className="min-h-0 flex-1 flex-col" style={{display:tab==='converted'?'flex':undefined}}>{convertedDrawing}</div>}
+    {toolsVisited&&<div hidden={tab!=='tools'} inert={tab!=='tools'} className="min-h-0 flex-1 overflow-auto">
+      <ErrorBoundary zone="PDF tools"><React.Suspense fallback={<p role="status">Loading PDF tools…</p>}>
+        <WorkspaceTakeoff mode="port" onPortRegion={openRegions} onCanvasOpened={()=>setTab('canvas')}/>
+      </React.Suspense></ErrorBoundary>
+    </div>}
+    {visible&&tab==='canvas'&&<>
+      <div aria-label="3D Canvas" role="region" data-testid="workspace-3d-canvas-container" className="flex min-h-0 flex-1 flex-col overflow-auto bg-slate-100 dark:bg-slate-950">
+        <ErrorBoundary zone="Canvas"><React.Suspense fallback={<p role="status" className="p-4 text-xs">Loading Canvas…</p>}>
+          <Cad3DWorkspace pageNumber={pageNumber} onLocateSourcePath={onLocateSourcePath} onOpenSaveProject={onOpenSaveProject}/>
+        </React.Suspense></ErrorBoundary>
+      </div>
+      <details open={branchesOpen} className="max-h-[45%] shrink-0 overflow-auto border-t p-2 text-xs" onToggle={event=>setBranchesOpen(event.currentTarget.open)}>
+        <summary className="min-h-7 cursor-pointer font-semibold">Branches &amp; exports</summary>
+        {branchesOpen&&<ErrorBoundary zone="Canvas branches"><React.Suspense fallback={<p role="status">Loading branches…</p>}>
+          <WorkspaceTakeoff mode="branches"/>
+        </React.Suspense></ErrorBoundary>}
+      </details>
+    </>}
+  </section>;
 }

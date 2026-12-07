@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools, openEnggTools } from './fixtures/enggTools';
+import { engineeringTools, openEnggTools, openEngineeringWorkspaceTools, openCanvasWorkspace } from './fixtures/enggTools';
 import { expect, test, type Page } from '@playwright/test';
 import { degrees, PDFDocument, rgb } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
@@ -63,17 +63,18 @@ test('converts from the main PDF, routes overrides, preserves source, and restor
   await expect(review.getByRole('button',{name:'Open editable Canvas'})).toBeInViewport();
   await review.getByRole('button',{name:'Open editable Canvas'}).click();
   const result=page.getByRole('region',{name:'Editable Canvas',exact:true});
+  const canvas=page.getByRole('region',{name:'Canvas V3 workspace',exact:true});
   await expect(result.getByTestId('v3-engine-used')).toContainText('piping-v3');
   await expect(result.getByTestId('v3-engine-used')).toHaveAttribute('data-representation','pipe-od');
   await expect(pdf).toBeHidden();
   await expect(page.getByRole('complementary',{name:'Engineering tool panel'})).toHaveCount(0);
   const [workspaceBounds,resultBounds]=await Promise.all([
-    page.getByTestId('pdf-engineering-layout').boundingBox(), result.boundingBox(),
+    page.getByTestId('pdf-engineering-layout').boundingBox(), canvas.boundingBox(),
   ]);
   expect(resultBounds!.width).toBeCloseTo(workspaceBounds!.width,0);
   expect(resultBounds!.height).toBeCloseTo(workspaceBounds!.height,0);
   await expect(result.getByRole('button',{name:'Convert to Canvas',exact:true})).toBeEnabled();
-  await expect(result.getByRole('button',{name:'Back to PDF',exact:true})).toBeFocused();
+  await expect(canvas.getByRole('button',{name:'Back to PDF',exact:true})).toBeFocused();
   const [download]=await Promise.all([page.waitForEvent('download'),result.getByRole('button',{name:'Save V3 project ZIP'}).click()]);
   const zip=await JSZip.loadAsync(await readFile((await download.path())!));
   const project=JSON.parse(await zip.file('engineering-v3/project.json')!.async('text'));
@@ -81,7 +82,7 @@ test('converts from the main PDF, routes overrides, preserves source, and restor
   const exported=project.regions[0].document.base;
   expect(exported.routes.length).toBeGreaterThan(0);
   expect(exported.acquired.input.region.rect.x).toBeCloseTo(42,0);
-  await result.getByRole('button',{name:'Back to PDF',exact:true}).click();
+  await canvas.getByRole('button',{name:'Back to PDF',exact:true}).click();
   await expect(trigger).toBeFocused();
   await expect(sidebar).toBeVisible();
   await expect(inspector).toBeVisible();
@@ -107,14 +108,14 @@ test('converts from the main PDF, routes overrides, preserves source, and restor
       name:'guided-reopen.pdfhub.zip',mimeType:'application/zip',buffer:fullArchive,
     });
     await expect(reopened.locator('[data-page="1"] canvas').first()).toBeVisible();
-    await (await openEngineeringWorkspaceTools(reopened)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-    await reopened.getByRole('button',{name:'Source Regions',exact:true}).click();
+    await openCanvasWorkspace(reopened);
+    await reopened.getByRole('button',{name:'PDF sources',exact:true}).click();
     await expect(reopened.getByRole('button',{name:'Page 1 crop',exact:true})).toBeVisible();
   } finally { await fresh.close(); }
 
   // The converted crop is available to the existing tools after returning.
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button',{name:'PDF sources',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await expect(regions.getByRole('button',{name:'Page 1 crop'})).toBeVisible();
   await expect(regions.getByRole('tab',{name:'OCR',exact:true})).toBeVisible();
@@ -137,6 +138,7 @@ test('cancel and redraw do not save; rotated page falls back to editable Native 
   await review.getByRole('combobox',{name:'Drawing type'}).selectOption('general-cad');
   await review.getByRole('button',{name:'Open editable Canvas'}).click();
   const result=page.getByRole('region',{name:'Editable Canvas',exact:true});
+  const canvas=page.getByRole('region',{name:'Canvas V3 workspace',exact:true});
   await expect(result.getByRole('button',{name:'Native CAD',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(result.getByTestId('v3-engine-used')).toContainText('native-cad');
   await result.getByRole('button',{name:'Engineering routes',exact:true}).click();
@@ -158,8 +160,8 @@ test('cancel and redraw do not save; rotated page falls back to editable Native 
   expect(project.regions).toHaveLength(1);
   expect(project.regions[0].document.base.acquired.input.region.pageNumber).toBe(2);
   expect(Object.values(project.regions[0].document.cadEdits)).toEqual(expect.arrayContaining([expect.objectContaining({native:expect.any(Object)})]));
-  await result.getByRole('button',{name:'Back to PDF',exact:true}).click();
-  await expect((await openEngineeringWorkspaceTools(page)).getByRole('button',{name:'Open Canvas & MTO'})).toBeVisible();
+  await canvas.getByRole('button',{name:'Back to PDF',exact:true}).click();
+  await expect((await engineeringTools(page)).getByRole('button',{name:'Canvas',exact:true})).toBeVisible();
 });
 
 test('narrow layout keeps open and Back to PDF in reach without a duplicate page viewer',async({page})=>{
@@ -174,15 +176,16 @@ test('narrow layout keeps open and Back to PDF in reach without a duplicate page
   await review.getByRole('combobox',{name:'Drawing type'}).selectOption('schematic');
   await review.getByRole('button',{name:'Open editable Canvas'}).click();
   const result=page.getByRole('region',{name:'Editable Canvas',exact:true});
-  await expect(result.getByRole('button',{name:'Back to PDF',exact:true})).toBeInViewport();
+  const canvas=page.getByRole('region',{name:'Canvas V3 workspace',exact:true});
+  await expect(canvas.getByRole('button',{name:'Back to PDF',exact:true})).toBeInViewport();
   await expect(result.getByTestId('v3-engine-used')).toContainText('schematic-v3');
   await expect(page.getByRole('region',{name:'Normal PDF'})).toBeHidden();
   await expect(page.getByRole('complementary',{name:'Engineering tool panel'})).toHaveCount(0);
-  const bounds=(await result.boundingBox())!;
+  const bounds=(await canvas.boundingBox())!;
   const workspace=(await page.getByTestId('pdf-engineering-layout').boundingBox())!;
   expect(bounds.width).toBeCloseTo(workspace.width,0);
   expect(bounds.x+bounds.width).toBeLessThanOrEqual(390);
-  await result.getByRole('button',{name:'Back to PDF',exact:true}).click();
+  await canvas.getByRole('button',{name:'Back to PDF',exact:true}).click();
   await expect(trigger).toBeVisible();
 });
 
@@ -241,15 +244,16 @@ test('dedicated Engg toolbar icons start separate main-PDF paths and return keyb
   const ocr=tools.getByRole('button',{name:'Region based OCR',exact:true});
   const cad=tools.getByRole('button',{name:'Open CAD drawing',exact:true});
   const normalPdf=page.getByRole('region',{name:'Normal PDF'});
-  for (const name of ['3D Canvas','Open Canvas & MTO','CAD & Scale']) {
+  for (const name of ['Canvas','MTO Takeoff','CAD & Scale']) {
     await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
-    await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
+  }
+  for (const name of ['Canvas','MTO Takeoff']) {
+    await expect(tools.getByRole('button',{name,exact:true})).toBeVisible();
+    await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
   }
   const advanced=await openEngineeringWorkspaceTools(page);
-  for (const name of ['3D Canvas','Open Canvas & MTO','CAD & Scale']) {
-    await expect(advanced.getByRole('button',{name,exact:true})).toBeVisible();
-    await expect(normalPdf.getByRole('button',{name,exact:true})).toHaveCount(0);
-  }
+  await expect(advanced.getByRole('button',{name:'CAD & Scale',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Open Canvas & MTO',exact:true})).toHaveCount(0);
   await tools.getByRole('button',{name:'Workspace tools'}).click();
   for(const button of [cad,convert,mto,ocr]){
     await expect(button).toBeVisible();

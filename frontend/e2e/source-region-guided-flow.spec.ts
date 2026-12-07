@@ -1,4 +1,4 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools } from './fixtures/enggTools';
 import { expect, test } from '@playwright/test';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { drawSourceRectangle, openPortRegion } from './fixtures/sourceRegionSelection';
@@ -18,7 +18,7 @@ test('guided region opens two different engines without a separate save or advan
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Browse Files' }).click()]);
   await chooser.setFiles({ name: 'guided-port-synthetic.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await doc.save()) });
   await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const regions = await openPortRegion(page, page.getByTestId('pdf-vector-port-panel'));
   const work = page.getByRole('region', { name: 'Engineering V3 workspace' });
   await expect(regions.getByRole('combobox', { name: 'Canvas output' })).toHaveCount(0);

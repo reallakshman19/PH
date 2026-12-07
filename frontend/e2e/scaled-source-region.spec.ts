@@ -1,4 +1,4 @@
-import { openEngineeringWorkspaceTools } from './fixtures/enggTools';
+import { openCanvasWorkspace } from './fixtures/enggTools';
 import { expect, test, type Locator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
@@ -21,8 +21,8 @@ test('marked plan accepts agreeing printed dimensions and reopens them without c
   await chooser.setFiles({name:'printed-dimensions.pdf',mimeType:'application/pdf',buffer:source});
   const pdf=page.getByRole('region',{name:'Normal PDF'});
   await expect(pdf.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await (await openEngineeringWorkspaceTools(page)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-  await page.getByRole('button',{name:'Source Regions',exact:true}).click();
+  await openCanvasWorkspace(page);
+  await page.getByRole('button',{name:'PDF sources',exact:true}).click();
   const regions=page.getByRole('region',{name:'Source Regions',exact:true});
   await regions.getByRole('button',{name:'Draw new region'}).click();
   const box=(await regions.getByTestId('source-region-page').boundingBox())!;
@@ -91,8 +91,8 @@ test('marked plan accepts agreeing printed dimensions and reopens them without c
     await reopened.getByRole('tab',{name:'Write'}).click();
     await reopened.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'calibrated.pdfhub.zip',mimeType:'application/zip',buffer:zipBytes});
     await reopened.getByRole('region',{name:'Normal PDF'}).locator('[data-page="1"] canvas').first().waitFor();
-    await (await openEngineeringWorkspaceTools(reopened)).getByRole('button', { name: 'Open Canvas & MTO', exact: true }).click();
-    await reopened.getByRole('button',{name:'Source Regions',exact:true}).click();
+    await openCanvasWorkspace(reopened);
+    await reopened.getByRole('button',{name:'PDF sources',exact:true}).click();
     await reopened.getByRole('button',{name:'Pump plan',exact:true}).click();
     await reopened.getByRole('button',{name:'Open calibrated plan'}).click();
     await expect(reopened.getByTestId('plan-calibration-witnesses')).toContainText('A: 1000 mm · B: 500 mm');

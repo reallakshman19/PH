@@ -133,12 +133,12 @@ function SourcePageRaster({image,pageNumber}:{image:ImageData;pageNumber:number}
     aria-label={`Read-only PDF source page ${pageNumber}`} />;
 }
 
-export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, mode, entry, onModeChange, onPortOptionsChange, onLocateSourcePath, onOpenMto, onPorted }: {
+export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible=true, portOptions, mode, entry, onModeChange, onPortOptionsChange, onLocateSourcePath, onOpenMto, onPorted, onOcrSidebar }: {
   pdf: PDFDocumentProxy | null; initialPage: number; sampleTour?:boolean; visible?:boolean;
   portOptions?:VectorRegionPortOptions; mode:SourceRegionMode; entry:number; onModeChange:(mode:SourceRegionMode)=>void;
   onPortOptionsChange:(options:VectorRegionPortOptions)=>void;
   onLocateSourcePath?:(preview:SourceScenePreview,pathId:string)=>void;
-  onOpenMto:()=>void; onPorted:()=>void;
+  onOpenMto:()=>void; onPorted:()=>void; onOcrSidebar?:()=>void;
 }) {
   const tabsId=useId();
   const [zoom,setZoom]=useState(1);
@@ -597,6 +597,7 @@ export function SourceRegionsPanel({ pdf, initialPage, sampleTour=false, visible
         openCompletedSourceRegionOcr({
           document:current.doc,page:current.page,owner:current.owner,region:ocrReview.region,initialResult,initialLatex,initialSettings,
         });
+        onOcrSidebar?.();
         setOcrReview(undefined);
       }} />;
   }

@@ -1,4 +1,4 @@
-import { openCanvasAndMto } from './fixtures/enggTools';
+import { openCanvasPdfTools } from './fixtures/enggTools';
 import {expect,test} from '@playwright/test';
 import {PDFDocument,rgb} from 'pdf-lib';
 import { expandRegionTools, drawSourceRectangle,openPortRegion} from './fixtures/sourceRegionSelection';
@@ -19,7 +19,7 @@ test('saved crops select Plan, ISO, Assembly Section and Pipe Cross-Section inde
   await chooser.setFiles({name:'section-mode-synthetic.pdf',mimeType:'application/pdf',buffer:original});
   const normal=page.getByRole('region',{name:'Normal PDF'});
   await expect(normal.locator('[data-page="1"] canvas').first()).toBeVisible();
-  await openCanvasAndMto(page);
+  await openCanvasPdfTools(page);
   const port=page.getByTestId('pdf-vector-port-panel');
   await port.getByRole('button',{name:'CAD Shapes',exact:true}).click();
   const regions=await openPortRegion(page,port);
@@ -62,7 +62,7 @@ test('saved crops select Plan, ISO, Assembly Section and Pipe Cross-Section inde
     }
     await work.getByRole('button',{name:'Back to Source Regions'}).click();
   }
-  const close=page.getByRole('button',{name:'Close Canvas & MTO',exact:true});
+  const close=page.getByRole('button',{name:'Back to PDF',exact:true});
   if(await close.count())await close.click();
   await page.getByRole('tab',{name:'Write',exact:true}).click();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save Project',exact:true}).click()]);
@@ -81,7 +81,7 @@ test('saved crops select Plan, ISO, Assembly Section and Pipe Cross-Section inde
     await reopened.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'section-reopened.pdfhub.zip',mimeType:'application/zip',buffer:archive});
     await expect(reopened.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:15000});
     const inspector=reopened.getByTestId('pdf-vector-port-panel');
-    if(!(await inspector.isVisible()))await openCanvasAndMto(reopened);
+    if(!(await inspector.isVisible()))await openCanvasPdfTools(reopened);
     await inspector.getByRole('button',{name:'CAD Shapes',exact:true}).click();
     const reopenedRegions=await openPortRegion(reopened,inspector);
     const list=reopenedRegions.getByRole('list',{name:'Saved source regions'});
