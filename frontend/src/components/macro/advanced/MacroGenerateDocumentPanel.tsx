@@ -23,7 +23,7 @@ import { useSessionStore } from '@/core/session/store';
 export interface MacroGenerateDocumentPanelProps {
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  onOutputsProduced?: (outputs: MacroOutputFile[]) => void;
+  onOutputsProduced?: (outputs: MacroOutputFile[]) => void|Promise<void>;
 }
 
 export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProps> = ({
@@ -182,7 +182,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
       );
 
       if(result.recoveryOutcome==='recovered'&&result.outputFiles.length){
-        onOutputsProduced?.(result.outputFiles);setLogs(result.logs);setRunError('Generation interrupted; completed PDFs retained in the output queue.');return;
+        await onOutputsProduced?.(result.outputFiles);setLogs(result.logs);setRunError('Generation interrupted; completed PDFs retained in the output queue.');return;
       }
       if (result.status === 'cancelled' || controller.signal.aborted) {
         setRunError('Generate Document was cancelled.');
@@ -210,7 +210,7 @@ export const MacroGenerateDocumentPanel: React.FC<MacroGenerateDocumentPanelProp
             },
           ];
 
-      onOutputsProduced?.(outputs);
+      await onOutputsProduced?.(outputs);
     } catch (error) {
       if (controller.signal.aborted) {
         setRunError('Generate Document was cancelled.');

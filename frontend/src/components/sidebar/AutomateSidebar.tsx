@@ -102,7 +102,9 @@ export const AutomateSidebar: React.FC = () => {
   const batchCustodyError = useMacroOutputQueueStore((state) => state.batchCustodyError);
   const hydrateBatchCustody = useMacroOutputQueueStore((state) => state.hydrateBatchCustody);
   const setGeneratedOutputs = useMacroOutputQueueStore((state) => state.setOutputs);
-  const enqueueGeneratedOutputs = useMacroOutputQueueStore((state) => state.enqueueOutputs);
+  const enqueueGeneratedOutputs = useMacroOutputQueueStore((state) => state.enqueueDurableOutputs);
+  const hydrateWorkflowOutputs=useMacroOutputQueueStore(state=>state.hydrateWorkflowOutputs);
+  React.useEffect(()=>{void hydrateWorkflowOutputs().catch(cause=>{logError('macro','Workflow output recovery unavailable',{cause:String(cause)});});},[hydrateWorkflowOutputs]);
   const abortRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(
@@ -346,8 +348,9 @@ export const AutomateSidebar: React.FC = () => {
               }
               onToggle={() => setGeneratorOpen((value) => !value)}
               onBusyChange={setGenerationBusy}
-              onOutputsProduced={(outputs) => {
-                enqueueGeneratedOutputs(outputs, { sourceKind: 'generated' });
+              onOutputsProduced={async(outputs) => {
+                const result=await enqueueGeneratedOutputs(outputs, { sourceKind: 'generated' });
+                if(result.warning)addToast({type:'info',title:'Output storage warning',message:result.warning});
               }}
             />
 
