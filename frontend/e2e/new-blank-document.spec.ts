@@ -268,7 +268,7 @@ test('PDF Open and drop protect an unsaved standalone drawing until explicit dis
   await expect(count).toContainText('1 CAD edit');
   expect(confirmations).toEqual([]);
   // A sticky admission alert overlaps the top-right save control until dismissed.
-  await invalidToast.getByRole('button',{name:'Close',exact:true}).click();
+  await invalidToast.getByRole('button',{name:'Dismiss notification',exact:true}).click();
   await expect(invalidToast).toHaveCount(0);
 
   // One blank synthetic PDF encrypted with the test-only password
