@@ -486,6 +486,7 @@ async function executeHeaderFooterText(
       },
       undefined,
       signal,
+      ...(ctx.options?.__pdfMutation&&ctx.options.__pdfMutation.mode!=='legacy'?[{write:workflowPdfEdit(ctx).headerFooter}] as const:[]),
     );
 
     if (!mutation.ok) {
@@ -497,12 +498,12 @@ async function executeHeaderFooterText(
       );
     }
 
-    return success(
-      `Applied legacy ${step.zone} text to ${pages.length} page(s) through canonical template compatibility`,
+    return {...success(
+      `Applied legacy ${step.zone} text to ${pages.length} page(s) through canonical template compatibility`+(mutation.warnings.length?' '+mutation.warnings.join('; '):''),
       [
         bytesEffect(mutation.bytes),
       ],
-    );
+    ),status:mutation.warnings.length?'warning':'success'};
   } catch (err) {
     return failure(err);
   }

@@ -233,18 +233,17 @@ export class PdfLibMutationSession implements PdfMutationSession {
     const selected = new Set(
       normalizePageIndices(pageIndices),
     );
-    const order: number[] = [];
-
-    for (const index of this.document.getPageIndices()) {
-      throwIfAborted(this.signal, 'duplicate pages');
-      order.push(index);
-      if (selected.has(index)) order.push(index);
+    // Keep original page leaves and the catalog. Copy each selected page in
+    // its own copier invocation so independent copies never share /Annots.
+    const count=this.document.getPageCount();
+    for(const index of selected)this.assertPageIndex(index);
+    for(let index=count-1;index>=0;index--){
+      if(!selected.has(index))continue;
+      throwIfAborted(this.signal,'duplicate page');
+      const [copy]=await raceWithAbort(this.document.copyPages(this.document,[index]),this.signal,'duplicate page: copy');
+      this.document.insertPage(index+1,copy);
+      rebindCopiedPageAnnotationOwners(copy,this.lib);
     }
-
-    this.document = await this.rebuildFromOrder(
-      order,
-      'duplicate pages',
-    );
   }
 
   private async rebuildFromOrder(
@@ -321,6 +320,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
         'insert donor PDF: insert page',
       );
       this.document.insertPage(targetIndex, page);
+      rebindCopiedPageAnnotationOwners(page,this.lib);
       targetIndex += 1;
     }
   }
@@ -350,37 +350,11 @@ export class PdfLibMutationSession implements PdfMutationSession {
       );
     }
 
-    const output = await raceWithAbort(
-      this.lib.PDFDocument.create(),
-      this.signal,
-      'replace page: create output',
-    );
-    const [replacement] = await raceWithAbort(
-      output.copyPages(donor, [donorPageIndex]),
-      this.signal,
-      'replace page: copy donor page',
-    );
-
-    for (const index of this.document.getPageIndices()) {
-      throwIfAborted(
-        this.signal,
-        'replace page: rebuild output',
-      );
-
-      if (index === targetIndex) {
-        output.addPage(replacement);
-        continue;
-      }
-
-      const [copied] = await raceWithAbort(
-        output.copyPages(this.document, [index]),
-        this.signal,
-        'replace page: copy source page',
-      );
-      output.addPage(copied);
-    }
-
-    this.document = output;
+    const [replacement]=await raceWithAbort(this.document.copyPages(donor,[donorPageIndex]),this.signal,'replace page: copy donor');
+    throwIfAborted(this.signal,'replace page');
+    this.document.insertPage(targetIndex,replacement);
+    rebindCopiedPageAnnotationOwners(replacement,this.lib);
+    this.document.removePage(targetIndex+1);
   }
 
   async appendPdfs(
@@ -411,6 +385,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
           `append donor PDF ${index}: add page`,
         );
         this.document.addPage(page);
+        rebindCopiedPageAnnotationOwners(page,this.lib);
       }
     }
   }

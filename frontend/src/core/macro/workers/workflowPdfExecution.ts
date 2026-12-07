@@ -32,7 +32,7 @@ export class WorkflowPdfExecution{
     if(this.closed)throw Error('PDF workflow execution closed.');
     if(mode==='legacy')return legacy();
     operation={...operation,checkpointMode:this.checkpointMode};
-    let result:PdfMutationCommitResult|undefined;
+    let result:(PdfMutationCommitResult & {warnings?:string[]})|undefined;
     let appended:boolean|undefined;
     const budget=getMacroExecutionBudget(ctx);
     if(mode==='worker'&&!this.workerUnavailable){
@@ -62,6 +62,7 @@ export class WorkflowPdfExecution{
     if(this.closed)throw Error('PDF workflow execution closed.');
     const eligible=operation.kind==='callouts'?operation.serialization==='incremental':operation.checkpointMode==='incremental'&&!['remove','replace','duplicate','extract'].includes(operation.kind);
     if(eligible&&!this.incrementalWarning&&!(appended??exactPrefix(source,result.bytes))){this.incrementalWarning=true;this.warnings.push('Incremental checkpoint unavailable for this revision; retained full native PDF output.');}
+    this.warnings.push(...(result.warnings??[]));
     this.remember(result.bytes,result.pageCount);return result.bytes;
   }
   count(bytes:Uint8Array,options?:PdfEditOperationOptions){const known=this.counts.get(bytes);return known===undefined?PdfEditAdapter.countPages(bytes,...optionalArgs(options)):Promise.resolve(known);}
@@ -87,6 +88,11 @@ export function workflowPdfEdit(ctx:MacroExecutionContext){
     drawTextOnPages:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'text',options:payload},()=>PdfEditAdapter.drawTextOnPages(bytes,options));},
     insertImage:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.insertImage>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'image',options:payload},()=>PdfEditAdapter.insertImage(bytes,options));},
     drawRedactionBoxes:(bytes:Uint8Array,options:Parameters<typeof PdfEditAdapter.drawRedactionBoxes>[1])=>{const payload={...options};delete payload.signal;return run(bytes,{kind:'mask',options:payload},()=>PdfEditAdapter.drawRedactionBoxes(bytes,options));},
+    headerFooter:(input:import('@/core/header-footer/pdfWriter').HeaderFooterPdfWriteInput)=>{
+      const legacy=async()=>{const {pdfLibHeaderFooterWriter}=await import('@/core/header-footer/pdfLibHeaderFooterWriter');const result=await pdfLibHeaderFooterWriter.write(input);return result;};
+      if(!runtime||runtime.mode==='legacy')return legacy();
+      return runtime.execute(input.baseBytes,{kind:'header-footer',pages:input.pages,resources:input.binaryResources},ctx,async()=>{const result=await legacy();return result.bytes;}).then(bytes=>({bytes,warnings:runtime.takeWarnings()}));
+    },
     callouts:(bytes:Uint8Array,ops:CalloutOps,serialization:'full'|'incremental',mode?:Mode,recovery?:'main'|'legacy'|'skip')=>runtime?runtime.execute(bytes,{kind:'callouts',ops,serialization},ctx,()=>PdfEditAdapter.drawProfessionalCallouts(bytes,ops,ctx.options?.abortSignal,serialization),mode,recovery):PdfEditAdapter.drawProfessionalCallouts(bytes,ops,ctx.options?.abortSignal,serialization),
   };
 }

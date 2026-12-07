@@ -15,6 +15,6 @@ scope.onmessage=async ({data:request})=>{
     if(!detached){retained=result.bytes;retainedId=request.id;}
     else if(request.source){retained=source;retainedId=request.id;}
     const bytes=append?result.bytes.slice(source.length):result.bytes.slice();
-    scope.postMessage({id:request.id,bytes,append,pageCount:result.pageCount,detached},[bytes.buffer as ArrayBuffer]);
+    scope.postMessage({id:request.id,bytes,append,pageCount:result.pageCount,detached,warnings:result.warnings},[bytes.buffer as ArrayBuffer]);
   }catch(error){session.reset();retained=undefined;retainedId=0;scope.postMessage({id:request.id,error:String(error)},[]);}
 };

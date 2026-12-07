@@ -90,7 +90,7 @@ export async function executeCommittedProfessionalCallout(
       };
     }
 
-    const updatedBytes = await PdfEditAdapter.drawProfessionalCallout(
+    const updatedBytes = ctx.options?.__pdfMutation&&ctx.options.__pdfMutation.mode!=='legacy'?await workflowPdfEdit(ctx).callouts(state.workingBytes,[{pages:toZeroBasedPageIndices(pages),callout:step.callout}],'incremental'):await PdfEditAdapter.drawProfessionalCallout(
       state.workingBytes,
       {
         pages: toZeroBasedPageIndices(pages),

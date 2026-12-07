@@ -8,7 +8,7 @@ export class RetainedWorkflowPdfSession{
   private session?:PdfLibMutationSession;
   private revision?:Uint8Array;
   private closed=false;
-  async execute(source:Uint8Array,operation:WorkflowPdfOperation,signal?:AbortSignal):Promise<PdfMutationCommitResult>{
+  async execute(source:Uint8Array,operation:WorkflowPdfOperation,signal?:AbortSignal):Promise<PdfMutationCommitResult & {warnings?:string[]}>{
     if(this.closed)throw Error('PDF workflow session closed.');
     try{
       if(!this.session||this.revision!==source){
@@ -20,6 +20,7 @@ export class RetainedWorkflowPdfSession{
       const session=this.session;
       if(operation.kind==='extract')return await session.extractPages(operation.pages,operation.rebindOwners);
       let result:PdfMutationCommitResult;
+      let warnings:string[]|undefined;
       if(operation.kind==='callouts')result=await session.drawProfessionalCallouts(operation.ops,source,operation.serialization);
       else{
         // Deletions and context-rebuilding operations use full checkpoints.
@@ -38,11 +39,12 @@ export class RetainedWorkflowPdfSession{
           case 'text':await session.drawWorkflowText(operation.options);break;
           case 'image':await session.drawWorkflowImage(operation.options);break;
           case 'mask':await session.drawWorkflowMask(operation.options);break;
+          case 'header-footer':warnings=(await session.applyHeaderFooter(operation.pages,operation.resources)).warnings;break;
         }
         result=await session.checkpoint(baseline);
       }
       if(this.closed)throw Error('PDF workflow session closed during mutation.');
-      this.revision=result.bytes;return result;
+      this.revision=result.bytes;return {...result,warnings};
     }catch(error){this.reset();throw error;}
   }
   reset(){this.session?.dispose();this.session=undefined;this.revision=undefined;}
