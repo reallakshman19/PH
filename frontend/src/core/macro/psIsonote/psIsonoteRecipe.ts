@@ -697,7 +697,9 @@ export async function scanPsIsonoteReferences(
         const hasNative=nativeItems.some(item=>item.text.trim());
         const mode=options.recognition??'native';
         let items=nativeItems;
-        if(mode==='ocr'||mode==='mixed'||(mode==='auto'&&!hasNative)){
+        // Auto inspects page image operators too, not just native text presence.
+        // The shared rasterizer skips proven text-only pages without rendering.
+        if(mode==='ocr'||mode==='mixed'||mode==='auto'){
           try{
             const {recognizeWorkflowFindPage,mergeWorkflowFindText}=await import('./workflowOcrText');
             const result=await recognizeWorkflowFindPage(doc,page,inputSha256,options.signal,mode,options.ocr,options.ocrCache);
