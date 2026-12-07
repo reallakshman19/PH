@@ -19,6 +19,7 @@ import { ModeBar } from '@/components/shell/ModeBar';
 import { openBlankDocumentDialog } from '@/core/document/blankDocumentTypes';
 import { CtxBar } from '@/components/shell/CtxBar';
 import { ToastProvider } from '@/components/ui/Toast';
+import { FloatingToolbarRestore, ToolbarCommands, ToolbarMenuSurface, ToolbarOptionsButton } from './ToolbarPresentation';
 import {
   ArrowLeft,
   FolderOpen,
@@ -110,6 +111,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   const writerV2SelectionCount = useWriterV2Store((state) => state.selectedIds.length);
   const writerV2ActiveId = useWriterV2Store((state) => state.activeId);
   const isBlankDocument = useWriterV2Store((state) => state.documentMeta?.mode === 'blankDocument');
+  const hasToolbar = Boolean(fileName || isBlankDocument || enggActive);
 
   const hasSelectionDrivenInspector =
     hasSelection
@@ -135,9 +137,9 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   return (
     <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Navigation */}
-      <div data-testid="top-nav" className="shrink-0 safe-top">
+      <ToolbarMenuSurface data-testid="top-nav" toolbarOptions={hasToolbar} className="shrink-0 safe-top">
         {topnav}
-      </div>
+      </ToolbarMenuSurface>
 
       {/* Preview Mode Banner */}
       <PreviewModeBanner mode={capabilities.mode} />
@@ -147,6 +149,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         <ErrorBoundary zone="Document Workspace" resetKey={boundaryResetKey}>
           {workspace}
         </ErrorBoundary>
+        {hasToolbar && <FloatingToolbarRestore />}
       </div>
 
       {documentKey && annotationMode && <div className="shrink-0 flex items-center gap-2 px-2 py-1 border-t border-slate-200 dark:border-slate-800 text-xs">
@@ -171,15 +174,15 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       <div className="shrink-0"><ToastProvider docked /></div>
 
       {/* Context Toolbar */}
-      {(fileName || isBlankDocument || enggActive) && (
-        <div className="border-t border-slate-200 dark:border-slate-800 shrink-0">
+      {hasToolbar && (
+        <ToolbarCommands data-testid="toolbar-band" className="border-t border-slate-200 dark:border-slate-800 shrink-0">
           <CtxBar />
           {writeActive && (documentKey || isBlankDocument) && (
             <div className="flex px-2 pb-1">
               <WriterBoxControl />
             </div>
           )}
-        </div>
+        </ToolbarCommands>
       )}
 
       {/* Bottom Navigation */}
@@ -225,6 +228,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 Select Mode
               </div>
               <ModeBar />
+              {hasToolbar && <ToolbarOptionsButton expandedLabel afterAction={handleCloseSheet} />}
             </div>
 
             {/* Quick Actions */}

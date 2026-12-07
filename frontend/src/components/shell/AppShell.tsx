@@ -16,6 +16,7 @@ import { useCapabilities } from '@/hooks/useCapabilities';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileShell } from '@/components/shell/MobileShell';
 import { ToastProvider } from '@/components/ui/Toast';
+import { FloatingToolbarRestore, ToolbarCommands, ToolbarMenuSurface, ToolbarPresentationProvider } from './ToolbarPresentation';
 
 interface AppShellProps {
   topnav: ReactNode;
@@ -32,8 +33,12 @@ function panelSizeChanged(actual: number, wanted: number): boolean {
 }
 
 export const AppShell: React.FC<AppShellProps> = (props) => {
-  const { topnav, toolbar, leftRail, sidebar, workspace, inspector, statusbar } = props;
   const isMobile = useIsMobile();
+  return <ToolbarPresentationProvider mobile={isMobile}><AppShellLayout {...props} isMobile={isMobile} /></ToolbarPresentationProvider>;
+};
+
+const AppShellLayout: React.FC<AppShellProps & { isMobile: boolean }> = (props) => {
+  const { topnav, toolbar, leftRail, sidebar, workspace, inspector, statusbar, isMobile } = props;
   const { leftPanelWidth, rightPanelWidth, setRightPanelVisible } = useEditorStore(useShallow((state) => ({
     leftPanelWidth: state.leftPanelWidth,
     rightPanelWidth: state.rightPanelWidth,
@@ -77,8 +82,8 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
 
   return (
     <div className="flex flex-col h-screen w-full bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 overflow-hidden">
-      <div data-testid="top-nav" className="shrink-0">{topnav}</div>
-      <div data-testid="toolbar-band" className="shrink-0">{toolbar}</div>
+      <ToolbarMenuSurface data-testid="top-nav" className="shrink-0">{topnav}</ToolbarMenuSurface>
+      <ToolbarCommands data-testid="toolbar-band" className="shrink-0">{toolbar}</ToolbarCommands>
 
       <div className="flex-1 flex overflow-hidden">
         <div data-testid="left-rail" className="shrink-0">{leftRail}</div>
@@ -109,13 +114,14 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
           <PanelResizeHandle className="w-2 shrink-0 bg-slate-200 dark:bg-slate-800 hover:bg-blue-500 dark:hover:bg-blue-500 transition-colors cursor-col-resize" />
 
           <Panel id="workspace" className="flex min-w-0 flex-col overflow-hidden bg-slate-100 dark:bg-slate-950/50">
-            <div data-testid="document-workspace" className="h-full w-full flex flex-col">
+            <div data-testid="document-workspace" className="relative h-full w-full flex flex-col">
               <PreviewModeBanner mode={capabilities.mode} />
               <div className="min-h-0 flex-1">
                 <ErrorBoundary zone="Document Workspace" resetKey={boundaryResetKey}>
                   {workspace}
                 </ErrorBoundary>
               </div>
+              <FloatingToolbarRestore />
             </div>
           </Panel>
 

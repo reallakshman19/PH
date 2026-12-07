@@ -4,6 +4,7 @@ import { APP_BRAND } from '../../core/appBrand';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { SettingsPanel } from './SettingsPanel';
+import { ToolbarOptionsButton } from './ToolbarPresentation';
 import { CommandPalette } from './CommandPalette';
 import { Tooltip } from '@/components/ui/Tooltip';
 import {
@@ -259,6 +260,7 @@ export const TopNav: React.FC = () => {
           <Button
             type="button"
             aria-label="Find in document"
+            data-toolbar-fallback-focus
             aria-expanded={mobileFindOpen}
             variant="ghost"
             size="icon"
@@ -437,6 +439,7 @@ export const TopNav: React.FC = () => {
               <Search className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
+          <ToolbarOptionsButton />
           <Tooltip content="Open settings">
             <Button ref={settingsTrigger} variant="ghost" size="icon" aria-label="Settings" aria-haspopup="dialog" aria-expanded={settingsOpen} className="h-7 w-7 text-slate-600 dark:text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" onClick={() => setSettingsOpen(true)}>
               <Settings className="w-3.5 h-3.5" />
