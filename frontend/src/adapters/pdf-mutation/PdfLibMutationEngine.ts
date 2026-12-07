@@ -837,7 +837,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
       try{
         const update=await raceWithAbort(serializeIncrementalPdfUpdate(this.document,this.lib,baseline,{retainNextBaseline:true}),this.signal,'incremental mutation checkpoint');
         this.nextIncrementalBaseline=update.nextBaseline;
-        return {bytes:update.bytes,pageCount:this.document.getPageCount(),incremental:true};
+        return {bytes:update.bytes,pageCount:this.document.getPageCount(),incremental:true,...(this.dependencyWarnings.length?{warnings:[...this.dependencyWarnings]}:{})};
       }catch{throwIfAborted(this.signal,'recover full mutation checkpoint');}
     }
 
@@ -847,7 +847,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
       'commit PDF mutation session',
     );
 
-    return {bytes,pageCount:this.document.getPageCount(),incremental:false};
+    return {bytes,pageCount:this.document.getPageCount(),incremental:false,...(this.dependencyWarnings.length?{warnings:[...this.dependencyWarnings]}:{})};
   }
 
   async commit():Promise<PdfMutationCommitResult>{
@@ -867,7 +867,7 @@ export class PdfLibMutationSession implements PdfMutationSession {
     if(rebindOwners)for(const page of copied)rebindCopiedPageAnnotationOwners(page,this.lib);
     const hasWidgets=output.getPages().some(page=>hasPageWidgets(page,this.lib));
     if(hasWidgets){for(const page of output.getPages())rebindCopiedPageAnnotationOwners(page,this.lib);this.dependencyWarnings.push(...adoptCopiedFormWidgets(output,output.getPages(),this.lib,this.document,sourcePages));}
-    return {bytes:await raceWithAbort(output.save(hasWidgets?{updateFieldAppearances:false}:undefined),this.signal,'extract pages: save'),pageCount:output.getPageCount()};
+    return {bytes:await raceWithAbort(output.save(hasWidgets?{updateFieldAppearances:false}:undefined),this.signal,'extract pages: save'),pageCount:output.getPageCount(),...(this.dependencyWarnings.length?{warnings:[...this.dependencyWarnings]}:{})};
   }
 
   async drawWorkflowText(options:Parameters<typeof PdfEditAdapter.drawTextOnPages>[1]){this.assertOpen('draw workflow text');await PdfEditAdapter.drawTextOnPagesIntoDocument(this.document,this.lib,{...options,signal:this.signal});}

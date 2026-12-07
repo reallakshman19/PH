@@ -1,4 +1,3 @@
-import { rebindCopiedPageAnnotationOwners } from '@/core/pdf-annotations/rebindCopiedPageAnnotationOwners';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import {captureIncrementalPdfBaseline,serializeIncrementalPdfUpdate} from '@/core/pdf/incrementalPdfUpdate';
 import type { PdfAnnotation, Point2D } from '@/core/annotations/types';
@@ -367,30 +366,11 @@ export class PdfEditAdapter {
     pageIndices: number[],
     operationOptions: PdfEditOperationOptions & { rebindAnnotationOwners?: boolean; preservePageOrder?: boolean } = {},
   ): Promise<Uint8Array> {
-    const lib = await pdfLib();
-    const { PDFDocument } = lib;
-    const srcDoc = await awaitPdfOperation(
-      PDFDocument.load(baseBytes),
-      operationOptions.signal,
-      'extract pages: load',
-    );
-    const outDoc = await awaitPdfOperation(
-      PDFDocument.create(),
-      operationOptions.signal,
-      'extract pages: create output',
-    );
-    const normalized = operationOptions.preservePageOrder ? Array.from(new Set(pageIndices)) : normalizePageIndices(pageIndices);
-    const copied = await awaitPdfOperation(
-      outDoc.copyPages(srcDoc, normalized),
-      operationOptions.signal,
-      'extract pages: copy',
-    );
-    for (const page of copied) {
-      pdfCheckpoint(operationOptions.signal, 'extract pages: add page');
-      outDoc.addPage(page);
-      if (operationOptions.rebindAnnotationOwners) rebindCopiedPageAnnotationOwners(page, lib);
-    }
-    return await awaitPdfOperation(outDoc.save(), operationOptions.signal, 'extract pages: save');
+    const {pdfLibMutationEngine}=await import('@/adapters/pdf-mutation/PdfLibMutationEngine');
+    const normalized=operationOptions.preservePageOrder?Array.from(new Set(pageIndices)):normalizePageIndices(pageIndices);
+    const session=await pdfLibMutationEngine.open({bytes:baseBytes,signal:operationOptions.signal});
+    try{return (await session.extractPages(normalized,operationOptions.rebindAnnotationOwners)).bytes;}
+    finally{session.dispose();}
   }
 
   static async removePages(

@@ -573,7 +573,9 @@ async function finishStructuralPageMutation(input: OwnedCommandInput, context: R
     const result = await applyCommittedSessionMutation(input, context.workingBytes, pageCount, committed,
       annotations, writer, undefined, undefined, graph,
       { ...options, nativeChangesMaterialized: prepared.snapshot });
-    return commandSuccess(input.command, true, message, result.nextBytes, result.nextPageCount);
+    const output=commandSuccess(input.command, true, message, result.nextBytes, result.nextPageCount);
+    if(committed.warnings?.length)return {...output,outcome:'completed_with_warnings',warnings:committed.warnings,message:message+'. '+committed.warnings.join(' ')};
+    return output;
   } catch (cause) {
     if (!isDocumentMutationTransactionError(cause)) throw cause;
     return structuralRecoveryCopy(input, context, committed, cause.message);
@@ -960,15 +962,15 @@ export async function dispatchPdfCommand(
         if (pageIndices.length === 0) {
           return commandError(command, 'VALIDATION_FAILED', 'No pages selected for extraction.');
         }
-        const extractedBytes = await PdfEditAdapter.extractPages(context.workingBytes, pageIndices);
-        assertDocumentMutationOwner(owner);
-        return commandSuccess(command, false, 'Pages extracted', undefined, undefined, [
-          {
-            kind: 'pdf',
-            name: outputName('extract-pages', pageIndices, command.payload.outputName),
-            bytes: extractedBytes,
-          },
-        ]);
+        const extractedSession=await pdfLibMutationEngine.open({bytes:context.workingBytes,signal:input.signal});
+        try{
+          const extracted=await extractedSession.extractPages(pageIndices,true);
+          assertDocumentMutationOwner(owner);
+          const result=commandSuccess(command,false,'Pages extracted',undefined,undefined,[{
+            kind:'pdf',name:outputName('extract-pages',pageIndices,command.payload.outputName),bytes:extracted.bytes,
+          }]);
+          return extracted.warnings?.length?{...result,outcome:'completed_with_warnings',warnings:extracted.warnings,message:result.message+'. '+extracted.warnings.join(' ')}:result;
+        }finally{extractedSession.dispose();}
       }
 
       case 'SPLIT_PAGES':

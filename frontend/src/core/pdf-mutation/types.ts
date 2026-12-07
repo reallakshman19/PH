@@ -122,6 +122,7 @@ export interface PdfMutationHeaderFooterResult {
 }
 
 export interface PdfMutationCommitResult {
+  warnings?:string[];
   /** Serializer authority, avoiding a whole-buffer prefix comparison. */
   incremental?:boolean;
   rotationBases?:import('@/core/macro/workflowProjectRotation').WorkflowRotation[];

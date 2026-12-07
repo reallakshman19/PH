@@ -465,6 +465,65 @@ describe('PdfLibMutationEngine', () => {
     }
   });
 
+  it('reopens a transferred native outline hierarchy with only actual selected destinations',async()=>{
+    const source=await PDFDocument.create(),first=source.addPage([200,300]),second=source.addPage([200,300]);
+    const n=PDFName.of,ctx=source.context;
+    const root=ctx.obj({Type:'Outlines'}),rootRef=ctx.register(root);
+    const parent=ctx.obj({Title:PDFString.of('Source parent'),Parent:rootRef,Dest:[first.ref,'Fit'],Count:-1}),parentRef=ctx.register(parent);
+    const child=ctx.obj({Title:PDFString.of('Source child'),Parent:parentRef,Dest:[second.ref,'Fit']}),childRef=ctx.register(child);
+    parent.set(n('First'),childRef);parent.set(n('Last'),childRef);
+    root.set(n('First'),parentRef);root.set(n('Last'),parentRef);root.set(n('Count'),PDFNumber.of(1));
+    source.catalog.set(n('Outlines'),rootRef);
+    const session=await new PdfLibMutationEngine().open({bytes:await source.save()});
+    try{
+      const extracted=await session.extractPages([1],true);
+      const pdf=await PDFDocument.load(extracted.bytes);
+      const hierarchy=pdf.catalog.lookup(n('Outlines'),PDFDict);
+      const heading=hierarchy.lookup(n('First'),PDFDict),leaf=heading.lookup(n('First'),PDFDict);
+      expect(heading.lookup(n('Title'),PDFString).decodeText()).toBe('Source parent');
+      expect(heading.has(n('Dest'))).toBe(false);
+      expect(heading.lookup(n('Count'),PDFNumber).asNumber()).toBe(-1);
+      expect(leaf.lookup(n('Title'),PDFString).decodeText()).toBe('Source child');
+      expect(String(leaf.lookup(n('Dest'),PDFArray).get(0))).toBe(String(pdf.getPage(0).ref));
+      expect(String(leaf.get(n('Parent')))).toBe(String(hierarchy.get(n('First'))));
+      expect(extracted.warnings?.join(' ')).toContain('unavailable destination');
+    }finally{session.dispose();}
+  });
+
+  it('retains actual donor form font resources and values across a colliding resource name',async()=>{
+    const n=PDFName.of,source=await PDFDocument.create(),page=source.addPage([200,300]);
+    const donorFont=await source.embedFont(StandardFonts.Courier);
+    const field=source.getForm().createTextField('DonorValue');
+    field.setText('SOURCE VALUE');field.addToPage(page,{x:20,y:30,width:120,height:20,font:donorFont});
+    const sourceBytes=await source.save();
+    const donor=await PDFDocument.load(sourceBytes);
+    const donorAcro=donor.catalog.lookup(n('AcroForm'),PDFDict);
+    const donorFields=donorAcro.lookup(n('Fields'),PDFArray);
+    const donorRoot=donorFields.lookup(0,PDFDict);
+    const donorFontRef=donor.context.enumerateIndirectObjects().find(([,value])=>value instanceof PDFDict&&value.get(n('BaseFont'))===n('Courier'))?.[0];
+    expect(donorFontRef).toBeDefined();
+    donorAcro.set(n('DR'),donor.context.obj({Font:{SourceFont:donorFontRef!}}));
+    donorRoot.set(n('DA'),PDFString.of('/SourceFont 11 Tf 0 g'));
+    const target=await PDFDocument.create();target.addPage([200,300]);
+    const targetFont=await target.embedFont(StandardFonts.Helvetica);
+    target.getForm();
+    const targetAcro=target.catalog.lookup(n('AcroForm'),PDFDict);
+    targetAcro.set(n('DR'),target.context.obj({Font:{SourceFont:targetFont.ref}}));
+    const session=await new PdfLibMutationEngine().open({bytes:await target.save()});
+    try{
+      await session.insertPdf(1,await donor.save({updateFieldAppearances:false}));
+      const output=await PDFDocument.load((await session.commit()).bytes);
+      expect(output.getForm().getTextField('DonorValue').getText()).toBe('SOURCE VALUE');
+      const acro=output.catalog.lookup(n('AcroForm'),PDFDict);
+      const fonts=acro.lookup(n('DR'),PDFDict).lookup(n('Font'),PDFDict);
+      expect(fonts.lookup(n('SourceFont'),PDFDict).get(n('BaseFont'))).toBe(n('Helvetica'));
+      expect(fonts.lookup(n('SourceFont__2'),PDFDict).get(n('BaseFont'))).toBe(n('Courier'));
+      const imported=acro.lookup(n('Fields'),PDFArray).lookup(0,PDFDict);
+      const da=imported.lookup(n('DA'));
+      expect(da instanceof PDFString||da instanceof PDFHexString?da.decodeText():'').toContain('/SourceFont__2 11 Tf');
+    }finally{session.dispose();}
+  });
+
   it('validates structural mutations before committing', async () => {
     const engine = new PdfLibMutationEngine();
     const session = await engine.open({
