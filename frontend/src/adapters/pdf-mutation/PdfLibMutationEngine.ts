@@ -75,15 +75,19 @@ export class PdfLibMutationSession implements PdfMutationSession {
   private document: PdfLibDocument;
   private readonly lib: PdfLibNamespace;
   private readonly signal?: AbortSignal;
+  private readonly retained?:{publish:(bytes:Uint8Array,document:PdfLibDocument,preserveFieldAppearances:boolean)=>void};
 
   constructor(
     document: PdfLibDocument,
     lib: PdfLibNamespace,
     signal?: AbortSignal,
+    retained?: {preserveFieldAppearances:boolean;publish:(bytes:Uint8Array,document:PdfLibDocument,preserveFieldAppearances:boolean)=>void},
   ) {
     this.document = document;
     this.lib = lib;
     this.signal = signal;
+    this.retained=retained;
+    if(retained)this.preserveFieldAppearances=retained.preserveFieldAppearances;
   }
 
   get pageCount(): number {
@@ -852,7 +856,9 @@ export class PdfLibMutationSession implements PdfMutationSession {
 
   async commit():Promise<PdfMutationCommitResult>{
     const result=await this.checkpoint();
-    this.state='committed';return result;
+    this.state='committed';
+    this.retained?.publish(result.bytes,this.document,this.preserveFieldAppearances);
+    return result;
   }
 
   async extractPages(indices:readonly number[],rebindOwners=false):Promise<PdfMutationCommitResult>{
@@ -914,15 +920,30 @@ export class PdfLibMutationSession implements PdfMutationSession {
 }
 
 export class PdfLibMutationEngine implements PdfMutationEngine {
+  private readonly retainCommitted:boolean;
+  private idle?:{bytes:Uint8Array;document:PdfLibDocument;preserveFieldAppearances:boolean};
+  private generation=0;
+  private releaseTimer?:ReturnType<typeof setTimeout>;
+  constructor(options?:{retainCommitted?:boolean}){this.retainCommitted=options?.retainCommitted===true;}
+  /** A single exclusive, exact-buffer handoff. Detached, concurrent, failed
+   * and cancelled edits cannot return their mutated object to this slot. */
+  clearRetained(){
+    this.generation++;
+    if(this.releaseTimer!==undefined)clearTimeout(this.releaseTimer);
+    this.releaseTimer=undefined;this.idle=undefined;
+  }
   async open(
     input: PdfMutationEngineOpenInput,
   ): Promise<PdfLibMutationSession> {
     throwIfAborted(input.signal, 'open PDF mutation session');
 
+    const reused=this.retainCommitted&&this.idle?.bytes===input.bytes?this.idle:undefined;
+    this.clearRetained();
+    const lease=this.generation;
     const lib = await pdfLib();
     throwIfAborted(input.signal, 'open PDF mutation session');
 
-    const document = await raceWithAbort(
+    const document = reused?.document??await raceWithAbort(
       lib.PDFDocument.load(input.bytes),
       input.signal,
       'open PDF mutation session',
@@ -932,11 +953,20 @@ export class PdfLibMutationEngine implements PdfMutationEngine {
       document,
       lib,
       input.signal,
+      this.retainCommitted?{
+        preserveFieldAppearances:reused?.preserveFieldAppearances===true,
+        publish:(bytes,parsed,preserveFieldAppearances)=>{
+          if(this.generation!==lease||input.signal?.aborted)return;
+          this.idle={bytes,document:parsed,preserveFieldAppearances};
+          // Bound idle residency, independent of document data or user inputs.
+          this.releaseTimer=setTimeout(()=>{if(this.generation===lease)this.clearRetained();},10000);
+        },
+      }:undefined,
     );
   }
 }
 
-export const pdfLibMutationEngine = new PdfLibMutationEngine();
+export const pdfLibMutationEngine = new PdfLibMutationEngine({retainCommitted:true});
 
 function normalizeDegrees(value: number): number {
   return ((value % 360) + 360) % 360;

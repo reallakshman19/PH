@@ -215,6 +215,31 @@ describe('PdfLibMutationEngine', () => {
     session.dispose();
   });
 
+  it('reuses the committed parsed graph only for the exact returned revision and discards uncommitted edits',async()=>{
+    const source=await createPdf(),engine=new PdfLibMutationEngine({retainCommitted:true});
+    const loadSpy=vi.spyOn(PDFDocument,'load');
+    try{
+      const first=await engine.open({bytes:source});
+      first.rotatePages([0],90);
+      const committed=await first.commit();first.dispose();
+      const second=await engine.open({bytes:committed.bytes});
+      expect(loadSpy).toHaveBeenCalledTimes(1);
+      expect(second.getPageMetrics(0).rotation).toBe(90);
+      second.rotatePages([0],90);second.dispose();
+      const third=await engine.open({bytes:committed.bytes});
+      expect(loadSpy).toHaveBeenCalledTimes(2);
+      expect(third.getPageMetrics(0).rotation).toBe(90);
+      third.rotatePages([0],90);
+      const next=await third.commit();third.dispose();
+      const fourth=await engine.open({bytes:next.bytes.slice()});
+      expect(loadSpy).toHaveBeenCalledTimes(3);
+      expect(fourth.getPageMetrics(0).rotation).toBe(180);
+      fourth.dispose();
+      const reopened=await PDFDocument.load(next.bytes);
+      expect(reopened.getPage(0).getRotation().angle).toBe(180);
+    }finally{engine.clearRetained();loadSpy.mockRestore();}
+  });
+
   it('fails closed after commit', async () => {
     const engine = new PdfLibMutationEngine();
     const session = await engine.open({

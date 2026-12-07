@@ -185,7 +185,7 @@ function transferFormResources(source:Doc,target:Doc,originals:readonly Page[],c
     // Only the font operand of Tf is renamed. Preserve size, colors and
     // remaining source appearance operators exactly.
     const original=value.decodeText();
-    const updated=original.replace(/(\/[^\s<>\[\](){}%/]+)(\s+[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s+Tf\b)/g,(_match,name:string,tail:string)=>(fontNames.get(name)??name)+tail);
+    const updated=original.replace(/(\/[^\s<>[\](){}%/]+)(\s+[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s+Tf\b)/g,(_match,name:string,tail:string)=>(fontNames.get(name)??name)+tail);
     return updated===original?value.clone():lib.PDFHexString.fromText(updated);
   };
   const seen=new Set<string>();
