@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { BatchRunResult } from './batchRunner';
 import type { MacroOutputQueueItem } from './outputQueueStore';
+import {reserveGeneratedDocumentOutputName} from './generateDocument/generateDocumentOutputName';
 
 export type BatchReceiptMethod = 'native-readback-verified' | 'browser-user-confirmed' | 'discarded-without-receipt';
 
@@ -144,7 +145,13 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
   async loadWorkflowOutputs(){const db=await this.db();return (await db.getAll('workflowOutputs')).map(cloneRow);}
   async stageWorkflowOutputs(rows:readonly MacroOutputQueueItem[]){
     const db=await this.db();const tx=db.transaction('workflowOutputs','readwrite');
-    try{for(const row of rows)await tx.store.add(cloneRow(row));await tx.done;}catch(error){try{tx.abort();}catch{/* already aborted */}throw error;}
+    try{
+      // Serialize generated-name reservation with the same IDB transaction
+      // as publication; UUIDs remain the identity across every tab.
+      const names=rows.some(row=>row.sourceKind==='generated')?new Set((await tx.store.getAll()).map(row=>row.name.toLowerCase())):null;
+      for(const row of rows){if(names&&row.sourceKind==='generated')row.name=reserveGeneratedDocumentOutputName(row.name,names);await tx.store.add(cloneRow(row));}
+      await tx.done;
+    }catch(error){try{tx.abort();}catch{/* already aborted */}throw error;}
   }
   async deleteWorkflowOutputs(ids:readonly string[]){
     const db=await this.db();const tx=db.transaction('workflowOutputs','readwrite');
@@ -170,6 +177,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
     const tx = db.transaction(['outputs', 'receipts'], 'readwrite');
     try {
       const row = await tx.objectStore('outputs').get(id);
+      if(!row){const prior=await tx.objectStore('receipts').get(id);if(prior&&prior.outputSha256===receipt.outputSha256&&prior.batchRunId===receipt.batchRunId){await tx.done;return;}}
       assertReceiptMatchesRow(row, receipt);
       await tx.objectStore('receipts').add(receipt);
       await tx.objectStore('outputs').delete(id);
@@ -189,6 +197,7 @@ export class IndexedDbBatchCustodyAdapter implements BatchCustodyAdapter {
           throw new Error('BATCH_DISCARD_METHOD_INVALID');
         }
         const row = await tx.objectStore('outputs').get(receipt.id);
+        if(!row){const prior=await tx.objectStore('receipts').get(receipt.id);if(prior&&prior.outputSha256===receipt.outputSha256&&prior.batchRunId===receipt.batchRunId)continue;}
         assertReceiptMatchesRow(row, receipt);
         await tx.objectStore('receipts').add(receipt);
         await tx.objectStore('outputs').delete(receipt.id);

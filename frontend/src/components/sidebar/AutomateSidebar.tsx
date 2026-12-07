@@ -43,7 +43,7 @@ import { MacroBatchRunPanel } from '@/components/macro/advanced/MacroBatchRunPan
 import { MacroGenerateDocumentPanel } from '@/components/macro/advanced/MacroGenerateDocumentPanel';
 import { AutomateHeaderFooterQuickAction } from './automate/AutomateHeaderFooterQuickAction';
 import { MacroOutputQueue } from '@/components/macro/advanced/MacroOutputQueue';
-import { useMacroOutputQueueStore } from '@/core/macro/outputQueueStore';
+import { useMacroOutputQueueStore,subscribeWorkflowCustodyChanges } from '@/core/macro/outputQueueStore';
 
 type AutomateTab = 'quick' | 'workflows' | 'build';
 
@@ -106,6 +106,7 @@ export const AutomateSidebar: React.FC = () => {
   const enqueueGeneratedOutputs = useMacroOutputQueueStore((state) => state.enqueueDurableOutputs);
   const hydrateWorkflowOutputs=useMacroOutputQueueStore(state=>state.hydrateWorkflowOutputs);
   React.useEffect(()=>{void hydrateWorkflowOutputs().catch(cause=>{logError('macro','Workflow output recovery unavailable',{cause:String(cause)});});},[hydrateWorkflowOutputs]);
+  React.useEffect(()=>subscribeWorkflowCustodyChanges(cause=>logError('macro','Output queue refresh unavailable',{cause:String(cause)})),[]);
   const abortRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(

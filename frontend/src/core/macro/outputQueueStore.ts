@@ -64,6 +64,7 @@ export interface MacroOutputQueueState {
   /** Legacy API cannot silently discard durable batch rows. */
   setOutputs: (change: OutputChange) => void;
   hydrateWorkflowOutputs:()=>Promise<void>;
+  refreshWorkflowCustody:()=>Promise<void>;
   enqueueDurableOutputs:(files:readonly MacroOutputFile[],provenance?:OutputProvenance)=>Promise<{ids:string[];warning?:string}>;
   acknowledgeWorkflowOutput:(id:string)=>Promise<void>;
   enqueueOutputs: (
@@ -86,6 +87,20 @@ export interface MacroOutputQueueState {
 
 type OutputProvenance=NonNullable<Parameters<MacroOutputQueueState['enqueueOutputs']>[1]>;
 let workflowHydration:Promise<void>|null=null;
+let workflowMutation:Promise<unknown>=Promise.resolve();
+function serializeWorkflowCustody<T>(work:()=>Promise<T>):Promise<T>{const task=workflowMutation.then(work);workflowMutation=task.catch(()=>undefined);return task;}
+const CUSTODY_CHANNEL='pdfhub-workflow-custody-v1';
+function announceCustodyChange(){if(typeof window==='undefined'||typeof BroadcastChannel==='undefined')return;try{const channel=new BroadcastChannel(CUSTODY_CHANNEL);channel.postMessage('changed');channel.close();}catch{/* focus refresh remains available */}}
+/** Notifications carry no document bytes. Reconcile persisted state on demand. */
+export function subscribeWorkflowCustodyChanges(onError:(error:unknown)=>void=()=>undefined):()=>void{
+  if(typeof window==='undefined')return()=>undefined;
+  let channel:BroadcastChannel|undefined;
+  let active=true;
+  const refresh=()=>{if(!active)return;void useMacroOutputQueueStore.getState().refreshWorkflowCustody().catch(onError);};
+  try{if(typeof BroadcastChannel!=='undefined'){channel=new BroadcastChannel(CUSTODY_CHANNEL);channel.onmessage=refresh;}}catch{/* focus refresh remains available */}
+  window.addEventListener('focus',refresh);
+  return()=>{active=false;channel?.close();window.removeEventListener('focus',refresh);};
+}
 let batchCustody: BatchCustodyAdapter = createBestAvailableBatchCustodyAdapter();
 let hydration: Promise<void> | null = null;
 
@@ -196,7 +211,7 @@ async function hydrateCustody(): Promise<void> {
         return {
           outputs: [
             ...stored.filter((item) => !currentIds.has(item.id)),
-            ...state.outputs,
+            ...state.outputs.filter(item=>!savedReceiptIds.has(item.id)),
           ],
           lastBatchReport: state.lastBatchReport ?? report,
           batchReceipts: receipts,
@@ -230,11 +245,21 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
   batchCustodyStatus: 'uninitialized',
   batchCustodyError: null,
   hydrateBatchCustody: hydrateCustody,
+  refreshWorkflowCustody:async()=>{
+    if(workflowHydration)await workflowHydration.catch(()=>undefined);
+    workflowHydration=null;
+    await get().hydrateWorkflowOutputs();
+    if(batchCustody.persistent){
+      if(hydration)await hydration.catch(()=>undefined);
+      hydration=null;set({batchCustodyStatus:'uninitialized'});await hydrateCustody();
+    }
+  },
   hydrateWorkflowOutputs:()=>{
     if(!workflowHydration){
       const adapter=batchCustody;
-      workflowHydration=(async()=>{
-        const rows=await adapter.loadWorkflowOutputs?.()??[];
+      workflowHydration=serializeWorkflowCustody(async()=>{
+        if(!adapter.loadWorkflowOutputs)return;
+        const rows=await adapter.loadWorkflowOutputs();
         const recovered:MacroOutputQueueItem[]=[];
         for(const row of rows){
           if(!row.id||!row.name||row.sourceKind==='batch'||!(row.bytes instanceof Uint8Array))continue;
@@ -244,12 +269,13 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
           recovered.push({...row,workflowCustody:'persistent',custodyWarning:warning});
         }
         if(adapter!==batchCustody)return;
-        set(state=>({outputs:[...state.outputs,...recovered.filter(row=>!state.outputs.some(item=>item.id===row.id))]}));
-      })().catch(error=>{workflowHydration=null;throw error;});
+        const byId=new Map(recovered.map(row=>[row.id,row]));
+        set(state=>({outputs:[...state.outputs.flatMap(row=>row.workflowCustody==='persistent'&&row.sourceKind!=='batch'?(byId.has(row.id)?[byId.get(row.id)!]:[]):[row]),...recovered.filter(row=>!state.outputs.some(item=>item.id===row.id))]}));
+      }).catch(error=>{workflowHydration=null;throw error;});
     }
     return workflowHydration;
   },
-  enqueueDurableOutputs:async(files,provenance={})=>{
+  enqueueDurableOutputs:(files,provenance={})=>serializeWorkflowCustody(async()=>{
     const adapter=batchCustody;
     const usedNames=provenance.sourceKind==='generated'?new Set(get().outputs.map(item=>item.name.toLowerCase())):null;
     const rows:MacroOutputQueueItem[]=files.map(file=>({id:uuidv4(),name:usedNames?reserveGeneratedDocumentOutputName(file.name,usedNames):file.name,bytes:new Uint8Array(file.bytes),...provenance,workflowCustody:'volatile',custodyStagedAt:Date.now()}));
@@ -261,9 +287,10 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
       await adapter.stageWorkflowOutputs(rows);
     }catch(error){warning='Outputs retained for this session only; save before reload. '+String(error);for(const row of rows){row.workflowCustody='volatile';row.custodyWarning=warning;}}
     set(state=>({outputs:[...state.outputs,...rows]}));
+    if(!warning)announceCustodyChange();
     return {ids:rows.map(row=>row.id),warning};
-  },
-  acknowledgeWorkflowOutput:async(id)=>{
+  }),
+  acknowledgeWorkflowOutput:(id)=>serializeWorkflowCustody(async()=>{
     const row=get().outputs.find(item=>item.id===id);
     if(!row||row.sourceKind==='batch')return;
     if(row.workflowCustody==='persistent'){
@@ -271,16 +298,13 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
       await batchCustody.deleteWorkflowOutputs([id]);
     }
     set(state=>({outputs:state.outputs.filter(item=>item.id!==id)}));
-  },
+    announceCustodyChange();
+  }),
   setLastBatchReport: (report) => set({ lastBatchReport: report }),
   saveBatchReport: async (report) => {
-    await hydrateCustody();
-    try {
-      await batchCustody.saveLatestReport(report);
-      set({ lastBatchReport: report });
-    } catch (error) {
-      failCustody(error);
-    }
+    set({lastBatchReport:report});
+    try{await batchCustody.saveLatestReport(report);announceCustodyChange();}
+    catch(error){set({batchCustodyError:'Report retained in this session; browser storage unavailable. '+String(error)});}
   },
   setOutputs: (change) => set((state) => {
     const requested = typeof change === 'function' ? change(state.outputs) : change;
@@ -295,11 +319,14 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
   })),
   clearAllOutputs: async () => {
     await get().hydrateWorkflowOutputs();
+    await serializeWorkflowCustody(async()=>{
     const ordinary=get().outputs.filter(row=>row.sourceKind!=='batch');
     const persistent=ordinary.filter(row=>row.workflowCustody==='persistent').map(row=>row.id);
     if(persistent.length){if(!batchCustody.deleteWorkflowOutputs)throw Error('Output storage unavailable.');await batchCustody.deleteWorkflowOutputs(persistent);}
     const ordinaryIds=new Set(ordinary.map(row=>row.id));
     set(state=>({outputs:state.outputs.filter(row=>!ordinaryIds.has(row.id))}));
+    announceCustodyChange();
+    });
     await hydrateCustody();
     const batchRows = get().outputs.filter((row) => row.sourceKind === 'batch');
     const discarded = batchRows.map((row) => receiptFor(row, 'discarded-without-receipt'));
@@ -312,6 +339,7 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
         outputs: state.outputs.filter((item) => !ids.has(item.id)),
         batchReceipts: [...state.batchReceipts, ...discarded],
       }));
+      announceCustodyChange();
     } catch (error) {
       failCustody(error);
     }
@@ -328,6 +356,7 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
         outputs: state.outputs.filter((item) => item.id !== id),
         batchReceipts: [...state.batchReceipts, receipt],
       }));
+      announceCustodyChange();
     } catch (error) {
       failCustody(error);
     }
@@ -399,6 +428,7 @@ export const useMacroOutputQueueStore = create<MacroOutputQueueState>((set, get)
       failCustody(error);
     }
     set((state) => ({ outputs: [...state.outputs, ...queued] }));
+    announceCustodyChange();
     return queued.map((item) => item.id);
   },
   enqueueOutputs: (files, provenance = {}) => {

@@ -104,8 +104,10 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
     setNotice(null);
     markDownloadPending(id, false);
     try {
-      if (output.sourceKind === 'batch'||output.workflowCustody==='persistent') await verifyBatchSave(output);
+      let identityWarning:string|undefined;
+      try{await verifyBatchSave(output);}catch(error){identityWarning=String(error);}
       const handle = await FileAdapter.savePdfBytes(output.bytes, output.name, null);
+      if(identityWarning){setNotice('Recovery copy saved or download initiated with warning; original queue entry retained. '+identityWarning);return;}
       if (handle) {
         const witness = await verifyBatchSave(output, handle);
         await saveAcknowledged(id, 'native-readback-verified', witness?.externalFileName, witness?.readbackSha256);
@@ -147,7 +149,8 @@ export const MacroOutputQueue: React.FC<MacroOutputQueueProps> = ({
           await saveAcknowledged(output.id, 'native-readback-verified', witness?.externalFileName, witness?.readbackSha256);
         } catch (failure) {
           reportFailure(output, failure);
-          return;
+          // Retain the affected PDF and continue with independent files.
+          continue;
         }
       }
     } finally {
