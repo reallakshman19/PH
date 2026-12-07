@@ -62,7 +62,7 @@ export async function exportRoundTripWriterPdf(
   }
 
   // 1. Flatten the overlay into a universally-viewable PDF appearance.
-  await flattenWriterElementsIntoDocument(doc, {
+  const flattened=await flattenWriterElementsIntoDocument(doc, {
     elements: input.elements,
     assets: input.assets,
   });
@@ -97,6 +97,6 @@ export async function exportRoundTripWriterPdf(
     bytes,
     elementCount: input.elements.length,
     assetCount: input.assets?.length ?? 0,
-    warnings:[...(project.compatibilityWarnings??[])],
+    warnings:[...new Set([...(flattened.warnings??[]),...(project.compatibilityWarnings??[])])],
   };
 }

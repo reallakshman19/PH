@@ -7,6 +7,9 @@ import {prepareWorkflowDonor} from './editableDonor';
 import {rebindWorkflowElementAssets,workflowElementAssetIds} from './writerAssetReferences';
 import {readDetachedEmbeddedWriterProject} from '@/core/writer-v2/export/projectImportController';
 import {runGenerationRecipeOnSnapshot} from '../generateDocument/runIsolatedGeneration';
+import {readPdfFlowPageBasis} from '@/core/writer-v2/export/pdfFlowPageBasis';
+import {planExistingPdfWriterFlow} from '@/core/writer-v2/export/flattenedPdfExport';
+import type {WriterElementV2} from '@/core/writer-v2/types';
 describe('editable donor pages',()=>{
   it('rebinds only inline image nodes, retaining literal text and hyperlinks',()=>{
     const now=new Date().toISOString();const asset={id:'image-1',documentFingerprint:'donor',kind:'image' as const,mimeType:'image/png',dataUrl:'data:image/png;base64,AAAA',createdAt:now,updatedAt:now};
@@ -45,6 +48,32 @@ describe('editable donor pages',()=>{
     expect(prepared.warnings).toEqual([]);expect(prepared.assets).toHaveLength(1);expect(prepared.elements).toHaveLength(1);
     expect(prepared.assets![0].documentFingerprint).toBe('target');expect(prepared.assets![0].id).not.toBe(asset.id);expect(prepared.elements[0].imageAssetId).toBe(prepared.assets![0].id);
     expect(prepared.assets![0].dataUrl).toBe(asset.dataUrl);
+  });
+  it('imports the measured continuation of an editable donor table without copying unrelated rows',async()=>{
+    const pdf=await PDFDocument.create(),first=pdf.addPage([400,600]),second=pdf.addPage([400,600]);
+    const table:WriterElementV2={
+      id:'source-table',type:'tableBox',documentFingerprint:'donor',pageIndex:0,pageId:'first',
+      rect:{x:20,y:30,width:260,height:80},style:{zIndex:1,fontSize:12,fontFamily:'Helvetica',padding:0},
+      createdAt:'',updatedAt:'',hidden:false,locked:false,
+      pdfFlowBasis:await readPdfFlowPageBasis(first),
+      pdfFlowSlots:[{pageId:'second',pageIndex:1,basis:await readPdfFlowPageBasis(second),rect:{x:20,y:30,width:260,height:500}}],
+      tableData:{columns:[{id:'c',label:'Item',width:260}],rows:Array.from({length:10},(_,i)=>({id:'row-'+i,cells:[{id:'cell-'+i,text:'Source item '+i}]}))},
+    };
+    const plan=await planExistingPdfWriterFlow(pdf,[table]);
+    const frame=plan?.fragments.find(f=>f.pageIndex===1)?.table;
+    expect(frame).toBeDefined();
+    expect(frame!.start).toBeGreaterThan(0);
+    expect(plan?.continuationPageCount).toBe(0);
+    const bytes=await pdf.save();
+    const host=await exportRoundTripWriterPdf({pdfBytes:bytes,elements:[table],documentFingerprint:'donor'});
+    const prepared=await prepareWorkflowDonor(host.bytes,'2',{workingBytes:bytes,pageCount:2,selectedPages:[],fileName:'target.pdf',options:{__writerFingerprint:'target',__terminalWriterTable:true}});
+    expect(prepared.elements).toHaveLength(1);
+    const result=prepared.elements[0];
+    expect(result.pageIndex).toBe(0);
+    expect(result.tableData?.rows).toEqual(table.tableData!.rows.slice(frame!.start,frame!.end));
+    expect(result.pdfFlowSlots).toEqual([]);
+    expect(result.id).not.toBe(table.id);
+    expect((await PDFDocument.load(prepared.bytes)).getPageCount()).toBe(1);
   });
   it('selects original pages and remaps a donor editable textbox without flattening twice',async()=>{
     const pdf=await PDFDocument.create();pdf.addPage([400,600]);pdf.addPage([400,600]);

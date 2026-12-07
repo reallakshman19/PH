@@ -9,6 +9,7 @@ import type {MacroExecutionContext} from '../types';
 import {workflowElementAssetIds,rebindWorkflowElementAssets} from './writerAssetReferences';
 import {remapWorkflowProject,hasWorkflowProject,type WorkflowProjectDependencies} from '../workflowProjectDependencies';
 import {rebaseWorkflowFlow,workflowFlowCrossesSelection} from '../workflowWriterState';
+import {partitionWorkflowTable} from '../workflowTablePartition';
 
 export interface PreparedWorkflowDonor {bytes:Uint8Array;elements:WriterElementV2[];assets?:WriterAssetRecordV2[];warnings:string[];pageCount?:number;project?:WorkflowProjectDependencies;recoveryBytes?:Uint8Array}
 export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefined,ctx:MacroExecutionContext):Promise<PreparedWorkflowDonor>{
@@ -27,10 +28,16 @@ export async function prepareWorkflowDonor(bytes:Uint8Array,range:string|undefin
         const count=project.originalPdfPageCount;
         const indices=range===undefined||range.trim().toLowerCase()==='all'?Array.from({length:count},(_,i)=>i):parsePageRangeString(range,count).pageIndices;
         if(!indices?.length)throw Error('Donor page range is unavailable.');
-        if(workflowFlowCrossesSelection(project.elements,indices))throw Error('Selected donor range separates a flowing story from its continuation pages; original editable donor retained.');
+        let sourceElements=project.elements;
+        const crosses=workflowFlowCrossesSelection(sourceElements,indices);
+        if(crosses){
+          const partition=await partitionWorkflowTable(project.originalPdfBytes,{elements:sourceElements,assets:project.assets},indices,signal);
+          if(!partition)throw Error('Selected donor range separates a source block or merged table group that cannot be represented independently; original editable donor retained.');
+          sourceElements=partition.elements;
+        }
         const indexByPage=new Map(indices.map((page,index)=>[page,index]));
         const selected=await selectWorkflowDonorPages(project.originalPdfBytes,range,signal);
-        const elements:WriterElementV2[]=indices.flatMap((pageIndex,index)=>project.elements.filter(e=>e.pageIndex===pageIndex).map(e=>({...e,...rebaseWorkflowFlow(e,old=>indexByPage.get(old)),id:uuidv4(),documentFingerprint:fingerprint,pageIndex:index,pageId:undefined})));
+        const elements:WriterElementV2[]=indices.flatMap((pageIndex,index)=>sourceElements.filter(e=>e.pageIndex===pageIndex).map(e=>({...e,...rebaseWorkflowFlow(e,old=>indexByPage.get(old)),id:uuidv4(),documentFingerprint:fingerprint,pageIndex:index,pageId:undefined})));
         const assetIds=new Set(elements.flatMap(element=>workflowElementAssetIds(element,project.assets)));
         const ids=new Map<string,string>();
         const assets=project.assets.filter(a=>assetIds.has(a.id)).map(a=>{const id=uuidv4();ids.set(a.id,id);return {...a,id,documentFingerprint:fingerprint};});
