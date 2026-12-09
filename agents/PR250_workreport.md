@@ -1,0 +1,49 @@
+# Stable PDF revision viewport
+
+## 0. PR Mission Control
+| Field | Current |
+|---|---|
+| Mission | Prevent workspace shaking when removing native page fills and applying same-layout PDF edits |
+| Source | Owner observed page shake after removing a yellow embedded fill in cs2.pdf page 6 |
+| PR number | #250 |
+| Branch | fix/stable-pdf-revision-viewport |
+| Base commit | b13642639ebdc76086496bf2b5d98955cc682e8a |
+| Current HEAD | 5793f2514c5d82008f3d2bb412a1c6118e8a2897 (material correction) |
+| PR status | DRAFT OPEN |
+| Current stage | 2 |
+| Last completed stage | Stage 1 source diagnosis and intent |
+| Engineering status | Same-layout repair implemented; structural and independent surfaces pending |
+| Validation status | 380/380 actual PDF geometry comparisons and 5/5 controls; full build/browser pending |
+| Current blocker | None |
+| Exact next action | Inspect exact-head CI and run cross-tool viewport matrix, then structural anchor repair |
+
+### Handover in 60 seconds
+NativePageFillOverlay uses APPLY_WORKING_COPY, which rebuilds PageGraph and publishes new bytes. Baseline DocumentWorkspace rejects the prior loaded PDF and unmounts the whole workspace during asynchronous PDF acquisition. Candidate retains the same-layout scroll host and passive page previews without exposing stale editable sources. PageSurface initial dimensions 800x1000 differ from actual page sizes; useWorkspaceViewport then repeatedly restores offsets on new roots. These are source-supported mechanisms, not a captured browser trace of the owner's shake. Keep same-generation, equal PageId/geometry list mounted through replacement; no stale editable surfaces. Use existing PDF.js-derived dimensions. Retain structural-edit and file-switch navigation. Do not alter fill removal, OCR, history or add gates. No merge authorized for this new PR.
+
+## 1. Mission and Engineering Intent
+A local paint edit must not move other page positions or invalidate the reader's navigation. Separate view geometry from current PDF renderer availability. No changes to source PDF or persistence semantics. Scope: workspace lifecycle, viewport navigation and regression tests; no private owner file publication. Non-goal: new render engine or masking the problem by increasing delays.
+
+## 2. Mission Status
+| Work Item | Priority | Status | Stage | Evidence |
+|---|---|---|---|---|
+| Lifecycle source diagnosis | P0 | ACCEPTED | 1 | DocumentWorkspace 361, 909, 1501–1509; useWorkspaceViewport |
+| Equal-layout continuity | P0 | IMPLEMENTED | 2 | 408f58f and ac24cc8 |
+| Revision-safe rendering | P0 | IMPLEMENTED | 2 | 5793f25; passive placeholders |
+| Real multi-page regression | P0 | ACCEPTED | 2 | Authored; exact-head browser execution pending |
+
+## 3. Engineering Item Register
+| ID | Type | Priority | Status | Summary | Current PR? |
+|---|---|---|---|---|---|
+| ISS-001 | Defect | P0 | ACCEPTED | Revision load removes virtualizer/scroll host | Yes |
+| ISS-002 | Defect | P1 | ACCEPTED | Cold surface geometry differs from known PDF page geometry | Yes |
+| RISK-001 | Risk | P0 | ACCEPTED | Stale page objects must never gain new revision mutation authority | Yes |
+| DEC-001 | Decision | P0 | ACCEPTED | Preserve layout only with same session and ordered PageIds/dimensions/rotation | Yes |
+| QST-001 | Question | P1 | INVESTIGATING | Actual owner browser motion trace and remaining raster flicker | Yes |
+
+## Stage 1
+Source inspection completed. Introduce pure geometry continuity helper; keep the existing viewport and measured virtual list during eligible revision loads using noninteractive geometry placeholders (no old PDF source bound to new revision); update existing scroll tracking without unnecessary scrollToIndex. Use PageGraph dimensions on surface mount. Author five geometry falsifiers and an actual multi-page fill-removal browser regression. CI pending. No production merge.
+
+## Stage 2 — Draft PR #250, cross-tool source audit and implementation
+Material head 5793f2514c5d82008f3d2bb412a1c6118e8a2897. Root cause is shared revision load/unmount, not fill geometry. New workspaceRevisionLayout helper uses authoritative ordered physical PageIds, dimensions and rotation. Candidate retains continuous virtual list and scroll host for same-generation equal-layout changes, uses actual geometry for page surfaces and passive previews, does not offer stale PDF source for editing. Removes forced page jump from native fill command. Existing structural route retained. No PDF mutation logic changed, no gate, no merge. Scope audit: all 31 command definitions classified (15 content/metadata, 11 structural, 2 mixed, 2 overlay, 1 output-only); all 21 registered annotation types enumerated. Source routes examined, not 52 runtime passes. Save/download ordinarily retains working bytes; history restore calls commitMutation. Macro/Bates/collate/normalize/redaction use shared working-copy path. Writer and engineering presentation need separate runtime coverage.
+
+Local falsifiers: strict compilation of exact helper (type-only equivalent PageGraph declarations); 380/380 size comparisons across six actual synthetic PDFs and four zooms; C1 reorder/delete, C2 crop/rotate, C3 different physical PageId, G1 content-only edit, G2 invalid dimensions all pass. Not full application typecheck. Existing WP05 now includes authored geometry tests and actual 16-page continuous viewport test: 3 fill removals, undo/redo, frame-sampled scroll and slot displacement <=2 CSS px, host/slot attachment checks. Browser NOT_RUN locally. No claim of solved structural navigation or eliminated canvas flicker. Highest risk: virtualizer size estimation and legitimate structural/user-navigation transitions, and stale passive raster during sanitization. Next 1: 15 content routes, 3 fill operations, 21 annotation modes, Undo/Redo, 3 viewport modes and 2 widths; measure actual displacement and paint blank intervals. Next 2: 11 structural routes, split/macro cases, minimum 60 anchor cases; CAD/MTO/OCR panel and Writer surface interaction verification. Keep common lifecycle, not individual timers.
