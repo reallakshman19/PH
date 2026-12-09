@@ -3947,6 +3947,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
 
         {inlineEditingTarget && inlineEditingTarget.pageNumber === pageNumber && (
           <InlineExistingTextEditor
+            key={JSON.stringify([resolvedDocumentKey, inlineEditingTarget.pageId, inlineEditingTarget.sourceIndex, inlineEditingTarget.mode])}
             pageNumber={inlineEditingTarget.pageNumber}
             pageId={inlineEditingTarget.pageId}
             sourceIndex={inlineEditingTarget.sourceIndex}
