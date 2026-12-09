@@ -1,5 +1,7 @@
 import { OPS } from 'pdfjs-dist';
 import { extractVectorsFromOperatorList } from '../cad-geometry/pdfOperatorVectorExtractor';
+import type { SourceScene } from '../cad-geometry/sourceScene';
+import { nativeRulingSegments } from './tables/nativeRulingProjection';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import { reconstructTable, type SourceLine } from '../../../packages/table-pro/src/reconstruction.js';
 import { occupancy } from '../../../packages/table-pro/src/core.js';
@@ -16,10 +18,17 @@ export function nativeTableFromGeometry(input:{
   const region=projectRectWithAffineTransform(input.rect,input.transform);
   const {geometry}=extractVectorsFromOperatorList({...input.operators,ops:OPS as unknown as Record<string,number>},{
     pageNumber:input.pageIndex+1,viewportTransform:[...input.transform],
-    extractOptions:{regionRect:region,includeFillOnlyPaths:false},
+    extractOptions:{pathsOnly:true},
   });
-  const lines=geometry.lines.map(l=>({x1:l.start.x,y1:l.start.y,x2:l.end.x,y2:l.end.y}));
+  const lines=nativeRulingSegments(geometry.paths,region);
   return ruledTableFromGeometry({region,lines,transform:input.transform,words:input.words,pageIndex:input.pageIndex,source:'native-pdf'});
+}
+
+/** Production region recognition consumes the same painted scene as CAD.
+ * Retain the synchronous operator adapter for explicit-buffer callers/tests. */
+export function nativeTableFromScene(input:{scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number}):OcrTableBlock|undefined{
+  const {scene,transform,words,pageIndex}=input;
+  return ruledTableFromGeometry({region:scene.region,lines:nativeRulingSegments(scene.paths,scene.region),transform,words,pageIndex,source:'native-pdf'});
 }
 
 /** Same Table Pro cell ownership/import for native paths and a photographed

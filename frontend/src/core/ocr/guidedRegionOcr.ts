@@ -1,4 +1,6 @@
-import { nativeTableFromGeometry, ruledTableFromGeometry } from './nativeTableFromGeometry';
+import { nativeTableFromScene, ruledTableFromGeometry } from './nativeTableFromGeometry';
+import { readNativeSourceScene } from '@/core/document-source/nativeSourceScene';
+import type { SourceScene } from '@/core/cad-geometry/sourceScene';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
@@ -91,6 +93,17 @@ export async function reviewGuidedOcrRegion(input:{
     items:textContent.items.flatMap(item=>'str'in item&&isContainedNativeItem(item,bbox)?[item]:[]),
   })):undefined;
   const nativeWords=native?scopedOcrWords(native,bbox).words??[]:[];
+  // One scene for this recognition operation, including native/OCR fallback
+  // candidates. The worker and paint parser are shared with CAD; never
+  // reinterpret the PDF separately for every table text candidate.
+  let sceneJob:Promise<SourceScene>|undefined;
+  const nativeTableFor=async(words:readonly OcrWord[],transform:OcrAffineTransform)=>{
+    if(!operators||!words.length)return undefined;
+    sceneJob??=readNativeSourceScene(page,projectRectWithAffineTransform(bbox,transform),undefined,signal);
+    const scene=await sceneJob;
+    check();
+    return nativeTableFromScene({scene,transform,words,pageIndex});
+  };
   const nativeOnly=nativeWords.length>0&&operators&&!containsRasterImage(operators.fnArray)&&profile==='clean-text'
     &&(region.imageCleanup===undefined||region.imageCleanup==='none');
   const cleanup=nativeOnly?'none':plan.raster.preprocessing.mode??'none';
@@ -106,7 +119,7 @@ export async function reviewGuidedOcrRegion(input:{
     const common={sourceImage:new Uint8Array(),nativeWords,width:region.rect.width,height:region.rect.height,warnings:[...warnings,'Native text retained; raster reading and preview unavailable.']};
     if(tablePlan){
       const transform=extractScaleOneViewportTransform(viewport);
-      const nativeTable=operators&&transform?await readAvailable('Native table geometry unavailable',async()=>nativeTableFromGeometry({operators,transform,rect:bbox,words:nativeWords,pageIndex})):undefined;
+      const nativeTable=operators&&transform?await readAvailable('Native table geometry unavailable',()=>nativeTableFor(nativeWords,transform)):undefined;
       return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,nativeTable,viewportTransform:transform};
     }
     return {...common,kind:'text',mode:'native',words:nativeWords,incomplete:true};
@@ -146,7 +159,7 @@ export async function reviewGuidedOcrRegion(input:{
       // Avoid OCR only when complete native text and physical rules already
       // explain a purely digital page. Mixed pages receive region OCR first.
       if(operators&&transform&&!hasPageRaster){
-        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:nativeWords,pageIndex}); }
+        try { nativeTable=await nativeTableFor(nativeWords,transform); }
         catch { /* Ordinary OCR remains available. */ }
       }
       // Use the same ordinary region OCR engine/profile. A strongly
@@ -174,7 +187,7 @@ export async function reviewGuidedOcrRegion(input:{
     }
     if(!table&&!nativeTable&&transform){
       if(operators){
-        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:fallbackWords??nativeWords,pageIndex}); }
+        try { nativeTable=await nativeTableFor(fallbackWords??nativeWords,transform); }
         catch(cause) { check(); warnings.push('Native table geometry unavailable: '+String(cause)); }
       }
       if(!nativeTable&&rules&&fallbackWords?.length){

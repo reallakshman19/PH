@@ -1,0 +1,78 @@
+import type { CadHarvestedPath, CadPathSubpath, Point2D } from '../../cad-geometry/types';
+import type { SourceLine } from '../../../../packages/table-pro/src/reconstruction.js';
+import type { PdfRect } from '../types';
+
+type Bounds = { x0:number; y0:number; x1:number; y1:number };
+/** Accept only a four-corner, axis-aligned rectangular contour, not a curve,
+ * triangle, bow tie, broad background or compound fill. Filled contours
+ * close implicitly in PDF. Coordinate epsilon is for roundoff only. */
+function rectangle(sub: CadPathSubpath): Bounds | undefined {
+  if (sub.operations.some(op => op.type === 'curve')) return;
+  const points = sub.points.filter((p,i,a) => i === 0 || p.x !== a[i-1].x || p.y !== a[i-1].y);
+  if (points.length === 5 && points[0].x === points[4].x && points[0].y === points[4].y) points.pop();
+  if (points.length !== 4 || points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return;
+  const x0=Math.min(...points.map(p=>p.x)),x1=Math.max(...points.map(p=>p.x));
+  const y0=Math.min(...points.map(p=>p.y)),y1=Math.max(...points.map(p=>p.y));
+  const eps=1e-5;
+  if (x1-x0<=eps || y1-y0<=eps) return;
+  const corners=new Set<number>();
+  for (let i=0;i<4;i++) {
+    const p=points[i],q=points[(i+1)%4];
+    if (Math.abs(p.x-q.x)>eps && Math.abs(p.y-q.y)>eps) return;
+    const x=Math.abs(p.x-x0)<=eps?0:Math.abs(p.x-x1)<=eps?1:undefined;
+    const y=Math.abs(p.y-y0)<=eps?0:Math.abs(p.y-y1)<=eps?1:undefined;
+    if (x===undefined||y===undefined) return;
+    corners.add(x+2*y);
+  }
+  return corners.size===4?{x0,y0,x1,y1}:undefined;
+}
+function contains(outer:Bounds,inner:Bounds) {
+  return outer.x0<=inner.x0&&outer.y0<=inner.y0&&outer.x1>=inner.x1&&outer.y1>=inner.y1;
+}
+function fillRule(path:CadHarvestedPath,tolerance:number):SourceLine|undefined {
+  if (path.fillAlpha===0 || path.subpaths.length!==1) return;
+  const b=rectangle(path.subpaths[0]);
+  if (!b) return;
+  // Do not treat partially clipped fills as measured full-length rules.
+  for (const clip of path.clips??[]) {
+    if(clip.subpaths.length!==1) return;
+    const clipBounds=rectangle(clip.subpaths[0]);
+    if(!clipBounds||!contains(clipBounds,b)) return;
+  }
+  const w=b.x1-b.x0,h=b.y1-b.y0;
+  // Use the same scale-dependent geometric tolerance as Table Pro; the
+  // aspect-ratio test distinguishes long rule ink from rectangular glyphs.
+  if(Math.min(w,h)>2*tolerance||Math.max(w,h)<8*Math.min(w,h)) return;
+  return w>h?{x1:b.x0,y1:(b.y0+b.y1)/2,x2:b.x1,y2:(b.y0+b.y1)/2}
+    :{x1:(b.x0+b.x1)/2,y1:b.y0,x2:(b.x0+b.x1)/2,y2:b.y1};
+}
+
+/** Table-specific projection of the common painted path evidence. Never
+ * change CAD geometry or globally admit the outlines of filled rectangles.
+ * Preserve existing stroked segments and derive at most one line per thin
+ * filled contour; Table Pro remains responsible for topology and ownership. */
+export function nativeRulingSegments(paths:readonly CadHarvestedPath[],region:PdfRect):SourceLine[] {
+  const tolerance=Math.max(.25,Math.min(2,Math.min(region.width,region.height)*.003));
+  const lines:SourceLine[]=[];
+  const add=(a:Point2D,b:Point2D)=>{
+    if(Math.hypot(b.x-a.x,b.y-a.y)>=.5)lines.push({x1:a.x,y1:a.y,x2:b.x,y2:b.y});
+  };
+  for(const path of paths) {
+    if(path.paintingOp==='fill'||path.paintingOp==='fill-even-odd') {
+      const line=fillRule(path,tolerance);
+      if(line)lines.push(line);
+      continue;
+    }
+    if(path.paintingOp==='clip-only'||path.strokeAlpha===0)continue;
+    for(const sub of path.subpaths) {
+      let first:Point2D|undefined,last:Point2D|undefined;
+      for(const op of sub.operations) {
+        if(op.type==='move')first=last=op.point;
+        else if(op.type==='line'){if(last)add(last,op.point);last=op.point;}
+        else if(op.type==='curve')last=op.p3;
+        else if(op.type==='close'&&first&&last){add(last,first);last=first;}
+      }
+    }
+  }
+  return lines;
+}
