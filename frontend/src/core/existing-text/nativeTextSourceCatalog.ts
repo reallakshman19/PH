@@ -132,6 +132,7 @@ export function findNativeTextSource(
 export function listNativeTextSourceItems(
   content: ExistingTextContentStreamReadResult,
   context: ExistingTextPageContext,
+  options?: { includeWhitespace?: boolean },
 ): ExistingTextSourceItem[] {
   if (content.pageIndex !== context.pageIndex) return [];
   const program = getExistingTextPageProgram(content);
@@ -139,7 +140,7 @@ export function listNativeTextSourceItems(
   return program.shows.flatMap((candidate, sourceIndex) => {
     const record = physicalNativeTextSource(content, program, candidate);
     const width = candidate.placement?.advancePt;
-    if (!record || !candidate.text.trim() || ![0, 1, 2].includes(candidate.placement?.renderingMode ?? -1) || typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return [];
+    if (!record || !(options?.includeWhitespace ? candidate.text.length : candidate.text.trim()) || ![0, 1, 2].includes(candidate.placement?.renderingMode ?? -1) || typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return [];
     const transform = candidate.renderMatrix;
     return [{
       sourceIndex, text: candidate.text, transform, width,
