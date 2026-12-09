@@ -1608,7 +1608,10 @@ export const DocumentWorkspace: React.FC = () => {
           }}
         /> : <div aria-hidden="true" data-revision-layout-placeholder={pageNumber}
           className="relative bg-white dark:bg-slate-900 shadow-md mb-8"
-          style={workspacePageSize(pageNode, viewState.zoom / 100)} />}
+          style={workspacePageSize(pageNode, viewState.zoom / 100)}>
+            <PageThumbnailPlaceholder pageNumber={pageNumber} documentKey={loadedPdf?.documentKey}
+              {...workspacePageSize(pageNode, viewState.zoom / 100)} isRapidScrolling={false} />
+          </div>}
       </div>
     );
   };

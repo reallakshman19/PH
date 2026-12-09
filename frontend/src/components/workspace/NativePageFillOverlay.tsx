@@ -81,7 +81,9 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
         command: materializePdfCommand({ type: 'APPLY_WORKING_COPY', payload: {
           binaryResourceId: resourceId, reason, nextPageCount: owner.session.pageCount,
           pageLineage: initialMacroPageLineage(owner.session.pageCount),
-          selectedPages: owner.session.selectedPages, nextCurrentPage: pageNumber,
+          // A local paint edit does not request navigation to the edited page.
+          // The shared transaction retains the reader's existing physical page anchor.
+          selectedPages: owner.session.selectedPages,
         } }, 'document-workspace', revisionId), resources: { binaries: { [resourceId]: output } } });
       if (!result.success || !result.mutated) throw Error(result.error?.message ?? result.message);
       setSelected(null);
