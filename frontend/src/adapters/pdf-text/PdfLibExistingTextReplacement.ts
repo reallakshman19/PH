@@ -274,10 +274,16 @@ async function prepareSimpleExistingTextReplacement(
     const size = lib.PDFNumber.of(show.placement.textSpaceFontSize);
     if (font || embeddedFontRef) {
       const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
-      const name = Array.from({ length: 64 }, (_, index) => lib.PDFName.of(`PDFHubEdit${index + 1}`))
-        .find((key) => !fonts?.has(key));
-      if (!name) throw provenanceDrift('The page has no free resource name for the replacement font.');
-      matchingFont = { name, ref: embeddedFontRef ?? font!.embedIntoContext(document.context) };
+      const ref = embeddedFontRef ?? font!.embedIntoContext(document.context);
+      // Reuse an existing alias to this exact resource, and allocate another
+      // when necessary. The number of previous edits is not an edit limit.
+      let name = fonts?.entries().find(([, value]) => value instanceof lib.PDFRef &&
+        value.toString() === ref.toString())?.[0];
+      if (!name) {
+        let index = 1;
+        do { name = lib.PDFName.of(`PDFHubEdit${index++}`); } while (fonts?.has(name));
+      }
+      matchingFont = { name, ref };
       if (!edit.runs) before += `${name} ${size} Tf\n`;
       after = `${originalFont} ${size} Tf\n`;
     }
