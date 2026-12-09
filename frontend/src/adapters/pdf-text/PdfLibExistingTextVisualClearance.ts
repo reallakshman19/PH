@@ -1,3 +1,4 @@
+import { verifiedNativeFontMetadata } from './nativeFontInventory';
 import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import { computeLineAlignmentLayout } from '@/core/existing-text/alignmentEngine';
 import { measureEditorFontInk } from '@/core/pdf-fonts/editorPdfFont';
@@ -272,6 +273,7 @@ async function analyzeMatchedText(
         lib,
       );
       if (fontMetadata) {
+        fontMetadata = await verifiedNativeFontMetadata(page, fontMetadata, content.fontDecoders?.[input.provenance.fontResourceName], lib);
         baseFont = fontMetadata.baseFont;
       } else {
         baseFont =
