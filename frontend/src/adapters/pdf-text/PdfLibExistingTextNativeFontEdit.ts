@@ -2,7 +2,7 @@ import { findImportedNativeFont } from './nativeImportedFont';
 import { findNativeFontDonor } from './nativeFontDonor';
 import { augmentNativeSourceFont } from './nativeFontAugmentation';
 import { inventoryNativeFont, mergeVerifiedSourceGlyphs } from './nativeFontInventory';
-import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
+import { NATIVE_REPLACEMENT_FONTS, STANDARD_NATIVE_REPLACEMENT_FONTS, freeTextFace, isEmbeddedEditorFont } from '@/core/annotations/freeTextTypography';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import { EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, type ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
 import { isNextLineTextShow } from '@/core/existing-text/provenanceTypes';
@@ -41,6 +41,8 @@ export function planExistingTextNativeFontEdit(
   lib: Lib,
 ) {
   const chosenFont = nativeReplacementFont(intent.styleOverride);
+  // The synchronous legacy planner only writes Standard-14 fonts.
+  if (chosenFont && !STANDARD_NATIVE_REPLACEMENT_FONTS.some(f => f === chosenFont)) return;
   if ((intent.styleOverride && !chosenFont) || span.rotationDegrees !== 0
     || !/^[\x20-\x7e]+$/.test(intent.replacementText)
     || (!chosenFont && metadata.subtype !== 'Type1' && metadata.subtype !== 'Type0')) return;
@@ -207,6 +209,11 @@ export async function planExistingTextObjectRewrite(
   const imported = chosenFont || augmented || donor ? undefined : await findImportedNativeFont(page,
     provenance.fontResourceName, decoder, missing, lib, inventory);
   const recovered = augmented ?? donor ?? imported;
+  if (chosenFont && isEmbeddedEditorFont(freeTextFace(chosenFont))) {
+    embeddedFont = await findBundledTextFont(page.doc, baseFont, missing, chosenFont, chosenFont);
+    // An explicitly selected family must not silently become Standard-14.
+    if (!embeddedFont || embeddedFont.family && embeddedFont.family.id !== chosenFont) return;
+  }
   // Prefer a compatible licensed font when the actual source face identifies
   // one. Standard-14 remains available when there is no suitable outline.
   const sourceFamily=inventory?.postscriptName||metadata.baseFont;
