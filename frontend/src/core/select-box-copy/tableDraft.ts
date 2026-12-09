@@ -5,10 +5,13 @@ import type { SelectBoxTableResult } from './types';
 import {
   tableDataToHtml,
   tableDataToTsv,
+  normalizeSelectBoxTableData,
 } from './tableReconstruction';
 
 export interface SelectBoxTableDraft {
   confidence: number;
+  sourceId?: string;
+  sourceWarning?: string;
   tableData: WriterTableData;
 }
 
@@ -17,7 +20,9 @@ export function createTableDraftFromResult(
 ): SelectBoxTableDraft {
   return {
     confidence: table.confidence,
-    tableData: cloneTableData(table.tableData),
+    sourceId: table.sourceId,
+    sourceWarning: table.sourceWarning,
+    tableData: cloneTableData(normalizeSelectBoxTableData(table.tableData)),
   };
 }
 
@@ -69,6 +74,8 @@ export function tableDraftToResult(
 ): SelectBoxTableResult {
   return {
     confidence: draft.confidence,
+    ...(draft.sourceId!==undefined?{sourceId:draft.sourceId}:{}),
+    ...(draft.sourceWarning!==undefined?{sourceWarning:draft.sourceWarning}:{}),
     tableData: cloneTableData(draft.tableData),
     html: tableDataToHtml(draft.tableData),
     tsv: tableDataToTsv(draft.tableData),

@@ -63,8 +63,16 @@ export function reconstructTableFromRows(
   };
 }
 
+/** A captured table has a synthetic header only when explicitly authored.
+ * Column IDs are schema identity, never extracted text. Do not change the
+ * legacy Writer default for unrelated authored tables. */
+export function normalizeSelectBoxTableData(data:WriterTableData):WriterTableData {
+ const hasHeaderRow=data.hasHeaderRow===true;
+ return {...data,hasHeaderRow,columns:data.columns.map(c=>({...c,...(hasHeaderRow?{label:c.label??''}:{})}))};
+}
+
 export function tableDataToHtml(tableData:WriterTableData):string{
- const header=tableData.hasHeaderRow!==false?'<thead><tr>'+tableData.columns.map(c=>'<th>'+escapeHtml(c.label??c.id)+'</th>').join('')+'</tr></thead>':'';
+ const header=tableData.hasHeaderRow===true?'<thead><tr>'+tableData.columns.map(c=>'<th>'+escapeHtml(c.label??'')+'</th>').join('')+'</tr></thead>':'';
  const rows=tableData.rows.map(row=>'<tr>'+row.cells.filter(cell=>!cell.mergedInto).map(cell=>{
   const rs=cell.rowSpan&&cell.rowSpan>1?' rowspan="'+cell.rowSpan+'"':'';
   const cs=cell.colSpan&&cell.colSpan>1?' colspan="'+cell.colSpan+'"':'';
@@ -76,7 +84,7 @@ export function tableDataToHtml(tableData:WriterTableData):string{
 }
 
 export function tableDataToTsv(tableData: WriterTableData): string {
-  return tableRowsForCsv(tableData).map(row=>row.map(cell=>cell??'').join('\t')).join('\n');
+  return tableRowsForCsv(normalizeSelectBoxTableData(tableData)).map(row=>row.map(cell=>cell??'').join('\t')).join('\n');
 }
 
 function groupCellRuns(items: SelectBoxTextItem[]): Array<{ x: number; text: string }> {

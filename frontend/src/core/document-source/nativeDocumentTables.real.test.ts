@@ -1,4 +1,7 @@
 import { describe,expect,it } from 'vitest';
+import { buildReviewedMtoTables,reviewMtoRows,suggestedMtoColumns,checkedMtoGeometry,editableMtoFields,suggestedEditableMtoColumns,exportMtoCsv } from '../engineering-workspace/regionMto';
+import type { EngineeringObject } from '../engineering-workspace/projectCodec';
+import type { GuidedRegionOcrResult } from '../ocr/guidedRegionOcr';
 import { PDFDocument,StandardFonts,rgb } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
@@ -116,6 +119,38 @@ describe('shared disconnected native table query on real PDFs',()=>{
    const xml=await (await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');
    expect(xml).toContain('w:val="superscript"');expect(xml).toContain('w:gridSpan');expect(xml).toContain('w:vMerge');
    expect(xml).toContain('>-1722</w:t>');expect(xml).toContain('>001</w:t>');
+  }finally{await doc.destroy();}
+ });
+ it('projects a real native material PDF into both MTO modes without inventing tags or losing quantity precision',async()=>{
+  const pdf=await PDFDocument.create(),sheet=pdf.addPage([500,400]),font=await pdf.embedFont(StandardFonts.Helvetica);
+  const values=[['Tag','Description','Qty','Unit'],['L-01','Pipe','6.50','m'],['L-02','Bend','-2.50','ea'],['L-99','Spare','1','ea']];
+  const edges=[40,140,270,360,460],bottom=100,top=300;
+  for(const x of edges)sheet.drawLine({start:{x,y:bottom},end:{x,y:top},thickness:.5});
+  for(let y=bottom;y<=top;y+=50)sheet.drawLine({start:{x:40,y},end:{x:460,y},thickness:.5});
+  values.forEach((row,r)=>row.forEach((value,c)=>sheet.drawText(value,{x:edges[c]+8,y:top-r*50-30,font,size:12})));
+  const doc=await getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise;
+  try{
+   const tables=await readNativeDocumentTables(await doc.getPage(1),{x:0,y:0,width:500,height:400},signal(),doc);
+   expect(tables).toHaveLength(1);
+   const result:Extract<GuidedRegionOcrResult,{kind:'table'}>={kind:'table',table:null,nativeTable:tables[0],nativeTables:tables,nativeTableDirect:true,
+     nativeByCell:new Map(),nativeWords:[],sourceImage:new Uint8Array(),width:500,height:400};
+   const objects:EngineeringObject[]=[{id:'one',origin:'vector',type:'line',pageNumber:1,rect:{x:1,y:1,width:10,height:0},createdAt:1,updatedAt:1,
+    data:{isPipeRun:true,branchName:'L-01',points:[1,1,11,1],coordinateSpace:'page'}}];
+   for(const independent of [false,true]){
+    const [{grid}]=buildReviewedMtoTables(result,independent);
+    expect(grid.columns).toEqual(values[0]);
+    const rows=reviewMtoRows(grid,suggestedMtoColumns(grid.columns),objects,1);
+    expect(rows.map(row=>[row.tag,row.quantity,row.link?.id])).toEqual([['L-01','6.50','one'],['L-02','-2.50',undefined],['L-99','1',undefined]]);
+    expect(checkedMtoGeometry(rows,[2])).toEqual({ids:['one'],view:'piping'});
+    expect(checkedMtoGeometry(rows,[2,3])).toBeNull();
+    const fields=editableMtoFields(grid,3,suggestedEditableMtoColumns(grid.columns));
+    expect(exportMtoCsv([fields])).toContain('"-2.50"');
+   }
+   const draft={...tables[0],verificationStatus:'draft' as const};
+   const [{grid}]=buildReviewedMtoTables({...result,nativeTable:draft,nativeTables:[draft]},true);
+   const rows=reviewMtoRows(grid,suggestedMtoColumns(grid.columns),objects,1);
+   expect(rows[0].tagEvidence).toBe('OCR candidate');
+   expect(checkedMtoGeometry(rows,[2])).toBeNull();
   }finally{await doc.destroy();}
  });
  it('uses the real source editor glyph advances to reconcile a long native show',async()=>{
