@@ -2,6 +2,8 @@ import * as pdfLib from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { createFrameFromSpans } from '@/core/existing-text/frameGeometry';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
+import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
+import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
 import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
 import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
 import { applyMoveTextFrameInBytes } from '../PdfLibExistingTextFrameReconstruction';
@@ -214,5 +216,60 @@ describe('selected existing text on a clipped drawing', () => {
     expect(streams).toContain(sourceStreams[2]);
     expect(streams.join('\n')).not.toContain(`(${selected}) Tj`);
     expect(streams.join('\n')).not.toContain('1 1 1 rg');
+  });
+});
+
+describe('source-owned selection uses the native mutation commands', () => {
+  async function selection(pdfBytes: Uint8Array) {
+    const content = await readExistingTextPageContentStreams(pdfBytes, 0);
+    const context = { revisionId, pageId, pageIndex: 0 };
+    const items = listNativeTextSourceItems(content, context);
+    expect(items.map(item => item.text)).toEqual(rows);
+    return buildExistingTextSpan(context, items[4]);
+  }
+
+  it('moves exactly the chosen source operator with the existing Move transaction', async () => {
+    const pdfBytes = await clippedDrawing();
+    const span = await selection(pdfBytes);
+    expect(span.nativeSource).toBeDefined();
+    const result = await applyMoveTextFrameInBytes(moveInput(pdfBytes, span));
+    const decoded = await readExistingTextPageContentStreams(result.modifiedBytes, 0);
+    expect(decoded.streams.map(stream => new TextDecoder().decode(stream.decodedBytes))).toEqual([
+      sourceStreams[0],
+      sourceStreams[1].replace(`(${selected}) Tj`, `\n1 0 0 1 115 565 Tm\n(${selected}) Tj\n1 0 0 1 60 544 Tm\n`),
+      sourceStreams[2],
+    ]);
+    expect(resolveIndependentTextShow(decoded, spanFor(5))).toHaveProperty('show');
+    expect(resolveIndependentTextShow(decoded, spanFor(4, selected, 55, 21))).toHaveProperty('show');
+  });
+
+  it('passes command validation and changes the selected native run without rewriting surrounding content', async () => {
+    const pdfBytes = await clippedDrawing();
+    const span = await selection(pdfBytes);
+    const replacementText = selected.replace('FILTER.', 'FILTERS.');
+    const capability = await evaluateExistingTextUiCapability({ pdfBytes, currentRevisionId: revisionId, span, replacementText });
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
+    const payload = { schemaVersion: 1, span, intent: capability.intent, provenance: capability.provenance };
+    expect(validateReplaceExistingTextCommandPayload(payload, revisionId)).toEqual([]);
+    const result = await replaceSimpleExistingTextTj({ pdfBytes, currentRevisionId: revisionId, ...payload });
+    const decoded = await readExistingTextPageContentStreams(result.pdfBytes, 0);
+    expect(decoded.streams[0].decodedBytes).toEqual(new TextEncoder().encode(sourceStreams[0]));
+    expect(decoded.streams[2].decodedBytes).toEqual(new TextEncoder().encode(sourceStreams[2]));
+    expect(resolveIndependentTextShow(decoded, spanFor(4, replacementText))).toHaveProperty('show');
+    expect(resolveIndependentTextShow(decoded, spanFor(5))).toHaveProperty('show');
+  });
+
+  it('rejects a corrupted physical locator at the command boundary instead of matching display text', async () => {
+    const pdfBytes = await clippedDrawing();
+    const span = await selection(pdfBytes);
+    const capability = await evaluateExistingTextUiCapability({
+      pdfBytes, currentRevisionId: revisionId, span, replacementText: selected.slice(0, -1),
+    });
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
+    const corrupted = { ...span, nativeSource: { ...span.nativeSource!, operatorIndex: span.nativeSource!.operatorIndex + 1 } };
+    expect(validateReplaceExistingTextCommandPayload({
+      schemaVersion: 1, span: corrupted, intent: capability.intent, provenance: capability.provenance,
+    }, revisionId)).toContain('payload.span native source identity does not match its revision, page and physical operator.');
+    await expect(applyMoveTextFrameInBytes(moveInput(pdfBytes, corrupted))).rejects.toThrow(/native source/);
   });
 });
