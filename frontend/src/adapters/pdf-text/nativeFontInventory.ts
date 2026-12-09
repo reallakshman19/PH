@@ -71,7 +71,7 @@ function glyphAt(font: Font, gid: number): Glyph | undefined {
   } catch { return; }
 }
 
-function usableGlyph(glyph: Glyph, text: string) {
+export function usableGlyph(glyph: Glyph, text: string) {
   // A space is a valid nonpainting glyph. Do not confuse .notdef, a
   // stripped subset outline, or a zero-length path with a printable glyph.
   const path = glyph.path.toSVG();
