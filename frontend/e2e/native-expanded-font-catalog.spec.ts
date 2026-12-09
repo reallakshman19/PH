@@ -19,7 +19,11 @@ async function decodedStreams(bytes:Uint8Array,index:number){
 for(const entry of cases){
   test('lazy '+entry.label+' fallback uses actual licensed outlines and survives save',async({page})=>{
     const assetRequests:string[]=[];
-    page.on('request',request=>{if(/\/assets\/.*\.(ttf|otf)(?:\?|$)/i.test(request.url()))assetRequests.push(request.url());});
+    page.on('request',request=>{
+      const url=new URL(request.url());
+      // Vite's ?import&url request is a JavaScript module exporting an asset URL, not a font binary.
+      if (/\/assets\/.*\.(ttf|otf)$/i.test(url.pathname) && !url.searchParams.has('import')) assetRequests.push(request.url());
+    });
     const source='ENGINEERING LABEL';
     const doc=await PDFDocument.create();
     const font=await doc.embedFont(StandardFonts.Helvetica);

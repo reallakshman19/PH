@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { PDFDocument, PDFDict, PDFName, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -81,6 +81,10 @@ for(const style of styles){
         const row=items.filter(item=>'str' in item&&Math.abs(item.transform[5]-y(i))<0.01);
         const actual=row.map(item=>'str' in item?item.str:'').join('');
         if(actual!==expected[i]){
+          // The line reporter does not retain attachment bodies in the CI evidence archive.
+          await writeFile(testInfo.outputPath('local-font-failure-'+style+'-'+i+'.pdf'), committed);
+          await writeFile(testInfo.outputPath('local-font-source-'+style+'.pdf'), bytes);
+          await writeFile(testInfo.outputPath('local-font-extraction-'+style+'-'+i+'.json'), JSON.stringify({expected:expected[i],actual,items},null,2));
           await testInfo.attach('local-font-failure-'+style+'-'+i+'.pdf',{body:Buffer.from(committed),contentType:'application/pdf'});
           await testInfo.attach('local-font-source-'+style+'.pdf',{body:Buffer.from(bytes),contentType:'application/pdf'});
           await testInfo.attach('local-font-extraction-'+style+'-'+i+'.json',{body:JSON.stringify({expected:expected[i],actual,items}),contentType:'application/json'});
