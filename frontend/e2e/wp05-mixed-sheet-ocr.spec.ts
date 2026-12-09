@@ -63,6 +63,27 @@ test('mixed sheet preserves native CAD tags and adds only missing rotated scan t
   await search.fill('ACTUATOR');
   await expect(page.getByTestId('ocr-search-match').first()).toContainText('ACTUATOR');
 
+  // Inspect emitted Word bytes: retain the real rotated image placement and
+  // searchable native text. No synthetic DOCX or image fixture is substituted.
+  const [wordDownload]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('ocr-export-docx-btn').click(),
+  ]);
+  const wordStream=await wordDownload.createReadStream();
+  if(!wordStream)throw new Error('Word export returned no bytes');
+  const wordChunks:Buffer[]=[];
+  for await(const chunk of wordStream)wordChunks.push(Buffer.from(chunk));
+  const wordZip=await JSZip.loadAsync(Buffer.concat(wordChunks));
+  const xml=await wordZip.file('word/document.xml')!.async('text');
+  expect(xml).toContain('CAD-427A');
+  expect(xml).toContain('CONTROL-518');
+  expect(xml).toMatch(/<w:drawing[ >]/);
+  const media=Object.keys(wordZip.files).filter(name=>/^word\/media\/.*\.png$/i.test(name));
+  expect(media.length).toBeGreaterThan(0);
+  const relationships=await wordZip.file('word/_rels/document.xml.rels')!.async('text');
+  expect(relationships).toContain('/image');
+  expect(Array.from((await wordZip.file(media[0])!.async('uint8array')).slice(0,8))).toEqual([137,80,78,71,13,10,26,10]);
+
   // Inspect native project output so the test cannot pass through the
   // whole-page fallback by accident.
   await page.getByRole('tab', { name: 'Write' }).click();

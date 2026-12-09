@@ -565,7 +565,7 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
           <span>{zipExporting ? (zipProgressText ?? 'Building Markdown ZIP...') : downloadZipButtonLabel}</span>
         </Button>
 
-        <OcrDocxDownloadButton key={exportSourceKey} result={ocrResult} title={documentFileName} disabled={isRunning||effectiveCoverage.downloadMode==='disabled'} partial={effectiveCoverage.downloadMode==='partial'} onStatus={setStatusMessage}/>
+        <OcrDocxDownloadButton key={exportSourceKey} source={{pdfBytes,pageGraph,sourceFingerprintMismatch}} result={ocrResult} title={documentFileName} disabled={isRunning||effectiveCoverage.downloadMode==='disabled'} partial={effectiveCoverage.downloadMode==='partial'} onStatus={setStatusMessage}/>
 
         {zipExporting ? (
           <Button

@@ -1,0 +1,87 @@
+import type { OcrDocumentResult,OcrAnyBlock } from '../types';
+import type { PageGraph } from '../../pages/types';
+import type { WriterElementV2 } from '../../writer-v2/types';
+import type { WriterAssetRecordV2 } from '../../writer-v2/persistence/indexedDbWriterStore';
+import { computeFileHash } from '../../document/fileHash';
+import { loadPdfDocumentForOcrRasterizer,rasterizePdfPageForOcr } from '../pdfPageRasterizer';
+import { computeMarkdownZipCropScale,isPngByteHeader } from './ocrMarkdownZipExport';
+import { sortOcrBlocksInReadingOrder } from '../layout/readingOrderSorter';
+import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
+import { throwIfAborted } from '../../cancellation/operationCancellation';
+
+export interface OcrDocxSourceOptions {
+ pdfBytes?:Uint8Array|null;
+ sourceFingerprintMismatch?:boolean;
+ pageGraph?:PageGraph|null;
+ signal?:AbortSignal;
+}
+function pngDataUrl(bytes:Uint8Array){
+ let binary='';
+ for(let offset=0;offset<bytes.length;offset+=8192)binary+=String.fromCharCode(...bytes.subarray(offset,offset+8192));
+ return 'data:image/png;base64,'+btoa(binary);
+}
+
+/** Export-only visual projection of measured PDF image placements. The OCR
+ * result stores geometry, not another binary asset database. Reuse the existing
+ * region rasterizer and Writer asset resolver. Crops are rendered appearance,
+ * not an assertion of original image-XObject bytes or semantic figure count. */
+export async function collectOcrDocxSourceImages(result:OcrDocumentResult,options:OcrDocxSourceOptions={}){
+ const assets=new Map<string,WriterAssetRecordV2>(),images:WriterElementV2[]=[],warnings:string[]=[];
+ const pages=result.pages.slice();
+ const hasRegions=pages.some(page=>page.sourceImageRegions?.length);
+ if(!hasRegions)return {result,images,assets:[...assets.values()],warnings};
+ if(!options.pdfBytes||options.sourceFingerprintMismatch){
+  warnings.push('Source image crops unavailable: the matching original PDF is not loaded. Editable text and tables retained.');
+  return {result,images,assets:[...assets.values()],warnings};
+ }
+ let document:Awaited<ReturnType<typeof loadPdfDocumentForOcrRasterizer>>|undefined;
+ try{
+  document=await loadPdfDocumentForOcrRasterizer(options.pdfBytes);
+  for(const [index,page] of pages.entries()){
+   const regions=page.sourceImageRegions??[];
+   if(!regions.length)continue;
+   throwIfAborted(options.signal,'export source image crops');
+   const pageIndex=page.pageIndex??page.pageNumber-1;
+   // The existing graph is authoritative. Do not crop a stale page index
+   // after a source reorder; text export remains available with a warning.
+   if(page.pageId&&options.pageGraph&&options.pageGraph.pages.find(p=>p.pageId===page.pageId)?.currentIndex!==pageIndex){
+    warnings.push('Page '+(pageIndex+1)+': image placement no longer matches the current source page. Re-run OCR to refresh the crop.');
+    continue;
+   }
+   if(page.geometryProvenance!=='pdf-user-space-v2'){
+    warnings.push('Page '+(pageIndex+1)+': image coordinates lack source PDF provenance.');continue;
+   }
+   const markers:OcrAnyBlock[]=[],byMarker=new Map<string,WriterElementV2>();
+   for(const [ordinal,rect] of regions.entries()){
+    throwIfAborted(options.signal,'export source image placement');
+    try{
+     if(![rect.x,rect.y,rect.width,rect.height].every(Number.isFinite)||rect.width<=0||rect.height<=0)throw new Error('invalid image footprint');
+     const crop=await rasterizePdfPageForOcr({document,pageIndex,region:rect,scale:computeMarkdownZipCropScale(rect),
+       mimeType:'image/png',suppressAnnotations:true,signal:options.signal});
+     if(!isPngByteHeader(crop.imageBytes))throw new Error('source crop is not a PNG');
+     const digest=await computeFileHash(crop.imageBytes),assetId='ocr-docx-crop-'+digest;
+     if(!assets.has(assetId))assets.set(assetId,{id:assetId,documentFingerprint:result.documentFingerprint,kind:'image',mimeType:'image/png',
+       dataUrl:pngDataUrl(crop.imageBytes),width:crop.rasterWidth,height:crop.rasterHeight,createdAt:result.createdAt,updatedAt:result.createdAt});
+     const id='source-image-'+(page.pageId??pageIndex)+':'+ordinal;
+     const display=page.viewportTransform?projectRectWithAffineTransform(rect,page.viewportTransform):rect;
+     markers.push({id,type:'figure',rect,bbox:rect,source:'native-image-placement'});
+     byMarker.set(id,{id,documentFingerprint:result.documentFingerprint,pageIndex,...(page.pageId?{pageId:page.pageId}:{}),
+       type:'imageBox',imageAssetId:assetId,rect:{...rect,width:display.width,height:display.height},
+       plainText:'Source image placement '+(ordinal+1),style:{zIndex:0},createdAt:result.createdAt,updatedAt:result.createdAt,locked:false,hidden:false});
+    }catch(cause){throwIfAborted(options.signal,'export source image placement');warnings.push('Page '+(pageIndex+1)+', image '+(ordinal+1)+': '+String(cause));}
+   }
+   if(markers.length){
+    const blocks=sortOcrBlocksInReadingOrder([...page.blocks,...markers],{viewportTransform:page.viewportTransform,geometryProvenance:page.geometryProvenance});
+    pages[index]={...page,blocks,structureReadingOrder:true};
+    for(const [order,block] of blocks.entries()){
+     const image=byMarker.get(block.id);
+     if(image)images.push({...image,docxOrder:order});
+    }
+   }
+  }
+ }catch(cause){
+  throwIfAborted(options.signal,'export source image crops');warnings.push('Source image extraction incomplete: '+String(cause));
+ }finally{await document?.destroy?.().catch(()=>undefined);}
+ if(images.length)warnings.push('Included '+images.length+' rendered source image placement(s). OCR text remains editable; graphical crops may include nearby overlaid text. Original PDF image objects and semantic captions are not reconstructed.');
+ return {result:{...result,pages},images,assets:[...assets.values()],warnings};
+}
