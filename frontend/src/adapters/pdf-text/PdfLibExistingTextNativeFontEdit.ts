@@ -1,3 +1,4 @@
+import { findImportedNativeFont } from './nativeImportedFont';
 import { findNativeFontDonor } from './nativeFontDonor';
 import { augmentNativeSourceFont } from './nativeFontAugmentation';
 import { inventoryNativeFont, mergeVerifiedSourceGlyphs } from './nativeFontInventory';
@@ -203,7 +204,9 @@ export async function planExistingTextObjectRewrite(
     decoder, missing, lib);
   const donor = chosenFont || augmented ? undefined : await findNativeFontDonor(page,
     provenance.fontResourceName, decoder, missing, lib, inventory);
-  const recovered = augmented ?? donor;
+  const imported = chosenFont || augmented || donor ? undefined : await findImportedNativeFont(page,
+    provenance.fontResourceName, decoder, missing, lib, inventory);
+  const recovered = augmented ?? donor ?? imported;
   try {
     runs = composeEditableGlyphRuns(text, original, character => recovered?.glyphs.get(character) ?? ({
       hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
@@ -231,7 +234,7 @@ export async function planExistingTextObjectRewrite(
   const end = start + runs.reduce((sum, run) => sum + run.advanceEm * baseline.unitsPerEm, 0);
   if (!Number.isFinite(end) || end <= 0) return;
   const outline = embeddedFont?.outline;
-  const [left, bottom, right, top] = donor?.fontBox ?? (outline
+  const [left, bottom, right, top] = (donor ?? imported)?.fontBox ?? (outline
     ? [outline.bbox.minX, outline.bbox.minY, outline.bbox.maxX, outline.bbox.maxY].map(value => 1000 * value / outline.unitsPerEm)
     : substitute.font.FontBBox);
   const sourceBox = existingTextFontBox(metadata, lib);
@@ -246,12 +249,13 @@ export async function planExistingTextObjectRewrite(
   const layoutAdvisory = [
     augmented ? 'Missing Unicode mappings recovered from original embedded font.' :
       donor ? 'Missing glyphs recovered from verified matching embedded font ' + donor.face + '.' :
+      imported ? 'Missing glyphs recovered from your matching local font ' + imported.face + '.' :
       font || embeddedFont ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
     clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',
   ].join(' ');
   const operand = '<' + (runs[0]?.hex ?? '') + '>';
   const fit: Extract<ExistingTextNativeFitDiagnostic, { status: 'fits' }> = {
-    schemaVersion: 1, status: 'fits', baseFont: donor?.face ?? embeddedFont?.font.name ?? (font ? baseFont : (inventory?.postscriptName || metadata.baseFont)), sourceText: span.text, replacementText: intent.replacementText,
+    schemaVersion: 1, status: 'fits', baseFont: (donor ?? imported)?.face ?? embeddedFont?.font.name ?? (font ? baseFont : (inventory?.postscriptName || metadata.baseFont)), sourceText: span.text, replacementText: intent.replacementText,
     observedAdvancePt: span.advanceWidthPt, fontSizePt: provenance.fontSizePt,
     tolerancePt: EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, measuredSourceWidthPt: advancePt,
     measuredReplacementWidthPt: end, observedToMetricScale: span.advanceWidthPt / advancePt,
