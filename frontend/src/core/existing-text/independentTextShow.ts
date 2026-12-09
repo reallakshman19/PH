@@ -1,4 +1,4 @@
-import { findNativeTextSource, physicalNativeTextSource } from './nativeTextSourceCatalog';
+import { findNativeTextSource, nativeTextSpanId, physicalNativeTextSource } from './nativeTextSourceCatalog';
 import type { PdfContentOperation, PdfContentTransform } from '@/core/pdf-content-stream';
 import { getExistingTextPageProgram } from './existingTextPageProgram';
 import { normalizeExistingTextForMatch } from './fontDecoding';
@@ -229,7 +229,7 @@ function resolveBoundSource(
   content: ExistingTextContentStreamReadResult, program: PageProgram, span: ExistingTextSpan,
 ): { show: IndependentTextShow } | { reason: string } {
   const record = span.nativeSource && findNativeTextSource(content, program, span, span.nativeSource);
-  if (!record || record.candidate.text !== span.text ||
+  if (!record || !span.nativeSource || span.id !== nativeTextSpanId(span.nativeSource) || record.candidate.text !== span.text ||
       !record.candidate.renderMatrix.every((value, index) => value === span.transform[index])) {
     return { reason: 'The selected native source no longer matches this document revision.' };
   }
