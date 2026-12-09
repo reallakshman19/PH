@@ -18,7 +18,7 @@ async function decodedPage(bytes:Uint8Array,index:number){
   return entries.map(ref=>Array.from(decodePDFRawStream(pdf.context.lookup(ref,PDFRawStream)).decode()));
 }
 for(const style of styles){
-  test('local '+style+' font persists and recovers 25 absent glyph edits',async({page})=>{
+  test('local '+style+' font persists and recovers 25 absent glyph edits',async({page},testInfo)=>{
     test.setTimeout(360_000);
     const full=await readFile(fontPath(style));
     const outline=fontkit.create(full);
@@ -79,7 +79,13 @@ for(const style of styles){
       try{
         const items=(await (await reader.getPage(1)).getTextContent()).items;
         const row=items.filter(item=>'str' in item&&Math.abs(item.transform[5]-y(i))<0.01);
-        expect(row.map(item=>'str' in item?item.str:'').join('')).toBe(expected[i]);
+        const actual=row.map(item=>'str' in item?item.str:'').join('');
+        if(actual!==expected[i]){
+          await testInfo.attach('local-font-failure-'+style+'-'+i+'.pdf',{body:Buffer.from(committed),contentType:'application/pdf'});
+          await testInfo.attach('local-font-source-'+style+'.pdf',{body:Buffer.from(bytes),contentType:'application/pdf'});
+          await testInfo.attach('local-font-extraction-'+style+'-'+i+'.json',{body:JSON.stringify({expected:expected[i],actual,items}),contentType:'application/json'});
+        }
+        expect(actual).toBe(expected[i]);
       }finally{await reader.destroy();}
       expect(await decodedPage(committed,1)).toEqual(before);
       await page.getByRole('tab',{name:'Annotate',exact:true}).click();
