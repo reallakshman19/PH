@@ -123,6 +123,14 @@ jobs:
         run: pnpm -C frontend exec playwright install --with-deps chromium
       - name: Compile production DocPlane
         run: VITE_BASE_PATH=/Pdf-Hub/ pnpm -C frontend run build
+      - name: Record compiled build revision for offline owner-PDF replay
+        run: git rev-parse HEAD > frontend/dist/BUILD_REVISION.txt
+      - name: Upload compiled application for private local replay
+        uses: actions/upload-artifact@v4
+        with:
+          name: ph-compiled-private-replay
+          path: frontend/dist/
+          retention-days: 3
       - name: Boot built production preview
         run: |
           pnpm -C frontend exec vite preview --host 127.0.0.1 --port 5173 --strictPort > /tmp/wp05-preview.log 2>&1 &
