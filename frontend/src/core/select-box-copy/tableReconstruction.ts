@@ -68,7 +68,9 @@ export function tableDataToHtml(tableData:WriterTableData):string{
  const rows=tableData.rows.map(row=>'<tr>'+row.cells.filter(cell=>!cell.mergedInto).map(cell=>{
   const rs=cell.rowSpan&&cell.rowSpan>1?' rowspan="'+cell.rowSpan+'"':'';
   const cs=cell.colSpan&&cell.colSpan>1?' colspan="'+cell.colSpan+'"':'';
-  return '<td'+rs+cs+'>'+escapeHtml(cell.text).replaceAll('\n','<br>')+'</td>';
+  const escape=(s:string)=>escapeHtml(s).replaceAll('\n','<br>');
+  const content=cell.runs?.length&&cell.runs.map(r=>r.text).join('')===cell.text?cell.runs.map(r=>r.script==='super'?'<sup>'+escape(r.text)+'</sup>':r.script==='sub'?'<sub>'+escape(r.text)+'</sub>':escape(r.text)).join(''):escape(cell.text);
+  return '<td'+rs+cs+'>'+content+'</td>';
  }).join('')+'</tr>').join('');
  return '<table>'+header+'<tbody>'+rows+'</tbody></table>';
 }

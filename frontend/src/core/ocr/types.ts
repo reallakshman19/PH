@@ -164,6 +164,8 @@ export interface OcrTableCell {
   id: string;
   /** Measured native run identities; scoped to the immutable page revision. */
   sourceRunIds?: string[];
+  /** Source text with measured script formatting; concatenated runs equal text. */
+  runs?: import('../../../packages/table-pro/src/content.js').TextRun[];
   text: string;
   confidence: number;
   bbox: PdfRect;

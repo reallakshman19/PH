@@ -1,4 +1,5 @@
 import type { WriterTableData } from '../types';
+import { scriptAwareText } from '../../../../packages/table-pro/src/scriptText.js';
 import { writerCellOwner } from './writerTableKernelBridge';
 
 export const UNRESOLVED_CSV_CELL = '[unresolved]';
@@ -29,7 +30,7 @@ export function tableRowsForCsv(data: WriterTableData, unresolvedIds?: ReadonlyS
       if (!cell) return '';
       const owner = writerCellOwner(data, r, c);
       if (owner && (owner.rowIndex !== r || owner.columnIndex !== c)) return '';
-      return unresolvedIds?.has(cell.id) ? undefined : cell.text;
+      return unresolvedIds?.has(cell.id) ? undefined : scriptAwareText(cell.text,cell.runs);
     })),
   ];
 }

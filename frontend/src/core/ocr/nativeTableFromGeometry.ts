@@ -5,6 +5,8 @@ import { nativeRulingSegments } from './tables/nativeRulingProjection';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import { reconstructTable, type SourceLine } from '../../../packages/table-pro/src/reconstruction.js';
 import { partitionRuledComponents } from '../../../packages/table-pro/src/ruledComponents.js';
+import { composeMeasuredCell,type MeasuredCellRun } from '../../../packages/table-pro/src/nativeCellContent.js';
+import type { NativeTableRun } from '../document-source/nativeTableRuns';
 import { occupancy } from '../../../packages/table-pro/src/core.js';
 import { hasStraightRuleEvidence, isBoundedStraightRuleGrid } from './tables/ocrStraightRuleGeometry';
 import type { OcrAffineTransform,OcrTableBlock,OcrWord,PdfRect } from './types';
@@ -83,15 +85,27 @@ export function ruledTableFromGeometry(input:{
   if(input.preferNative&&(!tolerance||result.warnings.length||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
   const confidenceByCell=new Map<string,number>();
   const sourceRunsByCell=new Map<string,string[]>();
+  const measuredByCell=new Map<string,MeasuredCellRun[]>();
+  const [a,b,c,d,e,f]=input.transform;
   for(const {cellId,tokenIndex} of result.assignments){
     confidenceByCell.set(cellId,Math.min(confidenceByCell.get(cellId)??1,input.words[tokenIndex].confidence));
-    const ids=sourceRunsByCell.get(cellId)??[];ids.push(input.words[tokenIndex].id);sourceRunsByCell.set(cellId,ids);
+    const word=input.words[tokenIndex];
+    const ids=sourceRunsByCell.get(cellId)??[];ids.push(word.id);sourceRunsByCell.set(cellId,ids);
+    const n=(word as Partial<NativeTableRun>).nativeRun;
+    if(n&&Math.abs(b*n.axis[0]+d*n.axis[1])<=.05*Math.abs(a*n.axis[0]+c*n.axis[1])&&a*n.axis[0]+c*n.axis[1]>0){
+      const box=projectRectWithAffineTransform(word.bbox,input.transform);
+      const m=measuredByCell.get(cellId)??[];
+      m.push({text:word.text,x:a*n.baseline[0]+c*n.baseline[1]+e,width:box.width,baseline:b*n.baseline[0]+d*n.baseline[1]+f,fontHeight:box.height,leadingSpace:n.leadingSpace,trailingSpace:n.trailingSpace});
+      measuredByCell.set(cellId,m);
+    }
   }
   const stableId=(raster?'ocr-straight-rules-table-':'native-table-')+input.pageIndex+':'+[x[0],y[0],x.at(-1)!,y.at(-1)!].map(n=>n.toFixed(3)).join(':');
   const rows=result.table.rows.map((_,r)=>({id:stableId+':r'+r,cells:result.table.columns.flatMap((_,c)=>{
     const id=grid[r][c]!,b=bounds.get(id)!;
     if(b.r0!==r||b.c0!==c)return [];
-    return [{id:stableId+':r'+r+':c'+c,text:result.table.cells[id].text,confidence:confidenceByCell.get(id)??1,
+    const measured=measuredByCell.get(id);
+    const rich=measured?.length&&measured.length===sourceRunsByCell.get(id)?.length?composeMeasuredCell(measured):undefined;
+    return [{id:stableId+':r'+r+':c'+c,text:rich?.text??result.table.cells[id].text,...(rich?{runs:rich.runs}:{}),confidence:confidenceByCell.get(id)??1,
       ...(input.source==='native-pdf'?{sourceRunIds:sourceRunsByCell.get(id)??[]}:{}),
       rowSpan:b.r1-b.r0+1,colSpan:b.c1-b.c0+1,
       bbox:{x:x[c],y:y[r],width:x[b.c1+1]-x[c],height:y[b.r1+1]-y[r]}}];

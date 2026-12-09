@@ -36,7 +36,7 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
    const found=nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1});
    const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const})):found;
    const cells=result.flatMap(table=>table.rows.flatMap(row=>row.cells));
-   const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);
+   const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.runs??[]).reduce((n,run)=>n+run.text.length+16,0)+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);
    work.throwIfAborted();
    if(!page.destroyed)rememberNativeEvidence(page,key,result,{items:cells.length,chars,estimatedBytes:cells.length*256+chars*2});
    return result;
