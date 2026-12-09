@@ -1,3 +1,4 @@
+import { isNativeTextRow, listNativeTextRowItems, nativeTextRowId } from './nativeTextRows';
 import { findNativeTextSource, nativeTextSpanId, physicalNativeTextSource } from './nativeTextSourceCatalog';
 import type { PdfContentOperation, PdfContentTransform } from '@/core/pdf-content-stream';
 import { getExistingTextPageProgram } from './existingTextPageProgram';
@@ -45,6 +46,7 @@ export function resolveIndependentTextShow(
 
   const program = getExistingTextPageProgram(content);
   if (!program) return { reason: 'The selected page has an unsupported text program.' };
+  if (span.nativeRow) return { reason: 'The selected native row contains multiple physical text shows.' };
   if (span.nativeSource) return resolveBoundSource(content, program, span);
   const matches = exactShows(program, span);
   if (matches.length !== 1) {
@@ -64,6 +66,7 @@ export function resolveIndependentTextRow(
 ): { fragments: readonly ExistingTextRowFragment[] } | { reason: string } {
   const program = getExistingTextPageProgram(content);
   if (!program) return { reason: 'The selected page content could not be read in full.' };
+  if (span.nativeRow) return resolveBoundRow(content, program, span);
   if (span.nativeSource) {
     const result = resolveBoundSource(content, program, span);
     return 'reason' in result ? result : { fragments: [{ show: result.show, range: { start: 0, end: span.text.length } }] };
@@ -212,17 +215,46 @@ export function projectNativeTextFragmentsEdit(
 }
 
 export function describeFragment(row: ExistingTextSpan, { show, range }: ExistingTextRowFragment, replacementText: string) {
+  const member = row.nativeRow?.find(item => item.range.start === range.start && item.range.end === range.end);
   const span = buildExistingTextSpan(row, {
+    ...(member ? { nativeSource: member.source } : {}),
     sourceIndex: row.sourceIndex,
     text: show.provenance.decodedText,
     transform: show.renderMatrix,
     width: show.placement.advancePt!,
-    height: row.sourceHeightPt,
-    fontName: row.fontName,
+    height: Math.hypot(show.renderMatrix[2], show.renderMatrix[3]),
+    fontName: member ? show.provenance.fontResourceName : row.fontName,
     direction: row.direction,
     hasEol: row.hasEol,
   });
   return { show, range, span, replacementText };
+}
+
+/** Re-derive the source grouping from the current source program, not from
+ * displayed text. A stale, missing, reordered or substituted member cannot
+ * select a different row. Materialize every member before writing any. */
+function resolveBoundRow(
+  content: ExistingTextContentStreamReadResult, program: PageProgram, span: ExistingTextSpan,
+): { fragments: readonly ExistingTextRowFragment[] } | { reason: string } {
+  const members = span.nativeRow;
+  const reason = 'The selected native row no longer matches its physical source members.';
+  if (!isNativeTextRow(members) || !span.nativeSource ||
+      span.id !== nativeTextRowId(members) ||
+      nativeTextSpanId(span.nativeSource) !== nativeTextSpanId(members[0].source)) return { reason };
+  const canonical = listNativeTextRowItems(content, span).find(item =>
+    item.nativeRow && nativeTextRowId(item.nativeRow) === span.id);
+  if (!canonical || canonical.text !== span.text || canonical.width !== span.advanceWidthPt ||
+      canonical.height !== span.sourceHeightPt ||
+      !canonical.transform.every((v, i) => v === span.transform[i])) return { reason };
+  const fragments: ExistingTextRowFragment[] = [];
+  for (const { source, range } of members) {
+    const record = findNativeTextSource(content, program, span, source);
+    if (!record || record.candidate.text !== span.text.slice(range.start, range.end)) return { reason };
+    const part = materializeShow(content, program, record.candidate, record.candidate.text);
+    if ('reason' in part) return part;
+    fragments.push({ show: part.show, range });
+  }
+  return { fragments };
 }
 
 function resolveBoundSource(
