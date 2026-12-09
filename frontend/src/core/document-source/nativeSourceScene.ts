@@ -42,6 +42,7 @@ export function readNativeSourceScene(
   signal: AbortSignal, evidence?:SceneOperatorEvidence,
 ): Promise<SourceScene> {
   signal.throwIfAborted();
+  if(page.destroyed)throw new Error('PDF page was destroyed.');
   const viewport = page.getViewport({ scale: 1 });
   const pageKey='scene-page:'+JSON.stringify([viewport.width,viewport.height,viewport.transform]);
   const regionKey='scene-region:'+JSON.stringify([pageKey,region?[region.x,region.y,region.width,region.height]:null,regionPolicy??null]);
