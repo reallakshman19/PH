@@ -63,7 +63,7 @@ export async function readIdentityTrueTypeProgram(fontDict: Dict, lib: Lib): Pro
   return pending;
 }
 
-function glyphAt(font: Font, gid: number): Glyph | undefined {
+export function glyphAt(font: Font, gid: number): Glyph | undefined {
   if (!Number.isSafeInteger(gid) || gid <= 0) return;
   try {
     const glyph = (font as Font & { getGlyph(id: number): Glyph }).getGlyph(gid);
