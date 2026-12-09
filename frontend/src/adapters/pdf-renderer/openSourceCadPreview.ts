@@ -1,40 +1,18 @@
 import { readPageTextItems } from './pageTextContentCache';
-import { readNativePageResource } from '@/core/document-source/nativePageRead';
+import { readNativeSourceScene } from '@/core/document-source/nativeSourceScene';
 import { convertTextContentToOcrPageResult } from '@/core/ocr/ocrPdfSourceBridge';
 import { contentFromOcrPage } from '@/core/engineering-canvas/ocrCanvasBridge';
 import { cadPathSha256 } from '@/core/cad-geometry/cadProjectCodec';
 import { editsForCadPreview } from '@/core/cad-modeling/cadProjectEditsStore';
-import { AnnotationMode, OPS, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { AffineMatrix2D } from '@/core/cad-geometry/types';
-import { buildSourceScene, type SceneRect, type SourceScene, type SourceSceneInput } from '@/core/cad-geometry/sourceScene';
+import type { SceneRect, SourceScene } from '@/core/cad-geometry/sourceScene';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { publishSourceScene, type SourceScenePreview } from '@/core/cad-modeling/sourceSceneStore';
 import { usePdfStore } from '@/core/session/pdfStore';
 import { useSessionStore } from '@/core/session/store';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { PdfRendererAdapter } from './PdfRendererAdapter';
-
-function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceScene> {
-  if (typeof Worker === 'undefined') return Promise.resolve(buildSourceScene(input));
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const worker = new Worker(new URL('../../core/cad-geometry/sourceScene.worker.ts', import.meta.url), { type: 'module' });
-    const finish = (fn: () => void) => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      worker.terminate();
-      fn();
-    };
-    const abort = () => finish(() => reject(signal.reason));
-    const timer = setTimeout(() => finish(() => reject(new Error('CAD path preview timed out. Try a smaller document.'))), 30000);
-    signal.addEventListener('abort', abort, { once: true });
-    worker.onmessage = ({ data }: MessageEvent<{ scene?: SourceScene; error?: string }>) =>
-      finish(() => data.scene ? resolve(data.scene) : reject(new Error(data.error ?? 'CAD path extraction failed.')));
-    worker.onerror = () => finish(() => reject(new Error('CAD preview worker could not run.')));
-    try { worker.postMessage(input); }
-    catch (error) { finish(() => reject(error)); }
-  });
-}
 
 async function nativeContentForPage(page:PDFPageProxy,scene:SourceScene,owner:DocumentMutationOwner,signal:AbortSignal){
   const viewport=page.getViewport({scale:1});
@@ -86,14 +64,8 @@ export async function openSourceCadPreview(
   const { signal } = request;
   try {
     const viewport = page.getViewport({ scale: 1 });
-    const ops = await readNativePageResource(page, 'operators:no-annotations', () => page.getOperatorList({ annotationMode: AnnotationMode.DISABLE }), signal);
-    if (signal.aborted || !unchanged()) return null;
     const [scene, reference] = await Promise.all([
-      extract({
-        operatorList: { fnArray: ops.fnArray, argsArray: ops.argsArray, ops: { ...OPS } },
-        pageNumber: page.pageNumber, width: viewport.width, height: viewport.height,
-        viewportTransform: viewport.transform as AffineMatrix2D, region,
-      }, signal),
+      readNativeSourceScene(page, region, undefined, signal),
       PdfRendererAdapter.rasterizePageRegion(page, {
         scale: Math.min(1.5, 2400 / Math.max(viewport.width, viewport.height)), signal,
       }),
@@ -123,13 +95,7 @@ export async function readGuidedSourceCadPreview(
 ): Promise<import('@/core/cad-modeling/sourceSceneStore').SourceScenePreview | null> {
   if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
   const viewport = page.getViewport({ scale: 1 });
-  const ops = await readNativePageResource(page, 'operators:no-annotations', () => page.getOperatorList({ annotationMode: AnnotationMode.DISABLE }), signal);
-  if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
-  const scene = await extract({
-    operatorList: { fnArray: ops.fnArray, argsArray: ops.argsArray, ops: { ...OPS } },
-    pageNumber: page.pageNumber, width: viewport.width, height: viewport.height,
-    viewportTransform: viewport.transform as AffineMatrix2D, region, regionPolicy: 'contained',
-  }, signal);
+  const scene = await readNativeSourceScene(page, region, 'contained', signal);
   if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
   const nativeContent=await nativeContentForPage(page,scene,owner,signal);
   if(signal.aborted||!isDocumentMutationOwnerCurrent(owner))return null;

@@ -1,4 +1,4 @@
-import { readNativePageResource } from '../document-source/nativePageRead';
+import { readNativePageOperators, nativePageImagePaint } from '../document-source/nativePageOperators';
 import { readNativePageTextContent } from '../document-source/nativePageTextContent';
 import {
   AnnotationMode,
@@ -233,7 +233,7 @@ export async function rasterizePdfPageForOcr(
       };
       const [textContent,operators]=await Promise.all([
         page.getTextContent?readNativePageTextContent(page,'normalized',()=>page.getTextContent!(),input.signal,'read native OCR page text').catch(cause=>{warnNative('Native text unavailable',cause);return undefined;}):undefined,
-        page.getOperatorList?readNativePageResource(page,'operators:default',()=>page.getOperatorList!(),input.signal).catch(cause=>{warnNative('Native operator inspection unavailable',cause);return undefined;}):undefined,
+        page.getOperatorList?readNativePageOperators(page,'default',input.signal).catch(cause=>{warnNative('Native operator inspection unavailable',cause);return undefined;}):undefined,
       ]);
       const items=Array.isArray(textContent?.items)?textContent.items:[];
       const nativeTextLength=items.reduce((acc:number,item:unknown)=>acc+(typeof (item as {str?:unknown})?.str==='string'?(item as {str:string}).str.trim().length:0),0);
@@ -245,9 +245,8 @@ export async function rasterizePdfPageForOcr(
             // Unknown image coverage is mixed, never proof of a text-only page.
             nativePageResult=!operators||containsRasterImage(operators.fnArray)?{...native,pageType:'mixed'}:native;
             if(operators&&nativePageResult.pageType==='mixed'){
-              const imageOps=operators.fnArray.filter(isRasterImageOperator);
-              expectedImages=!operators.fnArray.includes(OPS.beginGroup)
-                &&imageOps.every(op=>op===OPS.paintImageXObject||op===OPS.paintInlineImageXObject)&&imageOps.length<=64?imageOps.length:0;
+              const paint=nativePageImagePaint(operators.fnArray);
+              expectedImages=paint.oneBoxPerPaintPossible&&paint.paintOperationCount<=64?paint.paintOperationCount:0;
             }
           }
         }catch(cause){warnNative('Native text conversion unavailable',cause);}
@@ -500,23 +499,9 @@ function containsVisiblePageOperators(operators: number[]): boolean {
   return operators.some((op) => visibleOps.has(op));
 }
 
-const rasterImageOperators = new Set([
-    OPS.paintImageMaskXObject,
-    OPS.paintImageMaskXObjectGroup,
-    OPS.paintImageXObject,
-    OPS.paintInlineImageXObject,
-    OPS.paintInlineImageXObjectGroup,
-    OPS.paintImageXObjectRepeat,
-    OPS.paintImageMaskXObjectRepeat,
-    OPS.paintSolidColorImageMask,
-  ]);
-
-function isRasterImageOperator(op: number): boolean {
-  return rasterImageOperators.has(op);
-}
-
+/** Compatibility projection of common image paint evidence. */
 export function containsRasterImage(operators: number[]): boolean {
-  return operators.some(isRasterImageOperator);
+  return nativePageImagePaint(operators).hasRasterImage;
 }
 
 export function rasterizedPdfPagesToOcrEnginePageInputs(

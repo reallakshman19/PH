@@ -1,8 +1,8 @@
 import { nativeTableFromGeometry, ruledTableFromGeometry } from './nativeTableFromGeometry';
-import { AnnotationMode, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
-import { readNativePageResource } from '@/core/document-source/nativePageRead';
+import { readNativePageOperators } from '@/core/document-source/nativePageOperators';
 import { readNativePageTextContent } from '@/core/document-source/nativePageTextContent';
 import { createOcrRegion } from './ocrRegionModel';
 import { planOcrArea, planRuledTableArea } from './ocrAreaProcessing';
@@ -83,7 +83,7 @@ export async function reviewGuidedOcrRegion(input:{
   };
   const [textContent,operators]=forceRaster?[undefined,undefined] as const:await Promise.all([
     readAvailable('Native text unavailable',()=>readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read native region text')),
-    readAvailable('Native operator inspection unavailable',()=>readNativePageResource(page,'operators:no-annotations',()=>page.getOperatorList({annotationMode:AnnotationMode.DISABLE}),signal)),
+    readAvailable('Native operator inspection unavailable',()=>readNativePageOperators(page,'no-annotations',signal)),
   ]);
   check();
   const native=textContent?await readAvailable('Native text conversion incomplete',async()=>convertTextContentToOcrPageResult({

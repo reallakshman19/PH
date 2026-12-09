@@ -1,0 +1,54 @@
+import { OPS, type PDFPageProxy } from 'pdfjs-dist';
+import { readNativePageResource } from './nativePageRead';
+import { readNativePageOperators } from './nativePageOperators';
+import { buildSourceScene, type SceneRect, type SourceScene, type SourceSceneInput } from '../cad-geometry/sourceScene';
+import type { AffineMatrix2D } from '../cad-geometry/types';
+
+function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceScene> {
+  if (typeof Worker === 'undefined') return Promise.resolve(buildSourceScene(input));
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const worker = new Worker(new URL('../cad-geometry/sourceScene.worker.ts', import.meta.url), { type: 'module' });
+    const finish = (fn: () => void) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      fn();
+    };
+    const abort = () => finish(() => reject(signal.reason));
+    const timer = setTimeout(() => finish(() => reject(new Error('CAD path preview timed out. Try a smaller document.'))), 30000);
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = ({ data }: MessageEvent<{ scene?: SourceScene; error?: string }>) =>
+      finish(() => data.scene ? resolve(data.scene) : reject(new Error(data.error ?? 'CAD path extraction failed.')));
+    worker.onerror = () => finish(() => reject(new Error('CAD preview worker could not run.')));
+    try { worker.postMessage(input); }
+    catch (error) { finish(() => reject(error)); }
+  });
+}
+
+
+/** Existing CAD worker and parser, shared at the document evidence boundary.
+ * Exact region/projection requests coalesce. Region-specific scene results are
+ * not retained; scalable indexed whole-page reuse is D03. The shared worker
+ * has its own lifetime, not that of the first caller; no source bytes copied.
+ */
+export function readNativeSourceScene(
+  page: PDFPageProxy, region: SceneRect | undefined, regionPolicy: 'contained' | undefined,
+  signal: AbortSignal,
+): Promise<SourceScene> {
+  signal.throwIfAborted();
+  const viewport = page.getViewport({ scale: 1 });
+  const key = 'scene:' + JSON.stringify([viewport.width, viewport.height, viewport.transform,
+    region ? [region.x, region.y, region.width, region.height] : null, regionPolicy ?? null]);
+  return readNativePageResource(page, key, async () => {
+    const work = new AbortController();
+    const ops = await readNativePageOperators(page, 'no-annotations', work.signal);
+    try {
+      return await extract({
+        operatorList: { fnArray: ops.fnArray, argsArray: ops.argsArray, ops: { ...OPS } },
+        pageNumber: page.pageNumber, width: viewport.width, height: viewport.height,
+        viewportTransform: viewport.transform as AffineMatrix2D, region, regionPolicy,
+      }, work.signal);
+    } finally { work.abort(); }
+  }, signal);
+}
