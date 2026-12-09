@@ -13,7 +13,7 @@ import type {
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { calculateFrameResizeReflow, sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
-import { resolveBestMatchingStandard14Font, standardFontForBaseFont } from './PdfLibExistingTextFont';
+import { resolveBestMatchingStandard14Font } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { applyNativeExistingTextMoveToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
 import { embedExistingTextLayoutFont, formatSourceTextFill } from './PdfLibExistingTextLayoutFont';
@@ -132,8 +132,7 @@ export async function applyMoveTextFrameToDocument(
     frame.styleOverride?.bold,
     frame.styleOverride?.italic,
   );
-  const standardFontEnum = standardFontForBaseFont(fontName, lib);
-  const font = await document.embedFont(standardFontEnum);
+  const font = await embedExistingTextLayoutFont(document, lib, fontName, frame.text, frame.styleOverride?.fontFamily);
 
   const textColor = frame.styleOverride?.colorHex
     ? parseHexColor(frame.styleOverride.colorHex, lib)
@@ -273,8 +272,7 @@ export async function applyResizeTextFrameToDocument(
     frame.styleOverride?.bold,
     frame.styleOverride?.italic,
   );
-  const standardFontEnum = standardFontForBaseFont(fontName, lib);
-  const font = await document.embedFont(standardFontEnum);
+  const font = await embedExistingTextLayoutFont(document, lib, fontName, frame.text, frame.styleOverride?.fontFamily);
 
   const textColor = frame.styleOverride?.colorHex
     ? parseHexColor(frame.styleOverride.colorHex, lib)
