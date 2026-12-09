@@ -7,7 +7,7 @@ import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({serviceWorkers:'block',viewport:{width:1440,height:1050}});
 const styles=['Regular','Bold','Italic','BoldItalic'] as const;
-const characters=Array.from('Zs4éøΩβ−€Å');
+const characters=Array.from('Zs4éøΩβ−€ÅΔЖ±£µçñüäöØæœß§');
 const labels=Array.from({length:25},(_,i)=>'ABC'+String.fromCharCode(65+Math.floor(i/5))+String.fromCharCode(65+i%5));
 const y=(i:number)=>750-i*27;
 function fontPath(style:string){return 'src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-'+style+'.ttf';}
@@ -22,6 +22,8 @@ for(const style of styles){
     test.setTimeout(360_000);
     const full=await readFile(fontPath(style));
     const outline=fontkit.create(full);
+    expect(new Set(characters).size).toBe(25);
+    for(const c of characters)expect(outline.hasGlyphForCodePoint(c.codePointAt(0)!)).toBe(true);
     const pdf=await PDFDocument.create();
     pdf.registerFontkit(fontkit);
     const font=await pdf.embedFont(full,{subset:true,customName:outline.postscriptName});
@@ -64,7 +66,7 @@ for(const style of styles){
       await expect(page.getByText(/Missing glyphs recovered from your matching local font/).first()).toBeVisible();
       await apply.click();
       await expect(page.getByText('Existing text updated',{exact:true}).last()).toBeVisible();
-      await expect(select.locator('option').filter({hasText:new RegExp('^'+expected[i].replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&'))}).first()).toBeAttached();
+      await expect(select.locator('option').filter({hasText:expected[i]}).first()).toBeAttached();
     }
     await page.getByRole('tab',{name:'File',exact:true}).click();
     const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
