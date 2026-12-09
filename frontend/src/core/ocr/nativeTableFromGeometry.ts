@@ -88,7 +88,7 @@ export function ruledTableFromGeometry(input:{
     const ids=sourceRunsByCell.get(cellId)??[];ids.push(input.words[tokenIndex].id);sourceRunsByCell.set(cellId,ids);
   }
   const stableId=(raster?'ocr-straight-rules-table-':'native-table-')+input.pageIndex+':'+[x[0],y[0],x.at(-1)!,y.at(-1)!].map(n=>n.toFixed(3)).join(':');
-  const rows=result.table.rows.map((row,r)=>({id:stableId+':r'+r,cells:result.table.columns.flatMap((_,c)=>{
+  const rows=result.table.rows.map((_,r)=>({id:stableId+':r'+r,cells:result.table.columns.flatMap((_,c)=>{
     const id=grid[r][c]!,b=bounds.get(id)!;
     if(b.r0!==r||b.c0!==c)return [];
     return [{id:stableId+':r'+r+':c'+c,text:result.table.cells[id].text,confidence:confidenceByCell.get(id)??1,

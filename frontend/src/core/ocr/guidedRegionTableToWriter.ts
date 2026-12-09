@@ -31,7 +31,8 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
     words:result.fallbackWords??result.nativeWords,text:result.fallbackText,viewportTransform:result.viewportTransform});
   const imported=importOcrTable(fallback.block);
   const native=result.nativeTableDirect&&result.nativeTable&&result.viewportTransform;
-  const basis=native&&result.nativeTable?{...region,id:region.id+':'+result.nativeTable.id,bbox:projectRectWithAffineTransform(result.nativeTable.bbox!,invertAffineMatrix([...native]))}:region;
+  const inverse=native?invertAffineMatrix([...native]):null;
+  const basis=inverse&&result.nativeTable?{...region,id:region.id+':'+result.nativeTable.id,bbox:projectRectWithAffineTransform(result.nativeTable.bbox??result.nativeTable.rect,inverse)}:region;
   return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region:basis,tableData:imported.data}),
     warnings:[...(result.warnings??[]),...fallback.warnings,...imported.warnings]};
 }
