@@ -54,6 +54,8 @@ jobs:
       - run: pnpm -C frontend install --frozen-lockfile
       - name: Typecheck
         run: pnpm -C frontend run typecheck
+      - name: Native text source regression
+        run: pnpm -C frontend exec vitest run src/adapters/pdf-text/PdfLibNativeTextSourceCatalog.test.ts src/adapters/pdf-text/__tests__/selectedExistingTextRow.test.ts --pool=forks --maxWorkers=1 --reporter=verbose
       - name: Combined WP-01 and WP-05 source-level regression set
         run: |
           WP05_DISPATCH_DIAG=1 pnpm -C frontend exec vitest run \
@@ -137,6 +139,8 @@ jobs:
           WP05_EVIDENCE_DIR: wp05-evidence
         run: |
           set +e
+          pnpm -C frontend exec playwright test e2e/native-text-source-selection.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/native-text-source
+          native_text_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-native-page-labels.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-native
           native_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-real-tesseract.spec.ts e2e/wp05-mixed-sheet-ocr.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-ocr
@@ -157,6 +161,7 @@ jobs:
             e2e/native-polygon-rotation.spec.ts \
             --project=chromium --reporter=line --retries=0 --output=test-results/wp01-native-integration
           wp01_status=$?
+          echo "NATIVE_TEXT_SOURCE_EXIT=${native_text_status}"
           echo "WP01_NATIVE_INTEGRATION_EXIT=${wp01_status}"
           echo "WP05_P06_CANCEL_SWAP_EXIT=${race_status}"
           echo "WP05_ORIGINAL_F03_REGION_EXIT=${f03_status}"
@@ -164,7 +169,7 @@ jobs:
           echo "WP05_NATIVE_P02_P04_EXIT=${native_status}"
           echo "WP05_REAL_OCR_P01_EXIT=${ocr_status}"
           echo "WP05_PROJECT_P05_EXIT=${project_status}"
-          if [ "${native_status}" -ne 0 ] || [ "${ocr_status}" -ne 0 ] || [ "${project_status}" -ne 0 ] || [ "${race_status}" -ne 0 ] || [ "${f03_status}" -ne 0 ] || [ "${f02_status}" -ne 0 ] || [ "${wp01_status}" -ne 0 ]; then
+          if [ "${native_text_status}" -ne 0 ] || [ "${native_status}" -ne 0 ] || [ "${ocr_status}" -ne 0 ] || [ "${project_status}" -ne 0 ] || [ "${race_status}" -ne 0 ] || [ "${f03_status}" -ne 0 ] || [ "${f02_status}" -ne 0 ] || [ "${wp01_status}" -ne 0 ]; then
             exit 1
           fi
       - name: Manifest native PDF/ZIP evidence hashes
