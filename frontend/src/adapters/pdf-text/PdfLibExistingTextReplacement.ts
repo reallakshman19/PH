@@ -1,3 +1,4 @@
+import { verifiedNativeFontMetadata } from './nativeFontInventory';
 import { applyExistingFormTextPlan, planExistingFormTextEdit } from './PdfLibExistingTextForms';
 import { isNextLineTextShow } from '@/core/existing-text/provenanceTypes';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
@@ -250,6 +251,11 @@ async function prepareSimpleExistingTextReplacement(
     input.provenance.fontResourceName,
     lib,
   );
+
+  if (fontMetadata) {
+    fontMetadata = await verifiedNativeFontMetadata(located.page, fontMetadata,
+      currentContent.fontDecoders?.[input.provenance.fontResourceName], lib);
+  }
 
   if (input.intent.nativeFontEdit === true || isNextLineTextShow(input.provenance.operator)) {
     const edit = rewritePlan ?? (fontMetadata
