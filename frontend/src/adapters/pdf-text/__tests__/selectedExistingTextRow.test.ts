@@ -255,8 +255,8 @@ describe('source-owned selection uses the native mutation commands', () => {
     expect(validateReplaceExistingTextCommandPayload(payload, revisionId)).toEqual([]);
     const result = await replaceSimpleExistingTextTj({ pdfBytes, currentRevisionId: revisionId, ...payload });
     const decoded = await readExistingTextPageContentStreams(result.pdfBytes, 0);
-    expect(decoded.streams[0].decodedBytes).toEqual(new TextEncoder().encode(sourceStreams[0]));
-    expect(decoded.streams[2].decodedBytes).toEqual(new TextEncoder().encode(sourceStreams[2]));
+    expect(Array.from(decoded.streams[0].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[0])));
+    expect(Array.from(decoded.streams[2].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[2])));
     expect(resolveIndependentTextShow(decoded, spanFor(4, replacementText))).toHaveProperty('show');
     expect(resolveIndependentTextShow(decoded, spanFor(5))).toHaveProperty('show');
   });
@@ -336,8 +336,8 @@ describe('explicit multi-operator source rows', () => {
     const result = await replaceSimpleExistingTextTj({ pdfBytes, currentRevisionId: revisionId, span: row,
       intent: capability.intent, provenance: capability.provenance });
     const after = await readExistingTextPageContentStreams(result.pdfBytes, 0);
-    expect(after.streams[0].decodedBytes).toEqual(new TextEncoder().encode(sourceStreams[0]));
-    expect(after.streams[2].decodedBytes).toEqual(new TextEncoder().encode(sourceStreams[2]));
+    expect(Array.from(after.streams[0].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[0])));
+    expect(Array.from(after.streams[2].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[2])));
     const runs = listNativeTextSourceItems(after, context, { includeWhitespace: true });
     expect(runs.map(run => run.text)).toEqual(['AB', 'CE', ' ', 'OTHER']);
     expect(runs.map(run => run.transform[3])).toEqual([12, 8, 12, 12]);
