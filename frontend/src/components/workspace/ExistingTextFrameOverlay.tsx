@@ -32,7 +32,7 @@ export interface ExistingTextFrameOverlayProps {
     fontSize: number;
   } | null;
   onDeselect: () => void;
-  onOpenEditor?: (mode: 'edit' | 'widen') => void;
+  onOpenEditor?: (mode: 'edit' | 'widen', event?: { clientX: number; clientY: number; altKey?: boolean }) => void;
 }
 
 type DragMode = 'none' | 'move' | 'resize';
@@ -314,7 +314,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   }
 
   const startDrag = (mode: DragMode, e: React.PointerEvent) => {
-    if (!span || committing || e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) return;
+    if (!span || committing || e.altKey || e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) return;
     e.preventDefault();
     e.stopPropagation();
     dragStartRef.current = { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, resolveKey };
@@ -342,7 +342,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         onPointerDown={(e) => startDrag('move', e)}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          onOpenEditor?.('edit');
+          onOpenEditor?.('edit', e);
         }}
         className={`w-full h-full touch-none border-2 border-dashed border-blue-500 bg-blue-500/10 cursor-move transition-colors duration-75 relative rounded-sm ${
           dragMode === 'move' ? 'border-blue-600 bg-blue-500/20 shadow-lg' : 'hover:border-blue-600'
