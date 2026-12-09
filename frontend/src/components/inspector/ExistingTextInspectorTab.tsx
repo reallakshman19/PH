@@ -1,4 +1,4 @@
-import { readNativeSelectionSpans } from '@/components/workspace/nativeTextSelection';
+import { readNativeSelectionSpans, reconcileNativeInspectorSpans } from '@/components/workspace/nativeTextSelection';
 import React from 'react';
 import {
   AlertTriangle,
@@ -215,6 +215,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
           // legacy paragraph/Form workflows during the migration.
           const spans = [...nativeSpans, ...next.spans];
           setInspection({ status: 'ready', spans });
+          const visible = reconcileNativeInspectorSpans(next.spans, nativeSpans);
           setSelectedSpanId(
             (current) => {
               if (
@@ -228,12 +229,12 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
                 return current;
               }
               return (
-                spans.find(
+                visible.find(
                   (span) =>
                     span.editability
                     === 'native-replacement-candidate',
                 )?.id
-                ?? spans[0]
+                ?? visible[0]
                   ?.id
                 ?? null
               );
@@ -283,6 +284,19 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
     viewState.currentPage,
     clearCheck,
   ]);
+
+  const visibleSpans = React.useMemo(() => {
+    const currentSelection = existingTextSelection?.revisionId === documentKey &&
+      existingTextSelection?.pageId === pageNode?.pageId ? existingTextSelection : null;
+    const displayed = inspection.spans.filter(span => !span.nativeSource);
+    const native = inspection.spans.filter(span => !!span.nativeSource);
+    const visible = reconcileNativeInspectorSpans(displayed, native,
+      currentSelection?.nativeSpan?.id ?? selectedSpanId ?? undefined);
+    const selectedDisplay = currentSelection && !currentSelection.nativeSpan
+      ? displayed.find(span => span.sourceIndex === currentSelection.sourceIndex) : undefined;
+    if (selectedDisplay && !visible.some(span => span.id === selectedDisplay.id)) visible.push(selectedDisplay);
+    return visible;
+  }, [inspection.spans, existingTextSelection, documentKey, pageNode, selectedSpanId]);
 
   const directSelectionId = React.useMemo(() => {
     if (
@@ -524,7 +538,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
 
       {inspection.status
         === 'ready'
-        && inspection.spans.length
+        && visibleSpans.length
           === 0 && (
         <StatusCard tone="neutral">
           No inspectable PDF.js text spans were found on this page.
@@ -573,7 +587,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
                 );
               }}
             >
-              {inspection.spans.map(
+              {visibleSpans.map(
                 (span) => (
                   <option
                     key={span.id}
