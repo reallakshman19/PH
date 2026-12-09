@@ -1,7 +1,7 @@
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
 import type { ExistingTextFontDecoder } from '@/core/existing-text/fontDecoding';
 import { buildExistingTextResourceDecoders } from './PdfLibExistingTextFontDecoders';
-import { inventoryNativeFont, readIdentityTrueTypeProgram, glyphAt, type NativeFontInventory } from './nativeFontInventory';
+import { inventoryNativeFont, readIdentityTrueTypeProgram, glyphAt, type NativeFontInventory, type VerifiedSourceGlyph } from './nativeFontInventory';
 
 type Lib = Awaited<ReturnType<typeof pdfLib>>;
 type Page = import('pdf-lib').PDFPage;
@@ -55,7 +55,7 @@ function decoderFor(candidate: Candidate, lib: Lib) {
 }
 
 function byText(inventory: NativeFontInventory) {
-  const map = new Map<string, NativeFontInventory['glyphs'] extends ReadonlyMap<number,infer G> ? G : never>();
+  const map = new Map<string, VerifiedSourceGlyph>();
   for (const glyph of inventory.glyphs.values()) if (!map.has(glyph.text)) map.set(glyph.text,glyph);
   return map;
 }
@@ -65,6 +65,7 @@ export interface NativeFontDonor {
   face: string;
   glyphs: ReadonlyMap<string,GlyphCode>;
   anchorCount: number;
+  fontBox: readonly [number,number,number,number];
 }
 
 /** Same-name resources alone do not establish a match. Require comparable
@@ -124,7 +125,10 @@ export async function findNativeFontDonor(page: Page, resource: string,
         const glyph = donorGlyphs.get(text)!;
         glyphs.set(text,{hex:glyph.hex,width:glyph.width});
       }
-      return {ref:candidate.ref,face:donor.postscriptName || candidate.declaredFace,glyphs,anchorCount:matched};
+      const box = program.font.bbox, scale = 1000/program.font.unitsPerEm;
+      const fontBox = [box.minX*scale,box.minY*scale,box.maxX*scale,box.maxY*scale] as const;
+      if (!fontBox.every(Number.isFinite)) continue;
+      return {ref:candidate.ref,face:donor.postscriptName || candidate.declaredFace,glyphs,anchorCount:matched,fontBox};
     } catch { /* Try another candidate or the existing substitute path. */ }
   }
 }
