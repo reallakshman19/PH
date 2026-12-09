@@ -231,9 +231,9 @@ export async function planExistingTextObjectRewrite(
   const end = start + runs.reduce((sum, run) => sum + run.advanceEm * baseline.unitsPerEm, 0);
   if (!Number.isFinite(end) || end <= 0) return;
   const outline = embeddedFont?.outline;
-  const [left, bottom, right, top] = outline
-    ? [outline.bbox.minX, outline.bbox.minY, outline.bbox.maxX, outline.bbox.maxY].map(value => value / outline.unitsPerEm)
-    : substitute.font.FontBBox;
+  const [left, bottom, right, top] = donor?.fontBox ?? (outline
+    ? [outline.bbox.minX, outline.bbox.minY, outline.bbox.maxX, outline.bbox.maxY].map(value => 1000 * value / outline.unitsPerEm)
+    : substitute.font.FontBBox);
   const sourceBox = existingTextFontBox(metadata, lib);
   const box: FontBox = sourceBox ? [Math.min(left, sourceBox[0]), Math.min(bottom, sourceBox[1]),
     Math.max(right, sourceBox[2]), Math.max(top, sourceBox[3])] : [left, bottom, right, top];
