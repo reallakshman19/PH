@@ -60,9 +60,10 @@ for(const style of styles){
       await expect(option).toHaveCount(1);
       await select.selectOption((await option.getAttribute('value'))!);
       await field.fill(expected[i]);
+      await page.getByTestId('existing-text-check-btn').click();
       await expect(page.getByText(/Missing glyphs recovered from your matching local font/).first()).toBeVisible();
       await apply.click();
-      await expect(page.getByText('Text replaced natively',{exact:true}).last()).toBeVisible();
+      await expect(page.getByText('Existing text updated',{exact:true}).last()).toBeVisible();
       await expect(select.locator('option').filter({hasText:new RegExp('^'+expected[i].replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&'))}).first()).toBeAttached();
     }
     await page.getByRole('tab',{name:'File',exact:true}).click();
