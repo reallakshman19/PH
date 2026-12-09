@@ -1,18 +1,10 @@
 import type { Font } from '@pdf-lib/fontkit';
 import { FREE_TEXT_FONTS, isEmbeddedEditorFont, type FreeTextFace } from '../annotations/freeTextTypography';
-import { loadArchivalFontkit } from '../pdfa/lazyFontkit';
+import { BUNDLED_PDF_FAMILIES, bundledFontStyle, embedBundledPdfFace } from './bundledFontCatalog';
+export { editorFontFeatures } from './bundledFontCatalog';
 
 type PDFDocument = import('pdf-lib').PDFDocument;
 type PDFFont = import('pdf-lib').PDFFont;
-
-// Unmodified IBM Plex v6.4.0 files at IBM/plex@383c681f015ed2626e919ec4e3cca16ccc204e9d.
-// public/licenses/ibm-plex-ofl.txt ships with the app. Both this loader and
-// editorFonts.css use the same static assets.
-const fontAssets = import.meta.glob<string>('./assets/ibm-plex/*.ttf', {
-  eager: true,
-  query: '?url',
-  import: 'default',
-});
 
 const standardVariants = {
   sans: ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'],
@@ -21,26 +13,12 @@ const standardVariants = {
 } as const;
 const plexVariants = ['Regular', 'Bold', 'Italic', 'BoldItalic'] as const;
 
-// PDF text shows advance by each glyph's own width. Disabling these substitutions
-// gives the annotation wrapper and the PDF writer the same character advances.
-export const editorFontFeatures = { kern: false, liga: false, clig: false, calt: false };
-
 export interface EditorPdfFont {
   font: PDFFont;
   outline?: Font;
 }
 
-const assetCache = new Map<string, Promise<{ bytes: Uint8Array; outline: Font }>>();
 const documentFontCache = new WeakMap<PDFDocument, Map<string, Promise<EditorPdfFont>>>();
-
-async function loadFontAsset(name: string) {
-  const url = fontAssets['./assets/ibm-plex/' + name + '.ttf'];
-  if (!url) throw new Error('The selected PDF font is unavailable.');
-  const [response, fontkit] = await Promise.all([fetch(url), loadArchivalFontkit()]);
-  if (!response.ok) throw new Error('The selected PDF font could not be loaded.');
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  return { bytes, outline: fontkit.create(bytes) };
-}
 
 export function editorPdfFontName(face: FreeTextFace, bold = false, italic = false): string {
   const index = (bold ? 1 : 0) + (italic ? 2 : 0);
@@ -67,18 +45,9 @@ export function embedEditorPdfFont(
   const fonts = cache;
   const loaded = (async () => {
     if (!isEmbeddedEditorFont(face)) return { font: await doc.embedFont(name) };
-    let asset = assetCache.get(name);
-    if (!asset) {
-      asset = loadFontAsset(name).catch((error: unknown) => {
-        assetCache.delete(name);
-        throw error;
-      });
-      assetCache.set(name, asset);
-    }
-    const { bytes, outline } = await asset;
-    doc.registerFontkit(await loadArchivalFontkit());
-    const font = await doc.embedFont(bytes, { subset: true, features: editorFontFeatures });
-    return { font, outline };
+    const family=BUNDLED_PDF_FAMILIES.find(entry=>entry.id===FREE_TEXT_FONTS[face].pdf);
+    if(!family)throw Error('The selected PDF font is unavailable.');
+    return embedBundledPdfFace(doc,family,bundledFontStyle(bold,italic));
   })().catch((error: unknown) => {
     fonts.delete(name);
     throw error;
