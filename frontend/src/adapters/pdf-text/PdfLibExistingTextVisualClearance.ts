@@ -419,7 +419,7 @@ async function analyzeMatchedText(
         const substituteFontName = resolveBestMatchingStandard14Font(fontMetadata, baseFont);
         const measurementDoc = await lib.PDFDocument.create();
         const { font, outline } = await raceWithAbort(
-          embedExistingTextReconstructionFont(measurementDoc, lib, substituteFontName, style),
+          embedExistingTextReconstructionFont(measurementDoc, lib, substituteFontName, style, input.intent.replacementText),
           input.signal,
           'load reconstructed existing-text font metrics',
         );
