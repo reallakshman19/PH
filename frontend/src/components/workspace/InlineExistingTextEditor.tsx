@@ -1,4 +1,4 @@
-import { readNativeSelectionSpans } from './nativeTextSelection';
+import { readNativeSelectionSpans, primaryNativeSpans } from './nativeTextSelection';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import type {
@@ -162,8 +162,9 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           const matched = spans.find(candidate => candidate.id === nativeSpan.id);
           if (!matched) return; // Never reinterpret a lost native owner as a displayed index.
           setSpan(matched);
-          setPageSpans(spans);
-          const grids = detectTableGridsForPage(spans);
+          const layoutSpans = matched.nativeRow ? primaryNativeSpans(spans) : spans.filter(item => !item.nativeRow);
+          setPageSpans(layoutSpans);
+          const grids = detectTableGridsForPage(layoutSpans);
           setTableGrids(grids);
           setTableCell(findTableCellForSpan(matched, grids));
           return;
