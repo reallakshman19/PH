@@ -1,3 +1,4 @@
+import { findNativeFontDonor } from './nativeFontDonor';
 import { augmentNativeSourceFont } from './nativeFontAugmentation';
 import { inventoryNativeFont, mergeVerifiedSourceGlyphs } from './nativeFontInventory';
 import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
@@ -197,10 +198,14 @@ export async function planExistingTextObjectRewrite(
   const text = prefixOperand ? intent.replacementText.slice(span.text.length) : intent.replacementText;
   let runs: EditableGlyphRun[];
   let embeddedFont: Awaited<ReturnType<typeof findBundledTextFont>>;
+  const missing = missingEditableGlyphs(text, original);
   const augmented = chosenFont ? undefined : await augmentNativeSourceFont(page, provenance.fontResourceName,
-    decoder, missingEditableGlyphs(text, original), lib);
+    decoder, missing, lib);
+  const donor = chosenFont || augmented ? undefined : await findNativeFontDonor(page,
+    provenance.fontResourceName, decoder, missing, lib, inventory);
+  const recovered = augmented ?? donor;
   try {
-    runs = composeEditableGlyphRuns(text, original, character => augmented?.glyphs.get(character) ?? ({
+    runs = composeEditableGlyphRuns(text, original, character => recovered?.glyphs.get(character) ?? ({
       hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
       width: substitute.widthOfTextAtSize(character, 1),
     }));
@@ -220,8 +225,8 @@ export async function planExistingTextObjectRewrite(
       }));
     } catch { return; }
   }
-  const font = !embeddedFont && !augmented && runs.some(run => !run.sourceFont) ? substitute : undefined;
-  const embeddedFontRef = augmented?.ref ?? embeddedFont?.font.ref;
+  const font = !embeddedFont && !recovered && runs.some(run => !run.sourceFont) ? substitute : undefined;
+  const embeddedFontRef = recovered?.ref ?? embeddedFont?.font.ref;
   const start = prefixOperand ? advancePt : 0;
   const end = start + runs.reduce((sum, run) => sum + run.advanceEm * baseline.unitsPerEm, 0);
   if (!Number.isFinite(end) || end <= 0) return;
@@ -240,12 +245,13 @@ export async function planExistingTextObjectRewrite(
   if (clearance.status === 'unproved' && /clip around/.test(clearance.reason) && end > advancePt) return;
   const layoutAdvisory = [
     augmented ? 'Missing Unicode mappings recovered from original embedded font.' :
+      donor ? 'Missing glyphs recovered from verified matching embedded font ' + donor.face + '.' :
       font || embeddedFont ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
     clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',
   ].join(' ');
   const operand = '<' + (runs[0]?.hex ?? '') + '>';
   const fit: Extract<ExistingTextNativeFitDiagnostic, { status: 'fits' }> = {
-    schemaVersion: 1, status: 'fits', baseFont: embeddedFont?.font.name ?? (font ? baseFont : (inventory?.postscriptName || metadata.baseFont)), sourceText: span.text, replacementText: intent.replacementText,
+    schemaVersion: 1, status: 'fits', baseFont: donor?.face ?? embeddedFont?.font.name ?? (font ? baseFont : (inventory?.postscriptName || metadata.baseFont)), sourceText: span.text, replacementText: intent.replacementText,
     observedAdvancePt: span.advanceWidthPt, fontSizePt: provenance.fontSizePt,
     tolerancePt: EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, measuredSourceWidthPt: advancePt,
     measuredReplacementWidthPt: end, observedToMetricScale: span.advanceWidthPt / advancePt,
