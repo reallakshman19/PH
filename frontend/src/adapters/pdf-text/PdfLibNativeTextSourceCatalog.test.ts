@@ -8,7 +8,7 @@ import { matchExistingTextSpanToContentStream } from '@/core/existing-text/prove
 
 const context = { revisionId: 'test-revision', pageId: 'page-one', pageIndex: 0 };
 
-async function source() {
+async function createSourceFixture() {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -24,7 +24,7 @@ async function source() {
 
 describe('native text physical source ownership', () => {
   it('enumerates every source show and distinguishes coincident equal text', async () => {
-    const { content, items, spans } = await source();
+    const { content, items, spans } = await createSourceFixture();
     expect(items.map(item => item.text)).toEqual(['TAG', 'TAG', 'TAG']);
     expect(new Set(items.map(item => nativeTextSourceKey(item.nativeSource!))).size).toBe(3);
     expect(new Set(spans.map(span => span.id)).size).toBe(3);
@@ -46,7 +46,7 @@ describe('native text physical source ownership', () => {
   });
 
   it('does not substitute an equal-looking source after identity drift', async () => {
-    const { content, spans } = await source();
+    const { content, spans } = await createSourceFixture();
     const span = spans[0];
     const source = span.nativeSource!;
     const changes = [
