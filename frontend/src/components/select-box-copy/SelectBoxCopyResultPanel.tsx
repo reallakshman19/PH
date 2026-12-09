@@ -33,13 +33,16 @@ export interface SelectBoxCopyResultPanelProps {
 }
 
 export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> = ({
-  result,
+  result: sourceResult,
   onCopy,
   onCopyImage,
   onInsertWriter,
   onClose,
 }) => {
   const [showPreview, setShowPreview] = React.useState(false);
+  const [choice,setChoice]=React.useState<{source:SelectBoxCopyResult;index:number}|null>(null);
+  const selected=choice?.source===sourceResult?choice.index:0;
+  const result=React.useMemo(()=>sourceResult.tables?.[selected]?{...sourceResult,table:sourceResult.tables[selected]}:sourceResult,[sourceResult,selected]);
   const resultKey = React.useMemo(
     () =>
       JSON.stringify({
@@ -109,6 +112,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
         />
       </div>
 
+      {sourceResult.tables&&sourceResult.tables.length>1&&<label>Detected tables ({sourceResult.tables.length}) <select aria-label="Detected table" value={selected} onChange={e=>{setChoice({source:sourceResult,index:Number(e.target.value)});setDraftState(null);}}>{sourceResult.tables.map((t,i)=><option key={t.sourceId??i} value={i}>Table {i+1} — {t.tableData.rows.length} × {t.tableData.columns.length}</option>)}</select></label>}
       <div
         data-select-box-copy-inspector="true"
         style={{

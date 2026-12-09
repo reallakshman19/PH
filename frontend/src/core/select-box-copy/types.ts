@@ -25,6 +25,7 @@ export interface SelectBoxTextRow {
 }
 
 export interface SelectBoxTableResult {
+  sourceId?:string;
   confidence: number;
   tableData: WriterTableData;
   html: string;
@@ -41,6 +42,7 @@ export interface SelectBoxCopyResult {
   plainText: string;
   html: string;
   table: SelectBoxTableResult | null;
+  tables?: SelectBoxTableResult[];
   imageDataUrl?: string;
   /** Native text runs clipped by the selection; no fabricated glyph positions. */
   partialTextItems?: number;

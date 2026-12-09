@@ -3,6 +3,8 @@ import type { VerifiedTableCell } from './verified-table/verifiedTableTypes';
 import type { OcrRegion } from './ocrRegionModel';
 import { verifiedTableToWriter, availableTableReading } from './verified-table/verifiedTableToWriter';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
+import { invertAffineMatrix } from '../cad-geometry/matrix';
+import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import { importOcrTable } from './ocrTableImport';
 import { createReviewedOcrTableWriterElement } from './ocrWriterInsertion';
 
@@ -28,6 +30,8 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
     {block:result.recoveredTable,warnings:['Straight printed grid with region OCR readings. Compare uncertain values with the source.']}:recoverOcrTableForInsertion({id:region.id,pageIndex:region.pageIndex,rect:region.bbox,
     words:result.fallbackWords??result.nativeWords,text:result.fallbackText,viewportTransform:result.viewportTransform});
   const imported=importOcrTable(fallback.block);
-  return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region,tableData:imported.data}),
+  const native=result.nativeTableDirect&&result.nativeTable&&result.viewportTransform;
+  const basis=native&&result.nativeTable?{...region,id:region.id+':'+result.nativeTable.id,bbox:projectRectWithAffineTransform(result.nativeTable.bbox!,invertAffineMatrix([...native]))}:region;
+  return {element:createReviewedOcrTableWriterElement({documentFingerprint:region.documentFingerprint,region:basis,tableData:imported.data}),
     warnings:[...(result.warnings??[]),...fallback.warnings,...imported.warnings]};
 }

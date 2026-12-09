@@ -17,6 +17,9 @@ import type {
   SelectBoxTextItem,
   SelectBoxViewportRect,
 } from './types';
+import { readNativeDocumentTables } from '../document-source/nativeDocumentTables';
+import { importOcrTable } from '../ocr/ocrTableImport';
+import { tableDataToHtml,tableDataToTsv } from './tableReconstruction';
 import { buildSelectBoxCopyResult } from './formatSelection';
 import {
   normalizeViewportRect,
@@ -77,12 +80,18 @@ export async function extractSelectBoxCopyFromDocument(
         { rotation: 0, strict: true },
       );
 
-    return buildSelectBoxCopyFromTextItems({
+    const result=buildSelectBoxCopyFromTextItems({
       pageNumber: input.pageNumber,
       viewport: input.viewport,
       viewportRect: normalized,
       textItems,
     });
+    try{
+      const native=await readNativeDocumentTables(page,result.pdfRect,input.signal??new AbortController().signal);
+      const tables=native.map(block=>{const tableData=importOcrTable(block).data;return {sourceId:block.id,confidence:1,tableData,html:tableDataToHtml(tableData),tsv:tableDataToTsv(tableData)};});
+      if(tables.length)return {...result,tables,table:tables[0]};
+    }catch(error){if(input.signal?.aborted)throw error;/* Existing text-based recovery remains available. */}
+    return result;
   } finally {
     page.cleanup();
   }

@@ -4,6 +4,7 @@ import type { SourceScene } from '../cad-geometry/sourceScene';
 import { nativeRulingSegments } from './tables/nativeRulingProjection';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import { reconstructTable, type SourceLine } from '../../../packages/table-pro/src/reconstruction.js';
+import { partitionRuledComponents } from '../../../packages/table-pro/src/ruledComponents.js';
 import { occupancy } from '../../../packages/table-pro/src/core.js';
 import { hasStraightRuleEvidence, isBoundedStraightRuleGrid } from './tables/ocrStraightRuleGeometry';
 import type { OcrAffineTransform,OcrTableBlock,OcrWord,PdfRect } from './types';
@@ -29,6 +30,33 @@ export function nativeTableFromGeometry(input:{
 export function nativeTableFromScene(input:{scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number;preferNative?:boolean}):OcrTableBlock|undefined{
   const {scene,transform,words,pageIndex}=input;
   return ruledTableFromGeometry({region:scene.region,lines:nativeRulingSegments(scene.paths,scene.region),transform,words,pageIndex,source:'native-pdf',preferNative:input.preferNative});
+}
+
+/** Discover disconnected physical grids independently. Selection limits
+ * returned entities, not the identity or topology of a complete table. */
+export function nativeTablesFromScene(input:{scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number;selection?:PdfRect}):OcrTableBlock[]{
+ const {scene,transform,words,pageIndex}=input;
+ const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
+ const components=partitionRuledComponents(nativeRulingSegments(scene.paths,scene.region),tolerance);
+ const within=(outer:PdfRect,inner:PdfRect)=>inner.x>=outer.x-tolerance&&inner.y>=outer.y-tolerance
+  &&inner.x+inner.width<=outer.x+outer.width+tolerance&&inner.y+inner.height<=outer.y+outer.height+tolerance;
+ const projected=words.map(word=>({word,box:projectRectWithAffineTransform(word.bbox,transform)}));
+ const tables:OcrTableBlock[]=[];
+ for(const component of components){
+  const {region,lines}=component;
+  if(input.selection&&!within(input.selection,region))continue;
+  const selected=projected.filter(({box})=>{
+   const x=box.x+box.width/2,y=box.y+box.height/2;
+   return x>=region.x&&x<=region.x+region.width&&y>=region.y&&y<=region.y+region.height;
+  });
+  if(!selected.length||selected.some(({word,box})=>!within(region,box)||/[\uFFFD\uE000-\uF8FF]/u.test(word.text)))continue;
+  const table=ruledTableFromGeometry({region,lines,transform,words:selected.map(v=>v.word),pageIndex,source:'native-pdf',tolerance,preferNative:true});
+  if(table)tables.push(table);
+ }
+ // Do not assign the same run to multiple overlapping candidate grids.
+ const counts=new Map<string,number>();
+ for(const table of tables)for(const id of table.wordIds??[])counts.set(id,(counts.get(id)??0)+1);
+ return tables.filter(table=>(table.wordIds??[]).every(id=>counts.get(id)===1));
 }
 
 /** Same Table Pro cell ownership/import for native paths and a photographed
@@ -57,13 +85,14 @@ export function ruledTableFromGeometry(input:{
   for(const {cellId,tokenIndex} of result.assignments){
     confidenceByCell.set(cellId,Math.min(confidenceByCell.get(cellId)??1,input.words[tokenIndex].confidence));
   }
-  const rows=result.table.rows.map((row,r)=>({id:row.id,cells:result.table.columns.flatMap((_,c)=>{
+  const stableId=(raster?'ocr-straight-rules-table-':'native-table-')+input.pageIndex+':'+[x[0],y[0],x.at(-1)!,y.at(-1)!].map(n=>n.toFixed(3)).join(':');
+  const rows=result.table.rows.map((row,r)=>({id:stableId+':r'+r,cells:result.table.columns.flatMap((_,c)=>{
     const id=grid[r][c]!,b=bounds.get(id)!;
     if(b.r0!==r||b.c0!==c)return [];
-    return [{id,text:result.table.cells[id].text,confidence:confidenceByCell.get(id)??1,
+    return [{id:stableId+':r'+r+':c'+c,text:result.table.cells[id].text,confidence:confidenceByCell.get(id)??1,
       rowSpan:b.r1-b.r0+1,colSpan:b.c1-b.c0+1,
       bbox:{x:x[c],y:y[r],width:x[b.c1+1]-x[c],height:y[b.r1+1]-y[r]}}];
   })}));
-  return {id:(raster?'ocr-straight-rules-table-':'native-table-')+input.pageIndex,type:'table',pageIndex:input.pageIndex,rect:region,bbox:region,rows,
+  return {id:stableId,type:'table',pageIndex:input.pageIndex,rect:region,bbox:region,rows,
     wordIds:input.words.map(w=>w.id),source:input.source,verificationStatus:raster?'draft':undefined};
 }

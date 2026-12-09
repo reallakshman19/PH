@@ -4,6 +4,7 @@ import type { SelectBoxCopyResult } from './types';
 import { fromIndexedTable } from '../../../packages/table-pro/src/reconstruction.js';
 import { toWriterV2, ptToPx } from '../../../packages/table-pro/src/writer-adapter.js';
 import { rowItemSeparator } from './textGrouping';
+import { tableRowsForCsv } from '../writer-v2/table-pro/tableCsv';
 import type { WriterTableData } from '@/core/writer-v2/types';
 import type {
   SelectBoxTableResult,
@@ -67,7 +68,8 @@ export function tableDataToHtml(tableData: WriterTableData): string {
     const tag = tableData.hasHeaderRow && rowIndex === 0 ? 'th' : 'td';
 
     return `<tr>${row.cells
-      .map((cell) => `<${tag}>${escapeHtml(cell.text)}</${tag}>`)
+       .filter(cell=>!cell.mergedInto)
+      .map(cell=>`<${tag}${cell.rowSpan&&cell.rowSpan>1?' rowspan="'+cell.rowSpan+'"':''}${cell.colSpan&&cell.colSpan>1?' colspan="'+cell.colSpan+'"':''}>${escapeHtml(cell.text)}</${tag}>`)
       .join('')}</tr>`;
   });
 
@@ -75,9 +77,7 @@ export function tableDataToHtml(tableData: WriterTableData): string {
 }
 
 export function tableDataToTsv(tableData: WriterTableData): string {
-  return tableData.rows
-    .map((row) => row.cells.map((cell) => cell.text).join('\t'))
-    .join('\n');
+  return tableRowsForCsv(tableData).map(row=>row.map(cell=>cell??'').join('\t')).join('\n');
 }
 
 function groupCellRuns(items: SelectBoxTextItem[]): Array<{ x: number; text: string }> {

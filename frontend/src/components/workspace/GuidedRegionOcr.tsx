@@ -134,7 +134,8 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
         active.current?.abort();active.current=null;setBusy(false);setNotice('Region OCR cancelled.');
       }}>Cancel OCR</button>}
     </div>
-    {!busy&&result?.kind==='table'&&<TableCsvActions key={region.id} name={region.name+'-p'+region.pageNumber}
+    {!busy&&result?.kind==='table'&&result.nativeTables&&result.nativeTables.length>1&&<label>Detected tables ({result.nativeTables.length}) <select aria-label="Detected table" value={result.nativeTable?.id} onChange={e=>{const table=result.nativeTables?.find(t=>t.id===e.target.value);if(table)setResult({...result,nativeTable:table});}}>{result.nativeTables.map((t,i)=><option key={t.id} value={t.id}>Table {i+1} — {t.rows.length} rows</option>)}</select></label>}
+    {!busy&&result?.kind==='table'&&<TableCsvActions key={result.nativeTable?.id??region.id} name={region.name+'-p'+region.pageNumber+(result.nativeTables&&result.nativeTables.length>1?'-table-'+(result.nativeTables.findIndex(t=>t.id===result.nativeTable?.id)+1):'')}
       getSnapshot={() => {
         const fingerprint=owner.session.documentKey;
         if(!fingerprint||!sourceCurrent())return;

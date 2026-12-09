@@ -1,3 +1,4 @@
+import { readNativeDocumentTables } from '@/core/document-source/nativeDocumentTables';
 import { nativeTableFromScene, ruledTableFromGeometry } from './nativeTableFromGeometry';
 import { readNativeSourceScene } from '@/core/document-source/nativeSourceScene';
 import { hasVisibleNativeText } from '@/core/document-source/nativeTextVisibility';
@@ -44,6 +45,7 @@ export type GuidedRegionOcrResult = { sourceImage:Uint8Array; nativeWords:OcrWor
   fallbackWords?:OcrWord[]; fallbackText?:string; viewportTransform?:OcrAffineTransform;
   nativeTable?:OcrTableBlock;
   nativeTableDirect?:boolean;
+  nativeTables?:OcrTableBlock[];
   recoveredTable?:OcrTableBlock;
 });
 
@@ -143,9 +145,9 @@ export async function reviewGuidedOcrRegion(input:{
     if(operators&&transform&&!hasPageRaster&&!forceRaster&&!input.comparePaddle&&!tablePlan.cellPreprocessing
       &&(region.imageCleanup===undefined||region.imageCleanup==='none')&&hasVisibleNativeText(operators)
       &&nativeWords.length&&nativeWords.every(word=>!/[\uFFFD\uE000-\uF8FF]/u.test(word.text))){
-      const direct=await readAvailable('Native table reading incomplete',()=>nativeTableFor(nativeWords,transform,true));
-      if(direct)return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,
-        nativeTable:direct,nativeTableDirect:true,viewportTransform:transform,processing:receipt('native-table','none')};
+      const tables=await readAvailable('Native table reading incomplete',()=>readNativeDocumentTables(page,bbox,signal));
+      if(tables?.length)return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,
+        nativeTable:tables[0],nativeTables:tables,nativeTableDirect:true,viewportTransform:transform,processing:receipt('native-table','none')};
     }
     // Existing curved/ruled OCR and ordinary region fallback remain intact.
     let table:VerifiedTableDraft|null=null;
