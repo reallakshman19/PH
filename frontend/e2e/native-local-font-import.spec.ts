@@ -66,7 +66,20 @@ for(const style of styles){
       await expect(page.getByText(/Missing glyphs recovered from your matching local font/).first()).toBeVisible();
       await apply.click();
       await expect(page.getByText('Existing text updated',{exact:true}).last()).toBeVisible();
-      await expect(select.locator('option').filter({hasText:expected[i]}).first()).toBeAttached();
+      // Mixed source/donor text may be shown as separate inspector entries.
+      // Verify each native commit with the actual downloaded PDF instead of
+      // assuming that PDF.js combines the runs into a single displayed span.
+      await page.getByRole('tab',{name:'File',exact:true}).click();
+      const [saved]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
+      const committed=new Uint8Array(await readFile((await saved.path())!));
+      const reader=await getDocument({data:committed.slice()}).promise;
+      try{
+        const items=(await (await reader.getPage(1)).getTextContent()).items;
+        const row=items.filter(item=>'str' in item&&Math.abs(item.transform[5]-y(i))<0.01);
+        expect(row.map(item=>'str' in item?item.str:'').join('')).toBe(expected[i]);
+      }finally{await reader.destroy();}
+      expect(await decodedPage(committed,1)).toEqual(before);
+      await page.getByRole('tab',{name:'Annotate',exact:true}).click();
     }
     await page.getByRole('tab',{name:'File',exact:true}).click();
     const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
@@ -93,6 +106,7 @@ for(const style of styles){
     await page.getByRole('button',{name:'Close settings'}).click();
     await open(final);
     await page.getByTitle('PDF text',{exact:true}).click();
-    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:expected[0]}).first()).toBeAttached();
+    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:labels[0]}).first()).toBeAttached();
+    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:new RegExp('^'+characters[0]+'(?:\\\\s|$)')}).first()).toBeAttached();
   });
 }
