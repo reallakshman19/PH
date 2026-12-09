@@ -704,7 +704,11 @@ function registerTextEditFont(document: PDFDocumentT, lib: PdfLibNs, page: PDFPa
   const fontKey = lib.PDFName.of('Font');
   const resources = page.node.Resources()?.clone(document.context) ?? document.context.obj({});
   const fonts = resources.lookupMaybe(fontKey, lib.PDFDict)?.clone(document.context) ?? document.context.obj({});
-  if (fonts.has(font.name)) throw provenanceDrift('Replacement font name already exists.');
+  if (fonts.has(font.name)) {
+    const current = fonts.get(font.name);
+    if (current instanceof lib.PDFRef && current.toString() === font.ref.toString()) return;
+    throw provenanceDrift('Replacement font name belongs to a different resource.');
+  }
   fonts.set(font.name, font.ref);
   resources.set(fontKey, fonts);
   page.node.set(resourcesKey, resources);
