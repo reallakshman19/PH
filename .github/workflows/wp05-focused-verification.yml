@@ -57,7 +57,7 @@ jobs:
       - name: Typecheck
         run: pnpm -C frontend run typecheck
       - name: Native text source regression
-        run: pnpm -C frontend exec vitest run src/adapters/pdf-text/PdfLibNativeTextSourceCatalog.test.ts src/adapters/pdf-text/PdfLibExistingTextForms.test.ts src/adapters/pdf-text/__tests__/selectedExistingTextRow.test.ts src/adapters/pdf-mutation/PdfLibNativePageFillEdit.test.ts src/adapters/pdf-text/PdfLibExistingTextReplacement.test.ts src/adapters/pdf-text/nativeFontInventory.test.ts src/adapters/pdf-text/nativeFontDonor.test.ts src/core/pdf-fonts/localFontLibrary.test.ts src/core/pdf-fonts/bundledFontCatalog.test.ts --pool=forks --maxWorkers=1 --reporter=verbose
+        run: pnpm -C frontend exec vitest run src/core/existing-text/__tests__/nativeSelectionGeometry.test.ts src/adapters/pdf-text/PdfLibNativeTextSourceCatalog.test.ts src/adapters/pdf-text/PdfLibExistingTextForms.test.ts src/adapters/pdf-text/__tests__/selectedExistingTextRow.test.ts src/adapters/pdf-mutation/PdfLibNativePageFillEdit.test.ts src/adapters/pdf-text/PdfLibExistingTextReplacement.test.ts src/adapters/pdf-text/nativeFontInventory.test.ts src/adapters/pdf-text/nativeFontDonor.test.ts src/core/pdf-fonts/localFontLibrary.test.ts src/core/pdf-fonts/bundledFontCatalog.test.ts --pool=forks --maxWorkers=1 --reporter=verbose
       - name: Combined WP-01 and WP-05 source-level regression set
         run: |
           WP05_DISPATCH_DIAG=1 pnpm -C frontend exec vitest run \

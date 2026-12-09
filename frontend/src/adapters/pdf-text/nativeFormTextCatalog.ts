@@ -11,8 +11,9 @@ export function listNativeFormTextSourceItems(
 ): ExistingTextSourceItem[] {
   if (root.pageIndex !== context.pageIndex) return [];
   const items: ExistingTextSourceItem[] = [];
-  visitNativeFormScopes(document, lib, root, ({ content, program, links }) => {
-    items.push(...listScopedNativeTextSourceItems(content, program, context, { formPath: formInvocationPath(links) }));
+  visitNativeFormScopes(document, lib, root, ({ content, program, links, clips }) => {
+    items.push(...listScopedNativeTextSourceItems(content, program, context, { formPath: formInvocationPath(links) })
+      .map(item => ({ ...item, nativeSelectionClips: clips.map(clip => ({ transform: [...clip.transform], box: [...clip.box] })) })));
   });
   return items;
 }

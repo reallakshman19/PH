@@ -1,6 +1,7 @@
 import type { PageId } from '@/core/pages/types';
 import type { NativeTextSourceIdentity } from './nativeTextSourceCatalog';
 import type { NativeTextRowMember } from './nativeTextRows';
+import type { NativeSelectionClip } from './nativeSelectionGeometry';
 
 export type ExistingTextTransform = readonly [
   number,
@@ -14,6 +15,8 @@ export type ExistingTextTransform = readonly [
 export interface ExistingTextSourceItem {
   nativeSource?: NativeTextSourceIdentity;
   nativeRow?: readonly NativeTextRowMember[];
+  /** Presentation-only known Form BBox clips in page coordinates. */
+  nativeSelectionClips?: readonly NativeSelectionClip[];
   sourceIndex: number;
   text: string;
   transform: ExistingTextTransform;
@@ -50,6 +53,8 @@ export interface ExistingTextPageContext {
 export interface ExistingTextSpan {
   nativeSource?: NativeTextSourceIdentity;
   nativeRow?: readonly NativeTextRowMember[];
+  /** Presentation-only known Form BBox clips in page coordinates. */
+  nativeSelectionClips?: readonly NativeSelectionClip[];
   id: string;
   revisionId: string;
   pageId: PageId;

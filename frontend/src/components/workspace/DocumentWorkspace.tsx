@@ -2369,9 +2369,14 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const nativeTextItems = useNativeTextHitItems(doc, workingBytes, resolvedDocumentKey, existingTextPageId,
     pageNumber, scale, isSelectTool && !isPlaceholderActive && !isRapidScrolling);
   const editingTextItems: readonly TextLayerItem[] = isSelectTool ? [...primaryNativeHitItems(nativeTextItems, selectedNativeSpan?.id), ...textItems] : textItems;
-  const selectionTarget = (item: TextLayerItem, event: { clientX: number; clientY: number; altKey?: boolean }): TextLayerItem => {
+  const selectionTarget = (item: TextLayerItem, event: { clientX: number; clientY: number; altKey?: boolean }): TextLayerItem | undefined => {
     const rect = pageRef.current?.getBoundingClientRect();
-    return rect ? pickNativeTextHit(nativeTextItems, event.clientX - rect.left, event.clientY - rect.top, event.altKey) ?? item : item;
+    if (!rect) return item.nativeSpan ? undefined : item;
+    const x = event.clientX - rect.left, y = event.clientY - rect.top;
+    const native = pickNativeTextHit(nativeTextItems, x, y, event.altKey);
+    if (native) return native;
+    // Never re-admit a rejected native polygon through its rectangular DOM hit box.
+    return item.nativeSpan ? undefined : item;
   };
   const isSelectedTextItem = (item: TextLayerItem) => selectedNativeSpan
     ? item.nativeSpan?.id === selectedNativeSpan.id
@@ -3865,6 +3870,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             onDoubleClick={(event) => {
               if (matchPropertiesActive() || !isSelectTool) return;
               const target = selectionTarget(item, event);
+              if (!target) return;
               const sourceIndex = target.sourceIndex;
               if (
                 !existingTextPageId
@@ -3910,6 +3916,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               }
 
               const target = selectionTarget(item, event);
+              if (!target) return;
               const sourceIndex = target.sourceIndex;
               if (
                 !existingTextPageId
@@ -3948,6 +3955,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               width: item.width,
               height: item.height,
               fontSize: item.fontSize,
+              clipPath: item.hitPolygon ? `polygon(${item.hitPolygon.map(([x,y]) => `${x-item.x}px ${y-item.y}px`).join(',')})` : undefined,
               lineHeight: `${item.height}px`,
               fontFamily: 'sans-serif',
               whiteSpace: 'pre',

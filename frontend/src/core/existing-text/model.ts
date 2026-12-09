@@ -110,6 +110,7 @@ export function buildExistingTextSpan(
       : createExistingTextSpanId(context, item.sourceIndex),
     ...(item.nativeSource ? { nativeSource: item.nativeSource } : {}),
     ...(item.nativeRow ? { nativeRow: item.nativeRow } : {}),
+    ...(item.nativeSelectionClips ? { nativeSelectionClips: item.nativeSelectionClips } : {}),
     revisionId: context.revisionId,
     pageId: context.pageId,
     pageIndex: context.pageIndex,

@@ -8,6 +8,7 @@ import type { ExistingTextContentStreamReadResult } from '@/core/existing-text/p
 import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
 import { sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
+import { visibleTextSelectionPolygon, selectionPolygonContains, type SelectionPoint } from '@/core/existing-text/nativeSelectionGeometry';
 import { normalizeExistingTextForMatch } from '@/core/existing-text/fontDecoding';
 import type { ExistingTextSpan, ExistingTextPageContext } from '@/core/existing-text/types';
 import type { TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
@@ -42,21 +43,31 @@ export function projectNativeTextHitItems(page: PDFPageProxy, scale: number, spa
     const { origin, baseline, up, sourceFontSizePt } = basis;
     const width = span.advanceWidthPt;
     // Same em/descender envelope used by the ordinary PDF text layer.
-    const corners = [0, width].flatMap(along => [-span.sourceHeightPt * 0.2, span.sourceHeightPt].map(across =>
-      viewport.convertToViewportPoint(origin.x + along * baseline.x + across * up.x,
-        origin.y + along * baseline.y + across * up.y)));
+    const low = -span.sourceHeightPt * 0.2, high = span.sourceHeightPt;
+    const envelope: SelectionPoint[] = [[0,low],[width,low],[width,high],[0,high]].map(([along,across]) =>
+      [origin.x + along * baseline.x + across * up.x, origin.y + along * baseline.y + across * up.y]);
+    const visible = visibleTextSelectionPolygon(envelope, span.nativeSelectionClips ?? []);
+    if (!visible.length) return [];
+    const project = ([x,y]: SelectionPoint): SelectionPoint => {
+      const point = viewport.convertToViewportPoint(x,y);
+      return [point[0],point[1]];
+    };
+    // Keep original layout geometry for edit and move; use clipped geometry only for hit testing.
+    const corners = envelope.map(project);
+    const hitPolygon = visible.map(project);
     const x = Math.min(...corners.map(p => p[0])), y = Math.min(...corners.map(p => p[1]));
     const w = Math.max(...corners.map(p => p[0])) - x, h = Math.max(...corners.map(p => p[1])) - y;
     if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return [];
     return [{ id: span.id, sourceIndex: span.sourceIndex, text: span.text, nativeSpan: span,
-      x, y, width: w, height: h, fontSize: sourceFontSizePt * viewport.scale }];
+      x, y, width: w, height: h, fontSize: sourceFontSizePt * viewport.scale, hitPolygon }];
   });
 }
 
 /** Last painted run wins for coincident source hit boxes. No text comparison. */
 export function pickNativeTextHit(items: readonly NativeTextHitItem[], x: number, y: number, individualRun = false) {
   const hits = items.filter(item => x >= item.x && x <= item.x + item.width &&
-    y >= item.y && y <= item.y + item.height);
+    y >= item.y && y <= item.y + item.height &&
+    (!item.hitPolygon || selectionPolygonContains(item.hitPolygon, x, y)));
   const runs = hits.filter(item => !item.nativeSpan.nativeRow);
   if (individualRun) return runs.at(-1);
   const run = runs.at(-1);
