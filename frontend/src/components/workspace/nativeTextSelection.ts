@@ -1,7 +1,8 @@
 import { listNativeTextRowItems } from '@/core/existing-text/nativeTextRows';
-import { nativeTextSpanId } from '@/core/existing-text/nativeTextSourceCatalog';
+import { compareNativeTextPaintOrder, nativeTextSpanId } from '@/core/existing-text/nativeTextSourceCatalog';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { useEffect, useState } from 'react';
+import { listNativeFormTextSourceItems } from '@/adapters/pdf-text/nativeFormTextCatalog';
 import { readNativePageSource } from '@/adapters/pdf-text/nativePageSourceCache';
 import type { ExistingTextContentStreamReadResult } from '@/core/existing-text/provenanceTypes';
 import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
@@ -18,13 +19,14 @@ export interface NativeTextHitItem extends TextLayerItem {
 const spanCache = new WeakMap<ExistingTextContentStreamReadResult, Map<string, ExistingTextSpan[]>>();
 
 export async function readNativeSelectionSpans(bytes: Uint8Array, context: ExistingTextPageContext) {
-  const { content } = await readNativePageSource(bytes, context.pageIndex);
+  const { content, document, lib } = await readNativePageSource(bytes, context.pageIndex);
   let pages = spanCache.get(content);
   if (!pages) { pages = new Map(); spanCache.set(content, pages); }
   const key = JSON.stringify([context.revisionId, context.pageId, context.pageIndex]);
   const cached = pages.get(key);
   if (cached) return cached;
-  const runs = listNativeTextSourceItems(content, context);
+  const runs = [...listNativeTextSourceItems(content, context), ...listNativeFormTextSourceItems(document, lib, content, context)]
+    .sort((a, b) => compareNativeTextPaintOrder(a.nativeSource!, b.nativeSource!));
   const rows = listNativeTextRowItems(content, context).filter(item => item.nativeRow);
   const spans = [...runs, ...rows].map(item => buildExistingTextSpan(context, item));
   pages.set(key, spans);
@@ -120,6 +122,7 @@ export function reconcileNativeInspectorSpans(
     else append(span);
   }
   if (displayed.length === 0) primaryNativeSpans(native).forEach(append);
+  else primaryNativeSpans(native).filter(span => span.nativeSource?.formPath).forEach(append);
   const selected = native.find(span => span.id === selectedNativeId);
   if (selected) append(selected);
   return result;

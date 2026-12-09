@@ -1,13 +1,11 @@
 import { getExistingTextPageProgram } from './existingTextPageProgram';
 import type { ExistingTextPageSpaceCandidate } from './pageSpaceTextWalker';
-import type { ExistingTextContentStreamReadResult } from './provenanceTypes';
+import type { ExistingTextContentStreamReadResult, ExistingTextSimpleTextOperator } from './provenanceTypes';
 import type { ExistingTextPageContext, ExistingTextSourceItem } from './types';
 
 type PageProgram = NonNullable<ReturnType<typeof getExistingTextPageProgram>>;
 
-/** Physical owner, not an extracted string or a screen-space match. This first
- * slice covers page content; Form occurrences will carry their invocation path
- * through the same identity when the Form catalog is integrated. */
+/** Physical owner, not an extracted string or a screen-space match. */
 export interface NativeTextSourceIdentity {
   revisionId: string;
   pageId: string;
@@ -17,6 +15,8 @@ export interface NativeTextSourceIdentity {
   operatorIndex: number;
   operatorStart: number;
   operatorEnd: number;
+  /** Ordered physical Do sites from page contents to the leaf Form. */
+  formPath?: NonNullable<ExistingTextSimpleTextOperator['formPath']>;
 }
 
 const precedingOperations = new WeakMap<PageProgram, Map<number, number>>();
@@ -100,7 +100,12 @@ export function isNativeTextSourceIdentity(value: unknown): value is NativeTextS
     (source.streamRef === null || typeof source.streamRef === 'string') &&
     [source.pageIndex, source.streamIndex, source.operatorIndex, source.operatorStart, source.operatorEnd]
       .every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) &&
-    source.operatorIndex! > 0 && source.operatorEnd! > source.operatorStart!;
+    source.operatorIndex! > 0 && source.operatorEnd! > source.operatorStart! &&
+    (source.formPath === undefined || (Array.isArray(source.formPath) && source.formPath.length > 0 &&
+      source.formPath.every(link => link && Number.isSafeInteger(link.streamIndex) && link.streamIndex >= 0 &&
+        (link.streamRef === null || typeof link.streamRef === 'string') &&
+        Number.isSafeInteger(link.operandStart) && link.operandStart >= 0 &&
+        typeof link.formName === 'string' && link.formName.length > 0)));
 }
 
 export function nativeTextSpanId(source: NativeTextSourceIdentity): string {
@@ -110,7 +115,8 @@ export function nativeTextSpanId(source: NativeTextSourceIdentity): string {
 export function nativeTextSourceKey(source: NativeTextSourceIdentity): string {
   return JSON.stringify([source.revisionId, source.pageId, source.pageIndex,
     source.streamIndex, source.streamRef, source.operatorIndex,
-    source.operatorStart, source.operatorEnd]);
+    source.operatorStart, source.operatorEnd, ...(source.formPath ? [source.formPath.map(link =>
+      [link.streamIndex, link.streamRef, link.operandStart, link.formName])] : [])]);
 }
 
 /** Direct, revision-scoped resolution for an explicitly source-bound selection.
@@ -121,7 +127,7 @@ export function findNativeTextSource(
   context: ExistingTextPageContext,
   source: NativeTextSourceIdentity,
 ): NativeTextSourceRecord | null {
-  if (source.revisionId !== context.revisionId || source.pageId !== context.pageId ||
+  if (source.formPath || source.revisionId !== context.revisionId || source.pageId !== context.pageId ||
       source.pageIndex !== context.pageIndex || content.pageIndex !== context.pageIndex) return null;
   return sourceCatalog(content, program).get(ownerKey(source)) ?? null;
 }
@@ -137,6 +143,15 @@ export function listNativeTextSourceItems(
   if (content.pageIndex !== context.pageIndex) return [];
   const program = getExistingTextPageProgram(content);
   if (!program) return [];
+  return listScopedNativeTextSourceItems(content, program, context, options);
+}
+
+/** Use the already interpreted scoped program, including its inherited CTM. */
+export function listScopedNativeTextSourceItems(
+  content: ExistingTextContentStreamReadResult, program: PageProgram, context: ExistingTextPageContext,
+  options?: { includeWhitespace?: boolean; formPath?: NativeTextSourceIdentity['formPath'] },
+): ExistingTextSourceItem[] {
+  if (content.pageIndex !== context.pageIndex) return [];
   return program.shows.flatMap((candidate, sourceIndex) => {
     const record = physicalNativeTextSource(content, program, candidate);
     const width = candidate.placement?.advancePt;
@@ -150,7 +165,22 @@ export function listNativeTextSourceItems(
         ...context, streamIndex: record.stream.streamIndex, streamRef: record.stream.streamRef,
         operatorIndex: record.operatorIndex, operatorStart: record.operatorStart,
         operatorEnd: record.operatorEnd,
+        ...(options?.formPath ? { formPath: options.formPath } : {}),
       },
     }];
   });
+}
+
+/** Compare source paint sites lexicographically across nested invocations. */
+export function compareNativeTextPaintOrder(a: NativeTextSourceIdentity, b: NativeTextSourceIdentity): number {
+  const sites = (s: NativeTextSourceIdentity) => [
+    ...(s.formPath ?? []).map(link => [link.streamIndex, link.operandStart]),
+    [s.streamIndex, s.operatorStart],
+  ];
+  const left = sites(a), right = sites(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const delta = left[i][0] - right[i][0] || left[i][1] - right[i][1];
+    if (delta) return delta;
+  }
+  return left.length - right.length;
 }
