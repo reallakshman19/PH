@@ -1,5 +1,6 @@
 import type { PageId } from '@/core/pages/types';
 import type { NativeTextSourceIdentity } from './nativeTextSourceCatalog';
+import type { NativeTextRowMember } from './nativeTextRows';
 
 export type ExistingTextTransform = readonly [
   number,
@@ -12,6 +13,7 @@ export type ExistingTextTransform = readonly [
 
 export interface ExistingTextSourceItem {
   nativeSource?: NativeTextSourceIdentity;
+  nativeRow?: readonly NativeTextRowMember[];
   sourceIndex: number;
   text: string;
   transform: ExistingTextTransform;
@@ -47,6 +49,7 @@ export interface ExistingTextPageContext {
 
 export interface ExistingTextSpan {
   nativeSource?: NativeTextSourceIdentity;
+  nativeRow?: readonly NativeTextRowMember[];
   id: string;
   revisionId: string;
   pageId: PageId;
