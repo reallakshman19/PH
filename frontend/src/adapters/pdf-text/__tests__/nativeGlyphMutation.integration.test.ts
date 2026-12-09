@@ -54,8 +54,13 @@ describe('native physical glyph mutation integration',()=>{
     const old=await lib.PDFDocument.load(bytes), reopened=await lib.PDFDocument.load(saved);
     expect(reopened.getPage(1).node.get(lib.PDFName.of('Contents'))?.toString()).toBe(shared.toString());
     for(const ref of [leaf,assembly,shared]) {
-      expect(lib.decodePDFRawStream(reopened.context.lookup(ref,lib.PDFRawStream)).decode())
-        .toEqual(lib.decodePDFRawStream(old.context.lookup(ref,lib.PDFRawStream)).decode());
+      const actualStream = reopened.context.lookup(ref);
+      const originalStream = old.context.lookup(ref);
+      if (!(actualStream instanceof lib.PDFRawStream) || !(originalStream instanceof lib.PDFRawStream)) {
+        throw new Error('The original shared PDF stream is missing or no longer a raw stream: '+ref.toString());
+      }
+      expect(lib.decodePDFRawStream(actualStream).decode())
+        .toEqual(lib.decodePDFRawStream(originalStream).decode());
     }
     // The separate sibling invocation is unmodified, even after copy-on-write aliases.
     expect(result.filter(x=>x.y<400)).toEqual(original.filter(x=>x.y<400));
