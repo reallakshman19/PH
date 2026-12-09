@@ -322,7 +322,16 @@ function materializeShow(
 
   const operation = operations[placement.operationIndex];
   const record = physicalNativeTextSource(content, program, candidate);
-  if (!record) return { reason: 'The selected text show has no verified physical content range.' };
+  if (!record) {
+    const start = provenance.operator === "'" || provenance.operator === '"'
+      ? operation?.rawStart
+      : provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
+    const end = provenance.operatorRange.end;
+    const crossesStream = start !== undefined && start >= 0 && end > start &&
+      program.offsets.slice(1, -1).some(offset => start < offset && offset < end);
+    return { reason: crossesStream ? 'The selected text show spans multiple PDF content entries.'
+      : 'The selected text show has no verified physical content range.' };
+  }
   const { stream, offset } = record;
   const mapRange = (range: { start: number; end: number }) => ({
     start: range.start - offset,
