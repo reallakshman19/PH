@@ -7,7 +7,7 @@ import { parseImportedFont,fontHasUsableCharacter } from './localFontLibrary';
 import { loadArchivalFontAsset,type ArchivalFontAssetKey } from '../pdfa/assets/archivalFontBundle';
 import manifest from './assets/expanded/manifest.json';
 const sample:Record<string,string>={
-  IBMPlexSans:'AéΩ',IBMPlexSerif:'AéΩ',IBMPlexMono:'AéΩ',LiberationSans:'AéΩ',
+  IBMPlexSans:'AéΩ',IBMPlexSerif:'AéΩ',IBMPlexMono:'Aé',LiberationSans:'AéΩ',
   Carlito:'AéΩ',Caladea:'Aé',NotoSans:'AéΩ',NotoSerif:'AéΩ',
   NotoSansTamil:'தமிழ்',NotoSansDevanagari:'हिन्दी',NotoSansArabic:'عربي',
   NotoSansBengali:'বাংলা',NotoSansMath:'⨌⨂⟂',NotoSansSymbols2:'⎔🞄',
@@ -25,10 +25,17 @@ describe('actual bundled PDF font inventory',()=>{
       expect(info.format).toBe('TTF');
       expect(outline.postscriptName).toBeTruthy();
       // Full face metadata can use hyphens or omit "Regular".
-      expect(outline.familyName!.replace(/[\s-]/g,'').toLowerCase()).toBe(family.id.replace(/[\s-]/g,'').toLowerCase());
-      const styleName=outline.subfamilyName!.replace(/[\s-]/g,'').toLowerCase();
+      const normalize=(name:string)=>name.replace(/[\s-]/g,'').toLowerCase();
+      const familyName=normalize(outline.familyName!);
+      const familyId=normalize(family.id);
+      // Noto Serif uses legacy Windows style-specific family names while
+      // typographic name records retain the shared family. Its PostScript
+      // name identifies the physical style even if subfamily is "Regular".
+      expect([familyId,familyId+normalize(style)]).toContain(familyName);
+      const styleName=normalize(outline.postscriptName!+' '+outline.subfamilyName!);
       expect(styleName.includes('bold')).toBe(style.includes('Bold'));
       expect(styleName.includes('italic')||styleName.includes('oblique')).toBe(style.includes('Italic'));
+      if(family.id==='IBMPlexMono')expect(outline.hasGlyphForCodePoint('Ω'.codePointAt(0)!)).toBe(false);
       for(const c of Array.from(sample[family.id])){
         expect(outline.hasGlyphForCodePoint(c.codePointAt(0)!)).toBe(true);
         // Complex combining marks must be shaped later. Check coverage,
