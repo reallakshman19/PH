@@ -8,17 +8,16 @@
 | PR | #247 (draft, open) |
 | Branch | feat/native-pdf-source-identity |
 | Base | 1d85926d03baa124a48b5089774335f51ca4b338 |
-| HEAD | d76bddb44ae83ed3fe66cbc1bfa686223c099d0b (material head before report update) |
-| Stage | N02 / embedded rectangular page paint |
-| Last completed | Native rectangular fill catalog, page mutation and UI; 28/28 independent private-PDF operations |
+| HEAD | 848e5fc59ceca99284c3a02c8074ba1bc358d595 (material head before report update) |
+| Stage | N03-A / integrated application verification |
+| Last completed | 1532e44 exact-head source and compiled browser; N03-A regression fix and 20-cycle browser test authored |
 | Engineering | IN_PROGRESS |
-| Validation | 5210202: 17+377 focused tests passed; 83143b3: alternating selection passed, mixed-row Alt gesture failed and corrected. N02 source oracle 28/28 + 5/5 negative controls. Exact-head CI pending. |
-| Current limitation | Local network DNS unavailable; connector source access works |
-| Next action | Verify corrected exact-head CI and browser Save/Undo/reopen; then complete shared Form and glyph-range ownership. |
+| Validation | 1532e44: 424/424 focused tests, 24/24 compiled journeys. Full suite 5915 pass/1 fail/5 skip; diagnostic restored in e9350b4; its WP05 workflow passed. Latest 20-cycle CI pending. |
+| Current limitation | Local DNS unavailable and managed Chromium localhost navigation denied; private owner PDF application replay not executed. Offline compiled artifact downloaded and verified. |
+| Next action | Verify 848e5fc or successor native 75-test suite and 20 Move/Edit browser commits; complete native Form/glyph ownership and run private replay in authorized environment. |
 
 ### Handover in 60 seconds
-N01 page-native single-run and multi-run row ownership is integrated; focused 17/17 and general 377/377 confirmed at 5210202. The first browser attempt failed to open files; after the established file-chooser harness was used, the 50 alternating-selection case passed, but Alt-double-click on a selected row reopened the whole row because the frame intercepted the gesture. d76bddb forwards the alternative hit through the frame; exact-head rerun pending.
-N02 implemented embedded rectangular fill inventory by extending the existing raw paint/CTM/clip interpreter, sharing the existing decoded page cache with native text, and using the existing occurrence-local content-stream patch writer. Select workspace has a Page fills toggle, per-object selection, RGB recolor, PDF-point translation and removal. The writer changes original content; no synthetic /Annots entries or whiteouts. Uses existing APPLY_WORKING_COPY with explicit original page lineage, revision ownership and Undo history. Shared Form paint, arbitrary paths and unknown graphics states not yet implemented. The independent private source benchmark executed 28 operations on all four actual page-6 highlights; 28/28 plus five deliberate-error controls passed; all glyph traces, unrelated streams and out-of-footprint pixels preserved. Public generated PDF tests: 28 cases initially reached final annotation assertion and failed because source has an empty /Annots array; corrected to compare actual counts. Two negative-control tests passed. OCR workflow lint failure (synchronous state reset in effect) corrected. Browser Save/Undo/reopen test authored and wired to existing focused CI. Current exact-head acceptance remains pending, as does actual private PDF browser replay. Highest risk: working-copy transaction preserving all live overlay ownership; inspect real browser results. No merge. SELF_REVIEW, not independent IR.
+1532e44 passed 47 native tests + 377 general focused tests and 24 compiled browser journeys (50 repeated pointer selections, mixed-size row and Alt run, actual fill recolor/remove/Undo/Redo/Save/reopen, existing OCR/annotation tests). Full Frontend CI log recorded 5915 passed, one failed and five skipped, not all green. The failed assertion was a diagnostic regression for a text show crossing physical content entries. e9350b4 restores precise diagnostic with same source-ownership condition; WP05 focused and compiled browser jobs at e9350b4 succeeded, full replacement test added to focused suite in 848e5fc. Added public generated two-page PDF browser fixture executing ten native Move commits and ten native Edit commits, save/readback and reopening at every commit; tests authored, not yet proven. Offline compiled artifact was downloaded from action 48323986390 (artifact 16295200995) and its embedded SHA verified as 2c5dd7305e01261e41f5d038d0bf4ecc2d1a0f74. Private PDF SHA verified; managed Chromium refused localhost navigation before file opening (ERR_BLOCKED_BY_ADMINISTRATOR), so no owner-PDF application result; no policy bypass and no private upload. Both independent owner-PDF oracles reran successfully (28/28 vector edits, 5/5 controls; 976 text shows/12089 glyphs, 5/5 controls). Remaining: actual owner-PDF application replay, full exact-head CI, shared/nested Form occurrence and glyph-range ownership, mixed-style whole-row edits, six adapter reconciliation, large-page performance. No merge/deploy. Same-agent SELF_REVIEW.
 
 ## 1. Mission and engineering intent
 Use actual PDF operators, glyph ranges and form invocation ownership to make native content editing deterministic. Reuse parser, walker, font decoders, writers, copy-on-write, Canvas spatial geometry, command bus and undo. No matcher tolerance expansion, no OCR conversion, no new runtime qualification gates, no mock inputs, no private documents in GitHub, no merge/deployment without separate authorization. Warnings and editable correction remain distinct from native success.
@@ -29,15 +28,15 @@ Use actual PDF operators, glyph ranges and form invocation ownership to make nat
 | Historical PR reconciliation | P0 | VALIDATED | N00 | #77/83/86/88/89/91/99/103/114/115/172/173/174/190, #58/184/200 |
 | Source census | P0 | VALIDATED | N00 | Two independent PDF libraries; private original |
 | Native object identity | P0 | IN_PROGRESS | N01-C | Source-run and ordered row identity implemented, group Move proved on generated source PDF; Form/glyph subrange and original PDF UI pending |
-| UI/editor lifecycle | P0 | IMPLEMENTED | N01-C | 50 alternating selections and mixed-row browser tests authored; exact results pending |
-| Native vector workspace | P1 | IMPLEMENTED | N02 | Rectangular fill selection/recolor/move/remove wired; 28/28 owner source oracle; product browser pending |
-| Browser and saved-output verification | P0 | IN_PROGRESS | N01/N02 | 50 alternating selections passed at 83143b3; corrected Alt path and new fill Save/reopen pending |
+| UI/editor lifecycle | P0 | VALIDATED | N03-A | 50 alternating selections and Alt selection passed at 1532e44, private input not tested |
+| Native vector workspace | P1 | VALIDATED | N03-A | Supported generated rectangles verified in browser including Save/reopen; private source oracle 28/28; private UI pending |
+| Browser and saved-output verification | P0 | IN_PROGRESS | N03-A | 24/24 compiled journeys at 1532e44; 20 new real-PDF mutations authored, private UI not executed |
 
 ## 3. Engineering Item Register
 | ID | Type | Priority | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
 | ISS-001 | Defect | P0 | INVESTIGATING | Reverse text/geometry ownership ambiguity; mixed-size common baseline witness | Yes |
-| ISS-002 | Defect | P0 | INVESTIGATING | Reused inline state when target changes | Yes |
+| ISS-002 | Defect | P0 | VALIDATED | Reused inline state; alternating selections passed on generated PDF, original input unverified | Yes |
 | ISS-003 | Defect | P1 | IMPLEMENTED | Embedded page paint selectable in separate Page fills mode; source benchmark 28/28; browser pending | Yes |
 | RISK-001 | Risk | P0 | ACCEPTED | Existing six adapters still use reverse matching | Yes |
 | RISK-002 | Risk | P0 | ACCEPTED | A passing helper without integrated UI is not closure | Yes |
@@ -80,3 +79,10 @@ PR #247 created as draft. Actual source changes: nativeTextSourceCatalog.ts, typ
 - N02 test run c912ab8: 28 mutation cases reached final /Annots assertion; failure caused by empty PDFArray in fixture, not count of real annotations. Compare source and output annotation counts exactly instead of undefined. 19/47 tests passed (17 existing + two vector negative cases), all 28 reached final assertion. Corrected test at 57d4b7f. Full rerun pending. OCR workflow lint error from synchronous effect reset corrected 9b8c5b7. No OCR engine changes.
 - New Chromium test exercises recolor, remove, Undo/Redo, native Save and reopen, text extraction and annotation count. Pending execution result. RISK-005: working-copy full-document parse/save and ownership replay; large-doc timing unmeasured. RISK-006: fill recognition only for supported rectangular paths, complex fill/clip/Form remains deferred. ISS-004: selected frame Alt gesture interception fixed, verification pending. 
 - Next: N02 verification on exact head including owner PDF; N03 complete remaining source identities/6 adapters and 20 Move/Edit cycles. No merge/deploy.
+
+## Stage 6 — N03-A integrated application verification
+- Exact head 1532e446d97ce7abfb1437cb022abe9d0096c6aa, run 48321115520: source job 148363578768 47 + 377 tests; compiled job 148363578064 24/24 journeys, explicit NATIVE_TEXT_SOURCE_EXIT=0. 50 alternating selections and Alt run selection passed; embedded fills recolor/remove/Undo/Redo/Save/reopen passed on public generated PDFs.
+- ISS-005: full Frontend CI run 48321116078 job 148364646085: 5915 passed, 1 failed, 5 skipped. Existing quote-show cross-stream test expected specific diagnostic 'spans multiple PDF content entries'; new catalog generalized the reason. e9350b4 restores boundary-derived specific reason without changing write eligibility. Browser shards 2/3/4 passed; shard 1 cancelled; wrapper failed. Added 28-test full replacement file to focused CI for direct confirmation. No claim of all-green full suite.
+- DEC-006: build-only artifact from existing WP05 compiled workflow enables local private replay; no private PDF uploaded and no new release/runtime gate. Downloaded exact 2c5dd73 compiled artifact 16295200995; checked BUILD_REVISION.txt. Private browser navigation blocked by managed Chromium policy before document opening. RISK-007: cannot verify actual owner PDF UI in current runtime. Keep evidence separate. D: not available; local Chromium attempted; no policy changes. Owner source oracles re-executed 28/28 plus 5/5 vector controls; 976 shows/12089 glyphs plus 5/5 text controls.
+- 20-commit browser test added at fa60194: 10 actual Move and 10 Edit transactions on public generated two-page PDF; per-commit Save, independent PDF.js text positions, pdf-lib second-page decoded bytes, and re-open through file chooser. Workflow 848e5fc wires it and full replacement test into existing focused workflow. New tests are authored, not yet verified. 
+- Next: exact-head CI and diagnose remaining failures; authorized private browser replay using downloaded build; then N03-B Form/glyph ownership. No merge. 
