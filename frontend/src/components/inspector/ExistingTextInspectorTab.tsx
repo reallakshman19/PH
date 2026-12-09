@@ -1,3 +1,4 @@
+import { readNativeSelectionSpans } from '@/components/workspace/nativeTextSelection';
 import React from 'react';
 import {
   AlertTriangle,
@@ -205,15 +206,20 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
               },
               items,
             );
-          setInspection({
-            status: 'ready',
-            spans: next.spans,
-          });
+          const nativeSpans = await readNativeSelectionSpans(workingBytes, {
+            revisionId: documentKey, pageId: pageNode.pageId, pageIndex,
+          }).catch(() => []);
+          if (controller.signal.aborted) return;
+          // Native runs are independently selectable even if two shows have
+          // identical text and geometry. Display rows remain available for
+          // legacy paragraph/Form workflows during the migration.
+          const spans = [...nativeSpans, ...next.spans];
+          setInspection({ status: 'ready', spans });
           setSelectedSpanId(
             (current) => {
               if (
                 current
-                && next.spans.some(
+                && spans.some(
                   (span) =>
                     span.id
                     === current,
@@ -222,12 +228,12 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
                 return current;
               }
               return (
-                next.spans.find(
+                spans.find(
                   (span) =>
                     span.editability
                     === 'native-replacement-candidate',
                 )?.id
-                ?? next.spans[0]
+                ?? spans[0]
                   ?.id
                 ?? null
               );
@@ -288,9 +294,9 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
     ) {
       return null;
     }
-    return inspection.spans.find(
-      (span) => span.sourceIndex === existingTextSelection.sourceIndex,
-    )?.id ?? null;
+    return inspection.spans.find(span => existingTextSelection.nativeSpan
+      ? span.id === existingTextSelection.nativeSpan.id
+      : !span.nativeSource && span.sourceIndex === existingTextSelection.sourceIndex)?.id ?? null;
   }, [documentKey, existingTextSelection, inspection.spans, pageNode]);
 
   const [prevDirectSelectionId, setPrevDirectSelectionId] = React.useState<string | null>(directSelectionId);
@@ -561,6 +567,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
                           nextSpan.pageId,
                         sourceIndex:
                           nextSpan.sourceIndex,
+                        ...(nextSpan.nativeSource ? { nativeSpan: nextSpan } : {}),
                       }
                     : null,
                 );
@@ -580,6 +587,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
                     {classificationLabel(
                       span,
                     )}
+                    {span.nativeSource ? ` · source #${span.nativeSource.operatorIndex}` : ' · displayed row'}
                   </option>
                 ),
               )}
@@ -812,7 +820,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
       )}
 
       {selectedSpan && workingBytes && (
-        <ExistingTextRegionReflowPanel key={selectedSpan.id} span={selectedSpan} pageSpans={inspection.spans}
+        <ExistingTextRegionReflowPanel key={selectedSpan.id} span={selectedSpan} pageSpans={inspection.spans.filter(span => Boolean(span.nativeSource) === Boolean(selectedSpan.nativeSource))}
           pdfBytes={workingBytes} draft={replacementText} disabled={replacing} />
       )}
 
