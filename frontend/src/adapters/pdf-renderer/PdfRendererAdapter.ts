@@ -56,6 +56,7 @@ export interface ThumbnailRenderResource {
 }
 
 export interface TextLayerItem {
+  nativeSpan?: import('@/core/existing-text/types').ExistingTextSpan;
   id: string;
   sourceIndex?: number;
   text: string;
