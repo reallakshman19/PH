@@ -32,21 +32,44 @@ export function sceneIntersects(a: SceneRect, b: SceneRect): boolean {
     a.y <= b.y + b.height && a.y + a.height >= b.y;
 }
 
-export function buildSourceScene(input: SourceSceneInput): SourceScene {
-  const { pageNumber, width, height, operatorList, viewportTransform } = input;
-  const r = input.region ?? { x: 0, y: 0, width, height };
-  const x = Math.max(0, r.x), y = Math.max(0, r.y);
-  const region = { x, y, width: Math.min(width, r.x + r.width) - x, height: Math.min(height, r.y + r.height) - y };
-  if (![x, y, region.width, region.height].every(Number.isFinite) || region.width <= 0 || region.height <= 0) {
+function sceneRegion(width:number,height:number,selection?:SceneRect):SceneRect {
+  const r=selection??{x:0,y:0,width,height};
+  const x=Math.max(0,r.x),y=Math.max(0,r.y);
+  const region={x,y,width:Math.min(width,r.x+r.width)-x,height:Math.min(height,r.y+r.height)-y};
+  if(![x,y,region.width,region.height].every(Number.isFinite)||region.width<=0||region.height<=0){
     throw new Error('The selected region is outside the PDF page.');
   }
+  return region;
+}
+
+/** Crop already interpreted page paths, without reparsing PDF operators.
+ * Source identities and path objects are preserved for cross-tool reuse. */
+export function projectSourceScene(source:SourceScene,selection?:SceneRect,regionPolicy?:'contained'):SourceScene {
+  const region=sceneRegion(source.width,source.height,selection);
+  const paths:SourceScenePath[]=[];
+  let outside=source.outside,crossing=0;
+  for(const path of source.paths){
+    const {bounds}=path;
+    if(!sceneIntersects(region,bounds)){outside++;continue;}
+    if(regionPolicy==='contained'&&!(bounds.x>=region.x&&bounds.y>=region.y&&bounds.x+bounds.width<=region.x+region.width&&bounds.y+bounds.height<=region.y+region.height)){crossing++;continue;}
+    paths.push(path);
+  }
+  return {...source,region,paths,outside,...(regionPolicy==='contained'?{crossing}:{}),
+    layers:[...new Set(paths.flatMap(p=>p.layerName?[p.layerName]:[]))].sort()};
+}
+
+export function buildSourceScene(input: SourceSceneInput): SourceScene {
+  const { pageNumber, width, height, operatorList, viewportTransform } = input;
+  // Validate the requested crop before interpreting operators; whole-page
+  // evidence is the common basis for every valid region projection.
+  sceneRegion(width,height,input.region);
+  const region=sceneRegion(width,height);
   const result = extractVectorsFromOperatorList(operatorList, {
     pageNumber, pageWidth: width, pageHeight: height, viewportTransform,
     extractOptions: { pathsOnly: true },
   });
   const paths: SourceScenePath[] = [];
   let outside = 0;
-  let crossing = 0;
   for (const path of result.geometry.paths) {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     const include = (p: { x: number; y: number }) => {
@@ -63,16 +86,13 @@ export function buildSourceScene(input: SourceSceneInput): SourceScene {
     const pad = Math.max(.5, path.strokeWidth * 2);
     const bounds = { x: x1-pad, y: y1-pad, width: x2-x1+2*pad, height: y2-y1+2*pad };
     if (!sceneIntersects(region, bounds)) { outside++; continue; }
-    if (input.regionPolicy === 'contained' && !(bounds.x >= region.x && bounds.y >= region.y
-      && bounds.x + bounds.width <= region.x + region.width && bounds.y + bounds.height <= region.y + region.height)) {
-      crossing++; continue;
-    }
     paths.push({ ...path, bounds });
   }
   let clipOps = 0;
   for (const fn of operatorList.fnArray) {
     if (fn === operatorList.ops.clip || fn === operatorList.ops.eoClip) clipOps++;
   }
-  return { pageNumber, width, height, region, paths, outside, ...(input.regionPolicy === 'contained' ? {crossing} : {}), imageOps: result.imageXObjectCount,
-    clipOps, layers: [...new Set(paths.flatMap(p => p.layerName ? [p.layerName] : []))].sort() };
+  const full:SourceScene={pageNumber,width,height,region,paths,outside,imageOps:result.imageXObjectCount,
+    clipOps,layers:[...new Set(paths.flatMap(p=>p.layerName?[p.layerName]:[]))].sort()};
+  return input.region||input.regionPolicy?projectSourceScene(full,input.region,input.regionPolicy):full;
 }

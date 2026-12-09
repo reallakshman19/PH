@@ -4,6 +4,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { OPS } from 'pdfjs-dist';
 import { readNativePageOperators, nativePageImagePaint } from './nativePageOperators';
 import { readNativeSourceScene } from './nativeSourceScene';
+import { clearNativeEvidenceCache, getNativeEvidenceBudget, getNativeEvidenceDiagnostics, setNativeEvidenceBudget } from './nativeEvidenceCache';
 import { nativeTableFromScene } from '../ocr/nativeTableFromGeometry';
 import { importOcrTable } from '../ocr/ocrTableImport';
 import { nativeRulingSegments } from '../ocr/tables/nativeRulingProjection';
@@ -54,6 +55,8 @@ describe('real PDF common native paint evidence',()=>{
       const viewport=page.getViewport({scale:1}),transform=viewport.transform as unknown as OcrAffineTransform;
       const [a,b]=await Promise.all([readNativeSourceScene(page,tableRegion,undefined,signal),readNativeSourceScene(page,tableRegion,undefined,signal)]);
       expect(a).toBe(b);
+      const full=await readNativeSourceScene(page,undefined,undefined,signal);
+      expect(a.paths.every(path=>full.paths.includes(path))).toBe(true);
       expect(a.paths.filter(path=>path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')).toHaveLength(3);
       expect(a.paths.filter(path=>path.subpaths.length===3)).toHaveLength(2);
       expect(nativeRulingSegments(a.paths,a.region)).toHaveLength(6);
@@ -65,6 +68,27 @@ describe('real PDF common native paint evidence',()=>{
       // Original CAD paths remain filled geometry rather than rewritten strokes.
       expect(a.paths.filter(path=>path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')).toHaveLength(3);
     }finally{await doc.destroy();}
+  });
+  it('evicts optional retained text and scenes under a shared budget without stopping analysis',async()=>{
+    const before=getNativeEvidenceBudget(),doc=await open();
+    try{
+      clearNativeEvidenceCache();
+      setNativeEvidenceBudget({...before,maxEntries:1});
+      const page=await doc.getPage(1),signal=new AbortController().signal;
+      const a=await readNativeSourceScene(page,undefined,undefined,signal);
+      expect(getNativeEvidenceDiagnostics().entries).toBe(1);
+      const {readNativePageTextContent}=await import('./nativePageTextContent');
+      await readNativePageTextContent(page,'normalized',()=>page.getTextContent(),signal,'real text');
+      expect(getNativeEvidenceDiagnostics().entries).toBe(1);
+      const b=await readNativeSourceScene(page,undefined,undefined,signal);
+      expect(b).not.toBe(a);
+      expect(b.paths).toEqual(a.paths);
+      setNativeEvidenceBudget({...before,maxEntries:0});
+      expect(getNativeEvidenceDiagnostics().entries).toBe(0);
+      const c=await readNativeSourceScene(page,undefined,undefined,signal);
+      expect(c.paths).toEqual(a.paths);
+      expect(getNativeEvidenceDiagnostics().entries).toBe(0);
+    }finally{setNativeEvidenceBudget(before);clearNativeEvidenceCache();await doc.destroy();}
   });
   it('does not interpret nested or intersecting fill contours as independent rules',async()=>{
     const pdf=await PDFDocument.create(),sheet=pdf.addPage([200,160]);
