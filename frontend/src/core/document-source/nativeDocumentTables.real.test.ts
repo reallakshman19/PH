@@ -1,0 +1,69 @@
+import { describe,expect,it } from 'vitest';
+import { PDFDocument,StandardFonts,rgb } from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import JSZip from 'jszip';
+import { readNativeDocumentTables } from './nativeDocumentTables';
+import { importOcrTable } from '../ocr/ocrTableImport';
+import { createReviewedOcrTableWriterElement } from '../ocr/ocrWriterInsertion';
+import { createOcrRegion } from '../ocr/ocrRegionModel';
+import { tableRowsForCsv,formatTableCsv } from '../writer-v2/table-pro/tableCsv';
+import { tableDataToHtml,tableDataToTsv } from '../select-box-copy/tableReconstruction';
+import { exportWriterDocx } from '../writer-v2/export/writerDocxExporter';
+import { partitionRuledComponents } from '../../../packages/table-pro/src/ruledComponents.js';
+
+async function sourcePdf(){
+ const pdf=await PDFDocument.create(),page=pdf.addPage([500,600]),font=await pdf.embedFont(StandardFonts.Helvetica);
+ const expected=[[['Case','Value'],['A','-1722'],['B','001']],[['Pressure','Unit'],['-85.114','kPa'],['Blank','']]];
+ for(const [i,rows] of expected.entries()){
+  const y=390-i*280;
+  for(const x of [70,220,370])page.drawRectangle({x:x-.2,y,width:.4,height:150,borderWidth:0,color:rgb(0,0,0)});
+  for(const b of [0,50,100,150])page.drawRectangle({x:70,y:y+b-.2,width:300,height:.4,borderWidth:0,color:rgb(0,0,0)});
+  for(const [r,row] of rows.entries())for(const [c,value] of row.entries())if(value)page.drawText(value,{x:82+c*150,y:y+120-r*50,size:12,font});
+ }
+ page.drawText('OUTSIDE TABLE',{x:100,y:340,size:10,font});
+ return {doc:await getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise,expected};
+}
+const signal=()=>new AbortController().signal;
+describe('shared disconnected native table query on real PDFs',()=>{
+ it('returns two complete entities with stable cell identity independent of selection',async()=>{
+  const {doc,expected}=await sourcePdf();
+  try{
+   const page=await doc.getPage(1),whole={x:0,y:0,width:500,height:600};
+   const both=await readNativeDocumentTables(page,whole,signal());
+   expect(both).toHaveLength(2);
+   expect(both.map(t=>importOcrTable(t).data.rows.map(r=>r.cells.map(c=>c.text)))).toEqual(expected);
+   const first=await readNativeDocumentTables(page,{x:65,y:385,width:310,height:160},signal());
+   expect(first).toHaveLength(1);
+   expect(first[0]).toBe(both[0]);
+   expect(first[0].rows.map(r=>r.cells.map(c=>c.id))).toEqual(both[0].rows.map(r=>r.cells.map(c=>c.id)));
+   expect(await readNativeDocumentTables(page,{x:100,y:400,width:200,height:100},signal())).toHaveLength(0);
+   const ids=both.flatMap(t=>t.rows.flatMap(r=>r.cells.flatMap(c=>c.sourceRunIds??[])));
+   expect(new Set(ids).size).toBe(ids.length);
+  }finally{await doc.destroy();}
+ });
+ it('retains signed values, leading zeros, and blank cells through existing Writer CSV and DOCX',async()=>{
+  const {doc,expected}=await sourcePdf();
+  try{
+   const page=await doc.getPage(1),tables=await readNativeDocumentTables(page,{x:0,y:0,width:500,height:600},signal());
+   expect(tables).toHaveLength(2);
+   for(const [i,t] of tables.entries()){
+    const data=importOcrTable(t).data;
+    expect(tableRowsForCsv(data)).toEqual(expected[i]);
+    expect(formatTableCsv(tableRowsForCsv(data))).toBe(expected[i].map(row=>row.map(v=>'"'+v+'"').join(',')).join('\r\n')+'\r\n');
+    expect(tableDataToTsv(data)).toBe(expected[i].map(row=>row.join('\t')).join('\n'));
+    expect(tableDataToHtml(data)).toContain('<td>'+expected[i][1][1]+'</td>');
+    const region=createOcrRegion({id:t.id,documentFingerprint:'real-pdf-test',pageIndex:0,bbox:{x:70,y:110,width:300,height:150},mode:'table',geometryProvenance:'pdf-user-space-v2'});
+    const element=createReviewedOcrTableWriterElement({documentFingerprint:'real-pdf-test',region,tableData:data});
+    const out=await exportWriterDocx({elements:[element]});
+    expect(out.fatal).toBe(false);
+    const xml=await (await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+    expect(xml.match(/<w:tr(?:\s|>)/g)).toHaveLength(expected[i].length);
+    for(const value of expected[i].flat().filter(Boolean))expect(xml).toContain('>'+value+'</w:t>');
+   }
+  }finally{await doc.destroy();}
+ });
+ it('does not treat separate non-grid marks as a table',()=>{
+  const lines=[{x1:0,y1:0,x2:100,y2:0},{x1:0,y1:20,x2:100,y2:20},{x1:120,y1:0,x2:120,y2:40}];
+  expect(partitionRuledComponents(lines,.5)).toEqual([]);
+ });
+});

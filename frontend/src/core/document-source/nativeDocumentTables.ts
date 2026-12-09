@@ -1,5 +1,7 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
 import type { PdfRect,OcrTableBlock } from '../ocr/types';
+import { getCachedNativeEvidence,rememberNativeEvidence } from './nativeEvidenceCache';
+import { readNativePageResource } from './nativePageRead';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readNativePageOperators,nativePageImagePaint } from './nativePageOperators';
 import { classifyNativeTextPaint } from './nativeTextVisibility';
@@ -14,15 +16,31 @@ import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from 
 export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRect,signal:AbortSignal):Promise<OcrTableBlock[]>{
  const transform=extractScaleOneViewportTransform(page.getViewport({scale:1}));
  if(!transform)return [];
- const [text,operators]=await Promise.all([
-  readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read table text'),
-  readNativePageOperators(page,'no-annotations',signal),
- ]);
- const paint=classifyNativeTextPaint(operators);
- if(nativePageImagePaint(operators.fnArray).hasRasterImage||paint==='unsupported')return [];
- const words=nativeTableRuns(text.items,page.pageNumber-1);
- if(!words.length)return [];
- const scene=await readNativeSourceScene(page,undefined,undefined,signal,{page,policy:'no-annotations',operators});
- const tables=nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1,selection:projectRectWithAffineTransform(selection,transform)});
- return paint==='clipped'?tables.map(table=>({...table,verificationStatus:'draft' as const})):tables;
+ const key='native-tables:'+JSON.stringify(transform);
+ const bounds=projectRectWithAffineTransform(selection,transform);
+ const cached=getCachedNativeEvidence<OcrTableBlock[]>(page,key);
+ const tables=cached??await readNativePageResource(page,key,async()=>{
+  const [text,operators]=await Promise.all([
+   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),undefined,'read table text'),
+   readNativePageOperators(page,'no-annotations'),
+  ]);
+  const paint=classifyNativeTextPaint(operators);
+  if(nativePageImagePaint(operators.fnArray).hasRasterImage||paint==='unsupported')return [];
+  const words=nativeTableRuns(text.items,page.pageNumber-1);
+  if(!words.length)return [];
+  // This shared recognition has no individual caller's cancellation token.
+  // Its scene acquisition is scoped to the source page, not a UI selection.
+  const work=new AbortController();
+  const scene=await readNativeSourceScene(page,undefined,undefined,work.signal,{page,policy:'no-annotations',operators});
+  const found=nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1});
+  const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const})):found;
+  const cells=result.flatMap(table=>table.rows.flatMap(row=>row.cells));
+  const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);
+  if(!page.destroyed)rememberNativeEvidence(page,key,result,{items:cells.length,chars,estimatedBytes:cells.length*256+chars*2});
+  return result;
+ },signal);
+ signal.throwIfAborted();
+ const tol=Math.max(.25,Math.min(2,Math.min(page.getViewport({scale:1}).width,page.getViewport({scale:1}).height)*.003));
+ return tables.filter(table=>{const r=table.bbox;return r&&r.x>=bounds.x-tol&&r.y>=bounds.y-tol
+   &&r.x+r.width<=bounds.x+bounds.width+tol&&r.y+r.height<=bounds.y+bounds.height+tol;});
 }
