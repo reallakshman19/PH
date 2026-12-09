@@ -1893,6 +1893,7 @@ export const DocumentWorkspace: React.FC = () => {
           tabIndex={0}
           onPointerDownCapture={viewport.onScrollGesture}
           onWheelCapture={viewport.onScrollGesture}
+          onScroll={viewport.onHostScroll}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
