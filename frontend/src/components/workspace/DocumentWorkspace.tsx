@@ -9,7 +9,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useMockPdf } from '@/hooks/useMockPdf';
 
 import { PdfRendererAdapter, type PdfDocumentLease, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
-import { useNativeTextHitItems, pickNativeTextHit } from './nativeTextSelection';
+import { useNativeTextHitItems, pickNativeTextHit, primaryNativeHitItems } from './nativeTextSelection';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
@@ -2367,10 +2367,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const nativePreviews = useNativeAppearancePreviews(doc, pageAnnotations);
   const nativeTextItems = useNativeTextHitItems(doc, workingBytes, resolvedDocumentKey, existingTextPageId,
     pageNumber, scale, isSelectTool && !isPlaceholderActive && !isRapidScrolling);
-  const editingTextItems: readonly TextLayerItem[] = isSelectTool ? [...nativeTextItems, ...textItems] : textItems;
-  const selectionTarget = (item: TextLayerItem, event: { clientX: number; clientY: number }): TextLayerItem => {
+  const editingTextItems: readonly TextLayerItem[] = isSelectTool ? [...primaryNativeHitItems(nativeTextItems, selectedNativeSpan?.id), ...textItems] : textItems;
+  const selectionTarget = (item: TextLayerItem, event: { clientX: number; clientY: number; altKey?: boolean }): TextLayerItem => {
     const rect = pageRef.current?.getBoundingClientRect();
-    return rect ? pickNativeTextHit(nativeTextItems, event.clientX - rect.left, event.clientY - rect.top) ?? item : item;
+    return rect ? pickNativeTextHit(nativeTextItems, event.clientX - rect.left, event.clientY - rect.top, event.altKey) ?? item : item;
   };
   const isSelectedTextItem = (item: TextLayerItem) => selectedNativeSpan
     ? item.nativeSpan?.id === selectedNativeSpan.id
@@ -3853,6 +3853,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             key={item.id}
             data-text-item={item.nativeSpan ? undefined : "true"}
             data-existing-text-native-id={item.nativeSpan?.id}
+            data-existing-text-native-members={item.nativeSpan?.nativeRow?.length}
+            title={item.nativeSpan?.nativeRow ? 'Native text row · Alt + double-click for individual run' : undefined}
             data-existing-text-source-index={
               item.nativeSpan ? undefined : item.sourceIndex
             }
