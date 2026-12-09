@@ -115,6 +115,27 @@ describe('document font donor recovery',()=>{
     });
   }
 
+  it('reuses an exact donor alias instead of failing after 64 prior font edits',async()=>{
+    const loaded=await inspect();
+    const key=lib.PDFName.of;
+    const resources=fontResources(loaded.doc,0);
+    const existingSource=resources.get(key(loaded.resource))!;
+    const donorResources=fontResources(loaded.doc,1);
+    const donor=donorResources.entries().find(([,ref])=>ref.toString()===donorRef)?.[1];
+    if(!donor)throw Error('Missing donor resource');
+    for(let i=1;i<=70;i++)resources.set(key('PDFHubEdit'+i),existingSource);
+    resources.set(key('ExistingDonor'),donor);
+    const bytes=await loaded.doc.save();
+    const before=await inspect(bytes);
+    const span=buildExistingTextSpan(context,before.items[0]);
+    const cap=await evaluateExistingTextUiCapability({pdfBytes:bytes,currentRevisionId:context.revisionId,span,replacementText:'ABCΩ'});
+    if(cap.status!=='native')throw Error(JSON.stringify(cap));
+    const result=await replaceSimpleExistingTextTj({pdfBytes:bytes,currentRevisionId:context.revisionId,span,intent:cap.intent,provenance:cap.provenance});
+    const after=await inspect(result.pdfBytes);
+    expect(fontResources(after.doc,0).keys().length).toBe(fontResources(before.doc,0).keys().length);
+    expect(after.items.filter(i=>Math.abs(i.transform[5]-before.items[0].transform[5])<0.01).map(i=>i.fontName)).toContain('ExistingDonor');
+  });
+
   it('retains approximate fallback when no matching donor covers an ordinary printable glyph',async()=>{
     const sample=await fixture({partial:true});
     const {items}=await inspect(sample.bytes);
