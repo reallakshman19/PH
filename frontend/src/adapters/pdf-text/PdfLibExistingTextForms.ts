@@ -157,6 +157,8 @@ export function planExistingFormTextEdit(
   document: PDFDocument, lib: Lib, root: ExistingTextContentStreamReadResult,
   span: ExistingTextSpan, intent: ExistingTextEditIntent, signal?: AbortSignal,
 ): Resolution {
+  // An explicitly selected page-stream show is not an inferred Form occurrence.
+  if (span.nativeSource) return { kind: 'none' };
   const rootProgram = getExistingTextPageProgram(root);
   if (!rootProgram?.invocations.length) return { kind: 'none' };
   const page = document.getPage(root.pageIndex);
