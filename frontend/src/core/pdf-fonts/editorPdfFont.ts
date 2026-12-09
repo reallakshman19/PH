@@ -1,6 +1,6 @@
 import type { Font } from '@pdf-lib/fontkit';
 import { FREE_TEXT_FONTS, isEmbeddedEditorFont, type FreeTextFace } from '../annotations/freeTextTypography';
-import { BUNDLED_PDF_FAMILIES, bundledFontStyle, embedBundledPdfFace } from './bundledFontCatalog';
+import { BUNDLED_PDF_FAMILIES, bundledFontStyle, embedBundledPdfFace, editorFontFeatures } from './bundledFontCatalog';
 export { editorFontFeatures } from './bundledFontCatalog';
 
 type PDFDocument = import('pdf-lib').PDFDocument;
