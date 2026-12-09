@@ -1,4 +1,6 @@
 import { freeTextFace, isEmbeddedEditorFont } from '@/core/annotations/freeTextTypography';
+import { bundledFontStyle, findBundledRecoveryFace } from '@/core/pdf-fonts/bundledFontCatalog';
+import { getPreferredBundledFont } from '@/core/pdf-fonts/localFontLibrary';
 import { embedEditorPdfFont } from '@/core/pdf-fonts/editorPdfFont';
 import { standardFontForBaseFont } from './PdfLibExistingTextFont';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -25,17 +27,20 @@ export async function embedExistingTextLayoutFont(document: Doc, lib: Lib, baseF
 }
 
 /** Shared bundled-font lookup. Check its actual outline coverage, not labels. */
-export async function findBundledTextFont(document: Doc, baseFont: string, characters: readonly string[], family?: string) {
+export async function findBundledTextFont(document: Doc, baseFont: string, characters: readonly string[], family?: string, sourceFamily?: string) {
   const face = freeTextFace(family ?? baseFont.replace(/-(?:BoldOblique|BoldItalic|Bold|Oblique|Italic)$/, ''));
-  const bold = baseFont.includes('Bold'), italic = /Italic|Oblique/.test(baseFont);
-  const preferred = face === 'mono' || face === 'plexMono' ? 'plexMono' : face === 'serif' || face === 'plexSerif' ? 'plexSerif' : 'plexSans';
-  for (const candidate of new Set([preferred, 'plexSans', 'plexSerif', 'plexMono'] as const)) {
-    try {
-      const { font, outline } = await embedEditorPdfFont(document, candidate, bold, italic);
-      if (outline && characters.every(c => outline.hasGlyphForCodePoint(c.codePointAt(0)!))) return { font, outline };
-    } catch { /* try the next bundled face */ }
+  const bold=baseFont.includes('Bold'), italic=/Italic|Oblique/.test(baseFont);
+  const category=face==='mono'||face==='plexMono'?'mono':face==='serif'||face==='plexSerif'?'serif':'sans';
+  const explicit=family&&isEmbeddedEditorFont(face);
+  if(explicit){
+    try{
+      const existing=await embedEditorPdfFont(document,face,bold,italic);
+      if(existing.outline&&characters.every(c=>existing.outline!.hasGlyphForCodePoint(c.codePointAt(0)!)))
+        return {...existing,outline:existing.outline, family:undefined,style:bundledFontStyle(bold,italic)};
+    }catch{/* use the shared resolver */}
   }
-  return undefined;
+  return findBundledRecoveryFace(document,sourceFamily??family??baseFont,category,
+    bundledFontStyle(bold,italic),characters,await getPreferredBundledFont());
 }
 
 export function formatSourceTextFill(paint: import('@/core/existing-text/pageSpaceTextWalker').ExistingTextFillPaint | null | undefined, lib: Lib): string {
