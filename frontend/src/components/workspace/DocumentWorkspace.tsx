@@ -1,3 +1,4 @@
+import { NativePageFillOverlay } from './NativePageFillOverlay';
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
 import { pdfEnggLabels, useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
@@ -4027,6 +4028,11 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             />
           )}
       </div>
+
+      <NativePageFillOverlay doc={doc} bytes={workingBytes} revisionId={resolvedDocumentKey}
+        pageId={existingTextPageId} pageNumber={pageNumber} scale={scale}
+        enabled={isSelectTool && viewportReady && !isPlaceholderActive && !isRapidScrolling && !guidedSelecting && !guidedReviewing}
+        onSelect={() => { setInlineEditingTarget(null); onDeselectExistingText?.(); onClearSelection(); clearTextSelectionDraft(); }} />
 
       {textSelectionDraft && (
         <>
