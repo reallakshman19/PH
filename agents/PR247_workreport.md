@@ -8,13 +8,13 @@
 | PR | #247 (draft, open) |
 | Branch | feat/native-pdf-source-identity |
 | Base | 1d85926d03baa124a48b5089774335f51ca4b338 |
-| HEAD | 5dd48a2cf60aeb3745bbb77eba331cf912803cfc (observed material head before this report update) |
-| Stage | N03-B1 shared/nested Form ownership |
+| HEAD | efd7ef5671810f5fd585b4579ed33968680f6ef7 (pre-correction) |
+| Stage | N03-B2-R CI compile correction |
 | Last completed | F03-A: 718 focused passed; both expanded symbol browser cases passed; four local-import journeys unresolved |
 | Engineering | IN_PROGRESS |
 | Validation | F03-B 718 focused passed on both requested heads; 14/26 native browser failures; full Frontend incomplete/failed; latest Form head pending. |
 | Current limitation | Local DNS unavailable and managed Chromium localhost navigation denied; private owner PDF application replay not executed. Offline compiled artifact downloaded and verified. |
-| Next action | Exact-head CI and independent source-first review of N03-B1 Form slice; then glyph ranges and common transaction planner. |
+| Next action | Correct unsupported PDFRawStream lookup overload and verify Pages/WP05 exact-head CI. |
 
 ### Handover in 60 seconds
 Owner approved architecture-first continuation and OnBoard IR after a logical coding checkpoint. Current slice: reuse Form traversal and copy-on-write writer for source-bound nested Form selection and editing; no font expansion. Glyph subranges and six-adapter migration remain separate. CI and private UI evidence not assumed. 
@@ -171,3 +171,6 @@ Material candidate f6773b0b5cd11447c6e70834595f9471f67dbf88. Draft, no merge. Se
 
 ## Stage 12 — Owner-directed integration and valid-failure reconciliation
 Owner requested the N03 merge sequence and explicitly directed that only valid failures be fixed. Pinned head 8687b5b1ba7587b0df8529e51617032f27090736. Existing remote results: 4/6 workflows successful; 14 WP05 native browser failures, 6 shard-1 failures, 1 portable assertion failure (6187 passed, 5 skipped). Do not suppress meaningful saved-output, UI or engineering tests. Two symbol-font dev-server failures count Vite ?import&url module metadata as actual font fetches; compiled WP05 counterparts pass. Retain actual lazy binary and save checks, correct the request classification. Writer Greek warning wording requires semantic assertion plus physical font and text readback. Four imported-font fifth-edit failures and five Writer disabled controls remain valid until disproven; five native selection timeouts and four Pan/reflow failures require first-divergence review. Local cumulative implementation/evidence: https://drive.google.com/file/d/1xxwkssCsmoUXIlhD0WQYtS5p9mg0vEI-/view. Integration source, exact-head application build, independent review, and production verification remain outstanding. No merge before candidate is integrated.
+
+## Stage 13 — Native glyph regression compile correction
+- ISS-031: Pages run 48367540891 job 148530469785 reports TS2769 at nativeGlyphMutation.integration.test.ts:57–58, failing tsc before Vite. Same test blob confirmed at current PR head and failed run head. Replace unsupported typed PDFContext.lookup overload with untyped lookup and explicit instanceof PDFRawStream narrowing; preserve decoded-byte comparison and all five existing integration cases. Test-only correction; no suppression, casts or production changes. Validate real raw-stream lookup, missing/wrong object refusal, byte comparison and complete build. Existing Stage 12 engineering risks remain open.
