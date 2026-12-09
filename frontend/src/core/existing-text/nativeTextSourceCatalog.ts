@@ -19,6 +19,18 @@ export interface NativeTextSourceIdentity {
   operatorEnd: number;
 }
 
+const precedingOperations = new WeakMap<PageProgram, Map<number, number>>();
+
+function countPrecedingOperations(program: PageProgram, offset: number): number {
+  let counts = precedingOperations.get(program);
+  if (!counts) { counts = new Map(); precedingOperations.set(program, counts); }
+  const known = counts.get(offset);
+  if (known !== undefined) return known;
+  const count = program.operations.filter(op => (op.rawEnd ?? 0) <= offset).length;
+  counts.set(offset, count);
+  return count;
+}
+
 export interface NativeTextSourceRecord {
   candidate: ExistingTextPageSpaceCandidate;
   stream: ExistingTextContentStreamReadResult['streams'][number];
@@ -53,19 +65,31 @@ export function physicalNativeTextSource(
   return {
     candidate, stream: content.streams[index], offset,
     operatorIndex: placement.operationIndex + 1 -
-      program.operations.filter(op => (op.rawEnd ?? 0) <= offset).length,
+      countPrecedingOperations(program, offset),
     operatorStart: source.operatorRange.start - offset,
     operatorEnd: source.operatorRange.end - offset,
     start: start - offset, end: end - offset,
   };
 }
 
-function sameOwner(record: NativeTextSourceRecord, source: NativeTextSourceIdentity): boolean {
-  return record.stream.streamIndex === source.streamIndex &&
-    record.stream.streamRef === source.streamRef &&
-    record.operatorIndex === source.operatorIndex &&
-    record.operatorStart === source.operatorStart &&
-    record.operatorEnd === source.operatorEnd;
+function ownerKey(source: Pick<NativeTextSourceIdentity, 'streamIndex' | 'streamRef' | 'operatorIndex' | 'operatorStart' | 'operatorEnd'>): string {
+  return JSON.stringify([source.streamIndex, source.streamRef, source.operatorIndex, source.operatorStart, source.operatorEnd]);
+}
+
+const catalogs = new WeakMap<ExistingTextContentStreamReadResult, Map<string, NativeTextSourceRecord | null>>();
+
+function sourceCatalog(content: ExistingTextContentStreamReadResult, program: PageProgram) {
+  let catalog = catalogs.get(content);
+  if (catalog) return catalog;
+  catalog = new Map();
+  for (const candidate of program.shows) {
+    const record = physicalNativeTextSource(content, program, candidate);
+    if (!record) continue;
+    const key = ownerKey({ ...record, streamIndex: record.stream.streamIndex, streamRef: record.stream.streamRef });
+    catalog.set(key, catalog.has(key) ? null : record);
+  }
+  catalogs.set(content, catalog);
+  return catalog;
 }
 
 export function nativeTextSourceKey(source: NativeTextSourceIdentity): string {
@@ -84,14 +108,7 @@ export function findNativeTextSource(
 ): NativeTextSourceRecord | null {
   if (source.revisionId !== context.revisionId || source.pageId !== context.pageId ||
       source.pageIndex !== context.pageIndex || content.pageIndex !== context.pageIndex) return null;
-  let result: NativeTextSourceRecord | null = null;
-  for (const candidate of program.shows) {
-    const record = physicalNativeTextSource(content, program, candidate);
-    if (!record || !sameOwner(record, source)) continue;
-    if (result) return null;
-    result = record;
-  }
-  return result;
+  return sourceCatalog(content, program).get(ownerKey(source)) ?? null;
 }
 
 /** Native runs for the forthcoming page-selection migration. Every returned
