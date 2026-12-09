@@ -64,7 +64,6 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
   }, [doc, current, pageNumber, scale]);
   const hits = current && geometry?.inventory === current && geometry.scale === scale ? geometry.hits : [];
   const hit = hits.find(item => item.fill.id === selected);
-  useEffect(() => { setSelected(null); setColor(''); setDx(''); setDy(''); }, [revisionId, pageId]);
   if (!hits.length) return null;
   const commit = async (edit: NativePageFillEdit) => {
     if (!hit || !bytes || !pageId || busy) return;
