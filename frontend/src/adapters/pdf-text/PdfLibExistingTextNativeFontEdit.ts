@@ -207,18 +207,29 @@ export async function planExistingTextObjectRewrite(
   const imported = chosenFont || augmented || donor ? undefined : await findImportedNativeFont(page,
     provenance.fontResourceName, decoder, missing, lib, inventory);
   const recovered = augmented ?? donor ?? imported;
+  // Prefer a compatible licensed font when the actual source face identifies
+  // one. Standard-14 remains available when there is no suitable outline.
+  const sourceFamily=inventory?.postscriptName||metadata.baseFont;
+  const metricFamily=/^(?:[A-Z]{6}\+)?(?:Arial|Calibri|Cambria)/i.test(sourceFamily);
+  if(!recovered && !chosenFont && metricFamily && missing.length &&
+      !/[\p{M}\p{Cf}]/u.test(text)){
+    embeddedFont=await findBundledTextFont(page.doc,baseFont,missing,undefined,sourceFamily);
+  }
   try {
-    runs = composeEditableGlyphRuns(text, original, character => recovered?.glyphs.get(character) ?? ({
+    runs = composeEditableGlyphRuns(text, original, character => recovered?.glyphs.get(character) ?? (embeddedFont ? {
+      hex: Array.from(embeddedFont.font.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
+      width: embeddedFont.font.widthOfTextAtSize(character, 1),
+    } : ({
       hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
       width: substitute.widthOfTextAtSize(character, 1),
-    }));
+    })));
   } catch {
     const missing = missingEditableGlyphs(text, original);
     // The source may itself contain a shaped ligature. Reuse it when observed,
     // but do not emit isolated substitute glyphs for a joining/combining script.
     if (!missing.length || /[\p{M}\p{Cf}]/u.test(text) ||
         missing.some(character => !/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}]$/u.test(character))) return;
-    embeddedFont = await findBundledTextFont(page.doc, baseFont, missing, intent.styleOverride?.fontFamily);
+    embeddedFont = await findBundledTextFont(page.doc, baseFont, missing, intent.styleOverride?.fontFamily, sourceFamily);
     if (!embeddedFont) return;
     const { font } = embeddedFont;
     try {
@@ -250,7 +261,8 @@ export async function planExistingTextObjectRewrite(
     augmented ? 'Missing Unicode mappings recovered from original embedded font.' :
       donor ? 'Missing glyphs recovered from verified matching embedded font ' + donor.face + '.' :
       imported ? 'Missing glyphs recovered from your matching local font ' + imported.face + '.' :
-      font || embeddedFont ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
+      embeddedFont ? 'Missing glyphs use bundled font ' + (embeddedFont.family?.label ?? embeddedFont.font.name) + ' (' + embeddedFont.style + ').' :
+      font ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
     clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',
   ].join(' ');
   const operand = '<' + (runs[0]?.hex ?? '') + '>';
