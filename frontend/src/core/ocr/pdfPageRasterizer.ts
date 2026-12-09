@@ -388,6 +388,24 @@ export async function rasterizePdfPageForOcr(
         const top=Math.min(pdfBounds.y+pdfBounds.height,projected.y+projected.height);
         return [x,y,right,top].every(Number.isFinite)&&right>x&&top>y?[{x,y,width:right-x,height:top-y}]:[];
       }):undefined;
+      if(nativePageResult?.pageType==='mixed'&&paintedImageRegions&&paintedImageRegions.length===expectedImages&&expectedImages>0){
+        nativePageResult={...nativePageResult,sourceImageRegions:paintedImageRegions};
+        // Keep existing masked OCR and native reconciliation. Reconstruct
+        // native tables only outside measured image footprints.
+        if(canvas.maskOutsideImages&&document.getData&&page.view?.length===4){
+          try{
+            const structured=await readNativePageStructure(page as unknown as PDFPageProxy,{getData:()=>document.getData!()},input.signal??new AbortController().signal,paintedImageRegions);
+            if(structured?.blocks.some(block=>block.type==='table')){
+              nativePageResult={...structured,sourceImageRegions:paintedImageRegions,
+                diagnostics:[...(nativePageResult.diagnostics??[]),...(structured.diagnostics??[])]};
+            }
+          }catch(cause){
+            throwIfAborted(input.signal,'read mixed native table structure');
+            nativePageResult={...nativePageResult,diagnostics:[...(nativePageResult.diagnostics??[]),
+              {level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex:input.pageIndex,message:'Mixed native table reconstruction incomplete; original readings retained: '+String(cause)}]};
+          }
+        }
+      }
       if (input.region) {
         diagnostics.push({
           level: 'info',

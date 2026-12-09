@@ -1,5 +1,5 @@
 import type { PDFPageProxy,PDFDocumentProxy } from 'pdfjs-dist';
-import type { OcrPageResult,OcrTableBlock,OcrWord } from '../ocr/types';
+import type { OcrPageResult,OcrTableBlock,OcrWord,PdfRect } from '../ocr/types';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readNativeDocumentTables } from './nativeDocumentTables';
 import { nativeTableRuns } from './nativeTableRuns';
@@ -13,7 +13,7 @@ import { sortPageBlocksInReadingOrder } from '../ocr/layout/readingOrderSorter';
  * document contract. A table owns its original raw runs exactly once.
  * Existing prose extraction and reading order are reused, not a parallel
  * layout detector. Table cells are converted back to PDF user space once. */
-export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PDFDocumentProxy,'getData'>,signal:AbortSignal):Promise<OcrPageResult|undefined>{
+export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PDFDocumentProxy,'getData'>,signal:AbortSignal,verifiedImageRegions?:readonly PdfRect[]):Promise<OcrPageResult|undefined>{
  const viewport=page.getViewport({scale:1}),transform=extractScaleOneViewportTransform(viewport);
  if(!transform||page.view?.length!==4)return;
  const inverse=invertAffineMatrix([...transform]);if(!inverse)return;
@@ -21,7 +21,7 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const rect={x:Math.min(x0,x1),y:Math.min(y0,y1),width:Math.abs(x1-x0),height:Math.abs(y1-y0)};
  const [content,tables]=await Promise.all([
   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read native page structure text'),
-  readNativeDocumentTables(page,rect,signal,document),
+  readNativeDocumentTables(page,rect,signal,document,verifiedImageRegions),
  ]);
  signal.throwIfAborted();
  const owned=new Map<string,string>();
@@ -48,7 +48,7 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
-  geometryProvenance:'pdf-user-space-v2',pageType:'bornDigital',status:blocks.length?'success':'skipped',
+  geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};
  return complete?{...result,structureReadingOrder:true}:sortPageBlocksInReadingOrder(result);
 }

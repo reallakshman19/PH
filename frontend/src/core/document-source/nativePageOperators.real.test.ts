@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { PDFDocument, StandardFonts, rgb, rectangle, fill, setFillingColor } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { OPS } from 'pdfjs-dist';
+import { readNativeDocumentTables } from './nativeDocumentTables';
+import { readNativePageStructure } from './nativePageStructure';
 import { readNativePageOperators, nativePageImagePaint } from './nativePageOperators';
 import { readNativeSourceScene } from './nativeSourceScene';
 import { clearNativeEvidenceCache, getNativeEvidenceBudget, getNativeEvidenceDiagnostics, setNativeEvidenceBudget } from './nativeEvidenceCache';
@@ -102,6 +104,23 @@ describe('real PDF common native paint evidence',()=>{
       expect(scene.paths).toHaveLength(1);
       expect(scene.paths[0].subpaths).toHaveLength(2);
       expect(nativeRulingSegments(scene.paths,scene.region)).toHaveLength(0);
+    }finally{await doc.destroy();}
+  });
+  it('retains a real native grid outside a known image placement, but not an overlapping or unverified grid',async()=>{
+    const doc=await open(true);
+    try{
+      const page=await doc.getPage(1),signal=new AbortController().signal,whole={x:0,y:0,width:200,height:160};
+      const logo={x:4,y:4,width:10,height:10};
+      expect(await readNativeDocumentTables(page,whole,signal,doc)).toEqual([]);
+      const tables=await readNativeDocumentTables(page,whole,signal,doc,[logo]);
+      expect(tables).toHaveLength(1);
+      expect(importOcrTable(tables[0]).data.rows.map(row=>row.cells.map(cell=>cell.text))).toEqual([['A','001'],['B','-1722']]);
+      const structure=await readNativePageStructure(page,doc,signal,[logo]);
+      expect(structure?.pageType).toBe('mixed');
+      expect(structure?.blocks.filter(block=>block.type==='table')).toHaveLength(1);
+      expect(await readNativeDocumentTables(page,whole,signal,doc,[{x:60,y:60,width:10,height:10}])).toEqual([]);
+      expect(await readNativeDocumentTables(page,whole,signal,doc,[logo,logo])).toEqual([]);
+      expect(await readNativeDocumentTables(page,whole,signal,doc)).toEqual([]);
     }finally{await doc.destroy();}
   });
   it('distinguishes image paint evidence from vector-only content and keeps mixed masking conservative',async()=>{

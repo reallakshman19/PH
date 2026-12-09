@@ -192,6 +192,8 @@ export interface OcrPageResult {
   status: OcrPageStatus;
   /** Source ownership and order already established by common page structure. */
   structureReadingOrder?:boolean;
+  /** Verified PDF-user-space painted image footprints, not decoded asset IDs. Distinct placements are retained. */
+  sourceImageRegions?: PdfRect[];
   /** Bounding boxes are in fixed unrotated source PDF user space. */
   geometryProvenance?: 'pdf-user-space-v2';
   /** Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]` mapping PDF user space to top-origin display space. */

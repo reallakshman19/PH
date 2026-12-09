@@ -15,10 +15,12 @@ import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from 
 /** Shared document table query. Same immutable page, measured raw runs,
  * source-scene worker and Table Pro topology across consumers. Non-native
  * sources keep their established OCR/text fallback. No raster allocation. */
-export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRect,signal:AbortSignal,document?:Pick<PDFDocumentProxy,'getData'>):Promise<OcrTableBlock[]>{
+export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRect,signal:AbortSignal,document?:Pick<PDFDocumentProxy,'getData'>,verifiedImageRegions?:readonly PdfRect[]):Promise<OcrTableBlock[]>{
  const transform=extractScaleOneViewportTransform(page.getViewport({scale:1}));
  if(!transform)return [];
- const key='native-tables:'+JSON.stringify(transform);
+ // Mixed-page evidence is a separate policy, never a digital-only cache hit.
+ const imageBounds=verifiedImageRegions?.map(region=>projectRectWithAffineTransform(region,transform));
+ const key='native-tables:'+JSON.stringify([transform,imageBounds??null]);
  const bounds=projectRectWithAffineTransform(selection,transform);
  let tables=getCachedNativeEvidence<OcrTableBlock[]>(page,key);
  if(!tables){
@@ -27,7 +29,10 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
    readNativePageOperators(page,'no-annotations',signal),
   ]);
   const paint=classifyNativeTextPaint(operators);
-  if(nativePageImagePaint(operators.fnArray).hasRasterImage||paint==='unsupported')return [];
+  const images=nativePageImagePaint(operators.fnArray);
+  if(paint==='unsupported')return [];
+  if(images.hasRasterImage&&(!images.oneBoxPerPaintPossible||!imageBounds?.length||imageBounds.length!==images.paintOperationCount||
+    imageBounds.some(b=>![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<=0||b.height<=0)))return [];
   const words=nativeTableRuns(text.items,page.pageNumber-1);
   if(!words.length)return [];
   // Acquire scene before scheduling structure work: nested scheduled reads
@@ -42,13 +47,18 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
     try{const sourceBytes=await raceWithAbort(document.getData(),work,'read original bytes for ambiguous native glyph placement');structure=await run({...request,sourceBytes});}
     catch(error){work.throwIfAborted();void error;}
    }
-   const found=structure.tables;
+   // An image intersecting a grid may contain missing cell readings. Leave
+   // that grid on the existing raster reconciliation path.
+   const found=images.hasRasterImage?structure.tables.filter(table=>{
+    const b=table.bbox??table.rect;
+    return !imageBounds!.some(i=>i.x<b.x+b.width&&i.x+i.width>b.x&&i.y<b.y+b.height&&i.y+i.height>b.y);
+   }):structure.tables;
    const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const,readingWarnings:[...(table.readingWarnings??[]),'Source clipping may affect native text visibility.']})):found;
    const cells=result.flatMap(table=>table.rows.flatMap(row=>row.cells));
    const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.runs??[]).reduce((n,run)=>n+run.text.length+16,0)+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);
    const items=cells.reduce((n,cell)=>n+1+(cell.runs?.length??0)+(cell.sourceRunIds?.length??0),0);
    work.throwIfAborted();
-   if(!page.destroyed&&(!structure.unresolved.length||document))rememberNativeEvidence(page,key,result,{items,chars,estimatedBytes:cells.length*256+items*64+chars*2});
+   if(!page.destroyed&&!structure.unresolved.length)rememberNativeEvidence(page,key,result,{items,chars,estimatedBytes:cells.length*256+items*64+chars*2});
    return result;
   },signal);
  }
