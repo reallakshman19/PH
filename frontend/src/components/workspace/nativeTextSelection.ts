@@ -1,3 +1,5 @@
+import { listNativeTextRowItems } from '@/core/existing-text/nativeTextRows';
+import { nativeTextSpanId } from '@/core/existing-text/nativeTextSourceCatalog';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { useEffect, useState } from 'react';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -33,7 +35,9 @@ export async function readNativeSelectionSpans(bytes: Uint8Array, context: Exist
   const cached = pages.get(key);
   if (cached) return cached;
   const content = readExistingTextPageContentStreamsFromDocument(document, context.pageIndex, lib);
-  const spans = listNativeTextSourceItems(content, context).map(item => buildExistingTextSpan(context, item));
+  const runs = listNativeTextSourceItems(content, context);
+  const rows = listNativeTextRowItems(content, context).filter(item => item.nativeRow);
+  const spans = [...runs, ...rows].map(item => buildExistingTextSpan(context, item));
   pages.set(key, spans);
   return spans;
 }
@@ -47,7 +51,7 @@ export function projectNativeTextHitItems(page: PDFPageProxy, scale: number, spa
     const { origin, baseline, up, sourceFontSizePt } = basis;
     const width = span.advanceWidthPt;
     // Same em/descender envelope used by the ordinary PDF text layer.
-    const corners = [0, width].flatMap(along => [-sourceFontSizePt * 0.2, sourceFontSizePt].map(across =>
+    const corners = [0, width].flatMap(along => [-span.sourceHeightPt * 0.2, span.sourceHeightPt].map(across =>
       viewport.convertToViewportPoint(origin.x + along * baseline.x + across * up.x,
         origin.y + along * baseline.y + across * up.y)));
     const x = Math.min(...corners.map(p => p[0])), y = Math.min(...corners.map(p => p[1]));
@@ -59,9 +63,24 @@ export function projectNativeTextHitItems(page: PDFPageProxy, scale: number, spa
 }
 
 /** Last painted run wins for coincident source hit boxes. No text comparison. */
-export function pickNativeTextHit(items: readonly NativeTextHitItem[], x: number, y: number) {
-  return [...items].reverse().find(item => x >= item.x && x <= item.x + item.width &&
+export function pickNativeTextHit(items: readonly NativeTextHitItem[], x: number, y: number, individualRun = false) {
+  const hits = items.filter(item => x >= item.x && x <= item.x + item.width &&
     y >= item.y && y <= item.y + item.height);
+  const runs = hits.filter(item => !item.nativeSpan.nativeRow);
+  if (individualRun) return runs.at(-1);
+  const run = runs.at(-1);
+  return run ? hits.find(item => item.nativeSpan.nativeRow?.some(member =>
+    nativeTextSpanId(member.source) === run.id)) ?? run : hits.at(-1);
+}
+
+/** Keep the default hit and layout surfaces free of duplicated member spans. */
+export function primaryNativeSpans(spans: readonly ExistingTextSpan[]) {
+  const grouped = new Set(spans.flatMap(span => span.nativeRow?.map(member => nativeTextSpanId(member.source)) ?? []));
+  return spans.filter(span => !grouped.has(span.id));
+}
+export function primaryNativeHitItems(items: readonly NativeTextHitItem[], selectedId?: string) {
+  const primary = new Set(primaryNativeSpans(items.map(item => item.nativeSpan)).map(span => span.id));
+  return items.filter(item => primary.has(item.id) || item.id === selectedId);
 }
 
 export function useNativeTextHitItems(doc: PDFDocumentProxy, bytes: Uint8Array | null, revisionId: string,
@@ -98,7 +117,7 @@ export function reconcileNativeInspectorSpans(
     if (!included.has(span.id)) { included.add(span.id); result.push(span); }
   };
   const byText = new Map<string, ExistingTextSpan[]>();
-  for (const span of native) {
+  for (const span of primaryNativeSpans(native)) {
     const key = normalizeExistingTextForMatch(span.text);
     const matches = byText.get(key);
     if (matches) matches.push(span);
@@ -111,7 +130,7 @@ export function reconcileNativeInspectorSpans(
     if (samePresentation.length) samePresentation.forEach(append);
     else append(span);
   }
-  if (displayed.length === 0) native.forEach(append);
+  if (displayed.length === 0) primaryNativeSpans(native).forEach(append);
   const selected = native.find(span => span.id === selectedNativeId);
   if (selected) append(selected);
   return result;
