@@ -1,4 +1,4 @@
-import { isNextLineTextShow } from './provenanceTypes';
+import { findNativeTextSource, physicalNativeTextSource } from './nativeTextSourceCatalog';
 import type { PdfContentOperation, PdfContentTransform } from '@/core/pdf-content-stream';
 import { getExistingTextPageProgram } from './existingTextPageProgram';
 import { normalizeExistingTextForMatch } from './fontDecoding';
@@ -45,6 +45,7 @@ export function resolveIndependentTextShow(
 
   const program = getExistingTextPageProgram(content);
   if (!program) return { reason: 'The selected page has an unsupported text program.' };
+  if (span.nativeSource) return resolveBoundSource(content, program, span);
   const matches = exactShows(program, span);
   if (matches.length !== 1) {
     return { reason: 'The selected text could not be matched to exactly one PDF text show.' };
@@ -63,6 +64,10 @@ export function resolveIndependentTextRow(
 ): { fragments: readonly ExistingTextRowFragment[] } | { reason: string } {
   const program = getExistingTextPageProgram(content);
   if (!program) return { reason: 'The selected page content could not be read in full.' };
+  if (span.nativeSource) {
+    const result = resolveBoundSource(content, program, span);
+    return 'reason' in result ? result : { fragments: [{ show: result.show, range: { start: 0, end: span.text.length } }] };
+  }
   const exact = exactShows(program, span);
   if (exact.length > 0) {
     if (exact.length !== 1) return { reason: 'More than one PDF text show matches the selected row.' };
@@ -220,6 +225,17 @@ export function describeFragment(row: ExistingTextSpan, { show, range }: Existin
   return { show, range, span, replacementText };
 }
 
+function resolveBoundSource(
+  content: ExistingTextContentStreamReadResult, program: PageProgram, span: ExistingTextSpan,
+): { show: IndependentTextShow } | { reason: string } {
+  const record = span.nativeSource && findNativeTextSource(content, program, span, span.nativeSource);
+  if (!record || record.candidate.text !== span.text ||
+      !record.candidate.renderMatrix.every((value, index) => value === span.transform[index])) {
+    return { reason: 'The selected native source no longer matches this document revision.' };
+  }
+  return materializeShow(content, program, record.candidate, span.text);
+}
+
 function near(actual: number, expected: number): boolean {
   return Math.abs(actual - expected) <= POSITION_TOLERANCE_PT;
 }
@@ -237,7 +253,7 @@ function materializeShow(
   candidate: ExistingTextPageSpaceCandidate,
   decodedText: string,
 ): { show: IndependentTextShow } | { reason: string } {
-  const { offsets, operations } = program;
+  const { operations } = program;
   const { placement, provenance, renderMatrix } = candidate;
   if (!placement || ![0, 1, 2].some((mode) => placement.renderingMode === mode)) {
     return { reason: 'The selected text uses an unsupported font binding or text rendering mode.' };
@@ -273,16 +289,9 @@ function materializeShow(
   }
 
   const operation = operations[placement.operationIndex];
-  const start = isNextLineTextShow(provenance.operator)
-    ? operation.rawStart
-    : provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
-  if (start === undefined) return { reason: 'The selected text show has no verified starting offset.' };
-  const end = provenance.operatorRange.end;
-  const physicalIndex = content.streams.findIndex((_, index) => start >= offsets[index] && end <= offsets[index + 1]);
-  if (physicalIndex < 0) return { reason: 'The selected text show spans multiple PDF content entries.' };
-
-  const offset = offsets[physicalIndex];
-  const stream = content.streams[physicalIndex];
+  const record = physicalNativeTextSource(content, program, candidate);
+  if (!record) return { reason: 'The selected text show has no verified physical content range.' };
+  const { stream, offset } = record;
   const mapRange = (range: { start: number; end: number }) => ({
     start: range.start - offset,
     end: range.end - offset,
@@ -291,7 +300,7 @@ function materializeShow(
     ...provenance,
     streamIndex: stream.streamIndex,
     streamRef: stream.streamRef,
-    operatorIndex: placement.operationIndex + 1 - operations.filter((op) => (op.rawEnd ?? 0) <= offset).length,
+    operatorIndex: record.operatorIndex,
     operatorRange: mapRange(provenance.operatorRange),
     operandRange: mapRange(provenance.operandRange),
     decodedText,
@@ -305,8 +314,8 @@ function materializeShow(
       operation,
       placement,
       renderMatrix,
-      start: start - offset,
-      end: end - offset,
+      start: record.start,
+      end: record.end,
       restoreLineMatrix,
       resumeCursorAdjustment,
     },
