@@ -38,7 +38,7 @@ export function matchExistingTextSpanToContentStream(
   const { span, content } =
     input;
 
-  if (content.complete && isAffineNativeTextSpan(span)) {
+  if (span.nativeSource || (content.complete && isAffineNativeTextSpan(span))) {
     const resolved = resolveIndependentTextShow(content, span);
     if ('show' in resolved) return { status: 'matched', spanId: span.id, provenance: resolved.show.provenance };
     return unmapped(span, 'NO_SIMPLE_TEXT_OPERATOR_MATCH', 0, [resolved.reason]);

@@ -1,13 +1,14 @@
+import { LocalFontSettings } from './LocalFontSettings';
+import { NativeEvidenceSettings } from './NativeEvidenceSettings';
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { CircleHelp, FileText, FlaskConical, Monitor, Moon, PanelsTopLeft, Sun, X } from 'lucide-react';
+import { CircleHelp, FileText, FlaskConical, Monitor, Moon, PanelsTopLeft, Sun, Type, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { APP_BRAND } from '@/core/appBrand';
 import { useEditorStore } from '@/core/editor/store';
 import { useSessionStore } from '@/core/session/store';
 import { useDarkMode } from '@/hooks/useDarkMode';
-import { NativeEvidenceSettings } from './NativeEvidenceSettings';
 
 const sectionClass = 'scroll-mt-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-700 dark:bg-slate-900';
 const focusClass = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600';
@@ -84,6 +85,7 @@ export function SettingsPanel({ isMobile, onClose, fallbackFocus, mockEnabled, m
                 { id: 'appearance', label: 'Appearance', Icon: Sun },
                 { id: 'workspace', label: 'Workspace', Icon: PanelsTopLeft },
                 { id: 'document', label: 'Current document', Icon: FileText },
+                { id: 'fonts', label: 'PDF fonts', Icon: Type },
                 { id: 'evidence', label: 'Document performance', Icon: Monitor },
                 { id: 'help', label: 'Shortcuts & help', Icon: CircleHelp },
               ].map(({ id, label, Icon }) => (
@@ -143,6 +145,9 @@ export function SettingsPanel({ isMobile, onClose, fallbackFocus, mockEnabled, m
                   <dt>Page</dt><dd>{currentPage} of {pageCount}</dd>
                   <dt>Zoom</dt><dd>{zoom}%</dd>
                 </dl> : <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">No PDF is open.</p>}
+              </section>
+              <section id="docplane-settings-fonts" tabIndex={-1} className={sectionClass} aria-labelledby="docplane-settings-fonts-heading">
+                <LocalFontSettings />
               </section>
               <section id="docplane-settings-evidence" tabIndex={-1} className={sectionClass} aria-labelledby="docplane-settings-evidence-heading">
                 <h2 id="docplane-settings-evidence-heading" className="text-lg font-semibold">Document performance</h2>

@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { multiplyTransforms } from '@/core/pdf-content-stream';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
-import { createExistingTextEditIntent } from '@/core/existing-text/model';
+import { listNativeFormTextSourceItems } from './nativeFormTextCatalog';
+import { nativeTextSpanId } from '@/core/existing-text/nativeTextSourceCatalog';
+import { buildExistingTextSpan, createExistingTextEditIntent } from '@/core/existing-text/model';
 import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
 import { extractSourceSpans } from './__tests__/existingTextSourceFixture';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
@@ -128,4 +130,74 @@ describe('native shared PDF Form occurrences', () => {
       expect(page.get(lib.PDFName.of('Contents'))).toBe(before);
     },
   );
+});
+
+describe('physical Form source selection and write ownership', () => {
+  async function boundFixture(options: Parameters<typeof formPdf>[0] = {}) {
+    const fixture = await formPdf(options);
+    const { lib, bytes } = fixture;
+    const doc = await lib.PDFDocument.load(bytes);
+    const context = { revisionId: revision, pageId: 'page-0', pageIndex: 0 };
+    const content = readExistingTextPageContentStreamsFromDocument(doc, 0, lib);
+    const spans = listNativeFormTextSourceItems(doc, lib, content, context).map(item => buildExistingTextSpan(context, item));
+    return { fixture, doc, lib, context, content, spans, labels: spans.filter(span => span.text === label) };
+  }
+
+  it('distinguishes coincident uses of the same nested Form and edits only the selected occurrence', async () => {
+    const { fixture, doc, lib, context, content, labels } = await boundFixture({ ambiguous: true });
+    expect(labels).toHaveLength(2);
+    expect(labels[0].transform).toEqual(labels[1].transform);
+    expect(labels[0].id).not.toBe(labels[1].id);
+    expect(labels[0].nativeSource!.formPath![0].operandStart).not.toBe(labels[1].nativeSource!.formPath![0].operandStart);
+    const span = labels[1], intent = { ...createExistingTextEditIntent(span, replacement), nativeFontEdit: true as const };
+    const capability = await evaluateExistingTextUiCapability({ pdfBytes: fixture.bytes, currentRevisionId: revision, span, replacementText: replacement });
+    expect(capability.status).toBe('native');
+    const result = planExistingFormTextEdit(doc, lib, content, span, intent);
+    if (result.kind !== 'editable') throw new Error(JSON.stringify(result));
+    expect(result.plan.provenance.formPath).toEqual(span.nativeSource!.formPath);
+    await applySimpleExistingTextReplacementToDocument(doc, lib, { currentRevisionId: revision, span, intent, provenance: result.plan.provenance });
+    const final = await doc.save();
+    const reopened = await lib.PDFDocument.load(final);
+    const after = listNativeFormTextSourceItems(reopened, lib, readExistingTextPageContentStreamsFromDocument(reopened, 0, lib), context);
+    expect(after.filter(item => item.text === label)).toHaveLength(1);
+    expect(after.filter(item => item.text === replacement)).toHaveLength(1);
+    expect(after.filter(item => item.text === 'CURSOR CONTROL')).toHaveLength(2);
+    expect(reopened.getPage(1).node.get(lib.PDFName.of('Contents'))?.toString()).toBe(fixture.contents.toString());
+    for (const ref of [fixture.leaf, fixture.assembly, fixture.sharedContents]) {
+      const original = (await lib.PDFDocument.load(fixture.bytes)).context.lookup(ref);
+      const saved = reopened.context.lookup(ref);
+      if (!(original instanceof lib.PDFRawStream) || !(saved instanceof lib.PDFRawStream)) throw new Error('Missing shared object');
+      expect(lib.decodePDFRawStream(saved).decode()).toEqual(lib.decodePDFRawStream(original).decode());
+    }
+  });
+
+  it('uses physical Form identity even with a coincident direct page show', async () => {
+    const { doc, lib, content, labels } = await boundFixture({ directOverlap: true });
+    const span = labels[0], intent = createExistingTextEditIntent(span, replacement);
+    const result = planExistingFormTextEdit(doc, lib, content, span, intent);
+    expect(result.kind).toBe('editable');
+  });
+
+  it.each(['path', 'operator', 'revision'] as const)('does not reverse-match another Form on %s drift', async field => {
+    const { doc, lib, content, labels } = await boundFixture({ ambiguous: true });
+    const original = labels[0], source = original.nativeSource!;
+    const changed = field === 'path' ? { ...source, formPath: source.formPath!.map((link, i) => i === 0 ? { ...link, operandStart: link.operandStart + 1 } : link) } :
+      field === 'operator' ? { ...source, operatorStart: source.operatorStart + 1 } : { ...source, revisionId: 'stale' };
+    const span = { ...original, nativeSource: changed, id: nativeTextSpanId(changed) };
+    const intent = createExistingTextEditIntent(span, replacement);
+    expect(planExistingFormTextEdit(doc, lib, content, span, intent)).toHaveProperty('kind', 'unsafe');
+  });
+
+  it('keeps untouched cursor and extraction positions after saving a distinct nested occurrence', async () => {
+    const { fixture, doc, lib, content, labels } = await boundFixture();
+    const span = labels[0], intent = { ...createExistingTextEditIntent(span, replacement), nativeFontEdit: true as const };
+    const result = planExistingFormTextEdit(doc, lib, content, span, intent);
+    if (result.kind !== 'editable') throw new Error(JSON.stringify(result));
+    const before = await extractSourceSpans(fixture.bytes, revision);
+    await applySimpleExistingTextReplacementToDocument(doc, lib, { currentRevisionId: revision, span, intent, provenance: result.plan.provenance });
+    const after = await extractSourceSpans(await doc.save(), revision);
+    expect(after.filter(item => item.text === label)).toHaveLength(1);
+    expect(after.find(item => item.text === replacement)?.transform).toEqual(span.transform);
+    expect(after.filter(item => item.text === 'CURSOR CONTROL').map(item => item.transform)).toEqual(before.filter(item => item.text === 'CURSOR CONTROL').map(item => item.transform));
+  });
 });

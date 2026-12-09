@@ -74,6 +74,7 @@ export interface MarqueeSelectionIntent {
 export interface MoveTextFrameResult {
   mutatedBytes: Uint8Array;
   newBounds: FrameRect;
+  warnings?: string[];
 }
 
 export interface ResizeTextFrameResult {

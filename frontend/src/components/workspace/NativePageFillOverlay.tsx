@@ -1,0 +1,131 @@
+import React, { useEffect, useState } from 'react';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { readNativePageFills, editNativePageFill } from '@/adapters/pdf-mutation/PdfLibNativePageFillEdit';
+import { nativeFillHex, type NativePageFill, type NativePageFillEdit } from '@/core/pdf-content-stream/nativePageFills';
+import { captureDocumentMutationOwner, assertDocumentMutationOwner } from '@/core/session/mutationOwner';
+import { initialMacroPageLineage } from '@/core/macro/pageLineage';
+import { commandBus } from '@/core/commands/bus';
+import { materializePdfCommand } from '@/core/commands/types';
+import { useToastStore } from '@/core/toast/store';
+
+type Hit = { fill: NativePageFill; x: number; y: number; width: number; height: number };
+type Props = { doc: PDFDocumentProxy; bytes: Uint8Array | null; revisionId: string;
+  pageId: string | null; pageNumber: number; scale: number; enabled: boolean; onSelect: () => void };
+const stop = (event: React.SyntheticEvent) => event.stopPropagation();
+
+type Inventory = { bytes: Uint8Array; revisionId: string; pageId: string; pageNumber: number; fills: NativePageFill[] };
+const cache = new WeakMap<Uint8Array, Map<string, Promise<NativePageFill[]>>>();
+function readCached(bytes: Uint8Array, revisionId: string, pageId: string, pageNumber: number) {
+  let pages = cache.get(bytes);
+  if (!pages) { pages = new Map(); cache.set(bytes, pages); }
+  const key = JSON.stringify([revisionId, pageId, pageNumber]);
+  let pending = pages.get(key);
+  if (!pending) {
+    pending = readNativePageFills(bytes, { revisionId, pageId, pageIndex: pageNumber - 1 });
+    pages.set(key, pending);
+    void pending.catch(() => pages?.delete(key));
+  }
+  return pending;
+}
+
+export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumber, scale, enabled, onSelect }: Props) {
+  const [inventory, setInventory] = useState<Inventory | null>(null);
+  const [geometry, setGeometry] = useState<{ inventory: Inventory; scale: number; hits: Hit[] } | null>(null);
+  const [mode, setMode] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dx, setDx] = useState('');
+  const [dy, setDy] = useState('');
+  const [color, setColor] = useState('');
+  const toast = useToastStore(state => state.addToast);
+  useEffect(() => {
+    if (!enabled || !bytes || !pageId) return;
+    let active = true;
+    void readCached(bytes, revisionId, pageId, pageNumber).then(fills => {
+      if (active) setInventory({ bytes, revisionId, pageId, pageNumber, fills });
+    }).catch(() => { if (active) setInventory(null); });
+    return () => { active = false; };
+  }, [bytes, revisionId, pageId, pageNumber, enabled]);
+  const current = enabled && inventory?.bytes === bytes && inventory.revisionId === revisionId &&
+    inventory.pageId === pageId && inventory.pageNumber === pageNumber ? inventory : null;
+  useEffect(() => {
+    if (!current) return;
+    let active = true;
+    void doc.getPage(pageNumber).then(page => {
+      const viewport = page.getViewport({ scale });
+      const hits = current.fills.map(fill => {
+        const b = fill.visibleBounds;
+        const [a,c,d,e] = viewport.convertToViewportRectangle([b.left,b.bottom,b.right,b.top]);
+        return { fill, x: Math.min(a,d), y: Math.min(c,e), width: Math.abs(d-a), height: Math.abs(e-c) };
+      });
+      if (active) setGeometry({ inventory: current, scale, hits });
+    }).catch(() => { if (active) setGeometry(null); });
+    return () => { active = false; };
+  }, [doc, current, pageNumber, scale]);
+  const hits = current && geometry?.inventory === current && geometry.scale === scale ? geometry.hits : [];
+  const hit = hits.find(item => item.fill.id === selected);
+  if (!hits.length) return null;
+  const commit = async (edit: NativePageFillEdit) => {
+    if (!hit || !bytes || !pageId || busy) return;
+    const owner = captureDocumentMutationOwner();
+    setBusy(true);
+    try {
+      assertDocumentMutationOwner(owner);
+      if (owner.session.workingBytes !== bytes || owner.session.documentKey !== revisionId)
+        throw Error('The current PDF has changed.');
+      const output = await editNativePageFill(bytes, { revisionId, pageId, pageIndex: pageNumber-1 }, hit.fill, edit);
+      assertDocumentMutationOwner(owner);
+      const resourceId = 'native-page-fill';
+      const reason = edit.kind === 'remove' ? 'Remove embedded page fill' : edit.kind === 'move' ? 'Move embedded page fill' : 'Recolor embedded page fill';
+      const result = await commandBus.execute({ workingBytes: bytes,
+        command: materializePdfCommand({ type: 'APPLY_WORKING_COPY', payload: {
+          binaryResourceId: resourceId, reason, nextPageCount: owner.session.pageCount,
+          pageLineage: initialMacroPageLineage(owner.session.pageCount),
+          selectedPages: owner.session.selectedPages, nextCurrentPage: pageNumber,
+        } }, 'document-workspace', revisionId), resources: { binaries: { [resourceId]: output } } });
+      if (!result.success || !result.mutated) throw Error(result.error?.message ?? result.message);
+      setSelected(null);
+      toast({ type: 'success', title: reason, message: 'Original page content updated. Use Undo to revert.' });
+    } catch (error) {
+      toast({ type: 'error', title: 'Native page fill edit not applied', message: String(error) });
+    } finally { setBusy(false); }
+  };
+  return <>
+    <div className="absolute right-1 top-1 z-[45] flex flex-col items-end gap-1"
+      onPointerDown={stop} onMouseDown={stop} onClick={stop} onDoubleClick={stop}>
+      <button type="button" data-testid="native-page-fills-toggle" aria-pressed={mode}
+        className="rounded border bg-white px-2 py-1 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white"
+        onClick={() => { setMode(!mode); setSelected(null); onSelect(); }}>
+        Page fills ({hits.length})
+      </button>
+      {mode && hit && <div className="w-56 rounded border bg-white p-2 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white">
+        <p className="font-semibold">Embedded page fill</p>
+        <p>Original vector paint, not a PDF annotation.</p>
+        <label className="mt-2 flex items-center gap-2">Color
+          <input aria-label="Fill color" type="color" value={color || nativeFillHex(hit.fill.fillRgb)}
+            onChange={e => setColor(e.target.value)} />
+        </label>
+        <button className="mt-1 rounded border px-2 py-1" disabled={busy || !color}
+          onClick={() => void commit({ kind: 'recolor', color })}>Apply color</button>
+        <div className="mt-2 flex gap-1">
+          <input className="w-20 rounded border bg-transparent p-1" type="number" aria-label="Move X in PDF points"
+            placeholder="X (pt)" value={dx} onChange={e => setDx(e.target.value)} />
+          <input className="w-20 rounded border bg-transparent p-1" type="number" aria-label="Move Y in PDF points"
+            placeholder="Y (pt)" value={dy} onChange={e => setDy(e.target.value)} />
+        </div>
+        <button className="mt-1 rounded border px-2 py-1" disabled={busy || !dx.trim() || !dy.trim()}
+          onClick={() => void commit({ kind: 'move', dx: Number(dx), dy: Number(dy) })}>Move</button>
+        <button className="ml-1 rounded border px-2 py-1 text-red-600" disabled={busy}
+          onClick={() => void commit({ kind: 'remove' })}>Remove fill</button>
+      </div>}
+    </div>
+    {mode && hits.map((item, index) => <button key={item.fill.id} type="button"
+      data-testid="native-page-fill-hit" data-fill-color={nativeFillHex(item.fill.fillRgb)}
+      aria-label={'Embedded page fill ' + (index + 1) + ' ' + nativeFillHex(item.fill.fillRgb)}
+      aria-pressed={selected === item.fill.id}
+      className={'absolute z-40 border bg-transparent ' + (selected === item.fill.id ? 'border-blue-600 ring-2 ring-blue-400' : 'border-dashed border-sky-500')}
+      style={{ left: item.x, top: item.y, width: item.width, height: item.height }}
+      onPointerDown={stop} onMouseDown={stop} onDoubleClick={stop}
+      onClick={e => { e.stopPropagation(); setSelected(item.fill.id); setColor(''); setDx(''); setDy(''); onSelect(); }}/>)}
+  </>;
+}

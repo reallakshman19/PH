@@ -92,7 +92,7 @@ export async function applyReconstructedExistingTextReplacementToDocument(
   const style = input.intent.styleOverride;
   const { font: embeddedFont, outline } =
     await raceWithAbort(
-      embedExistingTextReconstructionFont(document, lib, baseFont, style),
+      embedExistingTextReconstructionFont(document, lib, baseFont, style, input.intent.replacementText),
       input.signal,
       'embed reconstructed existing-text font',
     );

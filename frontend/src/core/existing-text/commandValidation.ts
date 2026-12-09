@@ -1,3 +1,5 @@
+import { isNativeTextRow, nativeTextRowId } from './nativeTextRows';
+import { isNativeTextSourceIdentity, nativeTextSpanId } from './nativeTextSourceCatalog';
 import { isNextLineTextShow } from './provenanceTypes';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from './rotatedTextGeometry';
 import {
@@ -358,7 +360,24 @@ export function validateReplaceExistingTextCommandPayload(
         },
         span.sourceIndex as number,
       );
-    if (span.id !== expectedSpanId) {
+    const nativeSource = span.nativeSource;
+    if (span.nativeRow !== undefined) {
+      const row = span.nativeRow;
+      if (!isNativeTextRow(row) || !isNativeTextSourceIdentity(nativeSource) ||
+          nativeTextSpanId(nativeSource) !== nativeTextSpanId(row[0].source) ||
+          row.some(({ source }) => source.revisionId !== span.revisionId || source.pageId !== span.pageId ||
+            source.pageIndex !== span.pageIndex) ||
+          row[row.length - 1].range.end !== (typeof span.text === 'string' ? span.text.length : -1) ||
+          nativeTextRowId(row) !== span.id) {
+        errors.push('payload.span native row identity does not match its physical members.');
+      }
+    } else if (nativeSource !== undefined) {
+      if (!isNativeTextSourceIdentity(nativeSource) ||
+          nativeSource.revisionId !== span.revisionId || nativeSource.pageId !== span.pageId ||
+          nativeSource.pageIndex !== span.pageIndex || nativeTextSpanId(nativeSource) !== span.id) {
+        errors.push('payload.span native source identity does not match its revision, page and physical operator.');
+      }
+    } else if (span.id !== expectedSpanId) {
       errors.push(
         'payload.span.id does not match revision/PageId/sourceIndex identity.',
       );

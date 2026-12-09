@@ -2,6 +2,10 @@ import * as pdfLib from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { createFrameFromSpans } from '@/core/existing-text/frameGeometry';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
+import { listNativeTextRowItems } from '@/core/existing-text/nativeTextRows';
+import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
+import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
+import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
 import { findParagraphForSpan } from '@/core/existing-text/paragraphClusterer';
 import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
 import { applyMoveTextFrameInBytes } from '../PdfLibExistingTextFrameReconstruction';
@@ -214,5 +218,128 @@ describe('selected existing text on a clipped drawing', () => {
     expect(streams).toContain(sourceStreams[2]);
     expect(streams.join('\n')).not.toContain(`(${selected}) Tj`);
     expect(streams.join('\n')).not.toContain('1 1 1 rg');
+  });
+});
+
+describe('source-owned selection uses the native mutation commands', () => {
+  async function selection(pdfBytes: Uint8Array) {
+    const content = await readExistingTextPageContentStreams(pdfBytes, 0);
+    const context = { revisionId, pageId, pageIndex: 0 };
+    const items = listNativeTextSourceItems(content, context);
+    expect(items.map(item => item.text)).toEqual(rows);
+    return buildExistingTextSpan(context, items[4]);
+  }
+
+  it('moves exactly the chosen source operator with the existing Move transaction', async () => {
+    const pdfBytes = await clippedDrawing();
+    const span = await selection(pdfBytes);
+    expect(span.nativeSource).toBeDefined();
+    const result = await applyMoveTextFrameInBytes(moveInput(pdfBytes, span));
+    const decoded = await readExistingTextPageContentStreams(result.modifiedBytes, 0);
+    expect(decoded.streams.map(stream => new TextDecoder().decode(stream.decodedBytes))).toEqual([
+      sourceStreams[0],
+      sourceStreams[1].replace(`(${selected}) Tj`, `\n1 0 0 1 115 565 Tm\n(${selected}) Tj\n1 0 0 1 60 544 Tm\n`),
+      sourceStreams[2],
+    ]);
+    expect(resolveIndependentTextShow(decoded, spanFor(5))).toHaveProperty('show');
+    expect(resolveIndependentTextShow(decoded, spanFor(4, selected, 55, 21))).toHaveProperty('show');
+  });
+
+  it('passes command validation and changes the selected native run without rewriting surrounding content', async () => {
+    const pdfBytes = await clippedDrawing();
+    const span = await selection(pdfBytes);
+    const replacementText = selected.replace('FILTER.', 'FILTERS.');
+    const capability = await evaluateExistingTextUiCapability({ pdfBytes, currentRevisionId: revisionId, span, replacementText });
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
+    const payload = { schemaVersion: 1, span, intent: capability.intent, provenance: capability.provenance };
+    expect(validateReplaceExistingTextCommandPayload(payload, revisionId)).toEqual([]);
+    const result = await replaceSimpleExistingTextTj({ pdfBytes, currentRevisionId: revisionId, ...payload });
+    const decoded = await readExistingTextPageContentStreams(result.pdfBytes, 0);
+    expect(Array.from(decoded.streams[0].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[0])));
+    expect(Array.from(decoded.streams[2].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[2])));
+    expect(resolveIndependentTextShow(decoded, spanFor(4, replacementText))).toHaveProperty('show');
+    expect(resolveIndependentTextShow(decoded, spanFor(5))).toHaveProperty('show');
+  });
+
+  it('rejects a corrupted physical locator at the command boundary instead of matching display text', async () => {
+    const pdfBytes = await clippedDrawing();
+    const span = await selection(pdfBytes);
+    const capability = await evaluateExistingTextUiCapability({
+      pdfBytes, currentRevisionId: revisionId, span, replacementText: selected.slice(0, -1),
+    });
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
+    const corrupted = { ...span, nativeSource: { ...span.nativeSource!, operatorIndex: span.nativeSource!.operatorIndex + 1 } };
+    expect(validateReplaceExistingTextCommandPayload({
+      schemaVersion: 1, span: corrupted, intent: capability.intent, provenance: capability.provenance,
+    }, revisionId)).toContain('payload.span native source identity does not match its revision, page and physical operator.');
+    await expect(applyMoveTextFrameInBytes(moveInput(pdfBytes, corrupted))).rejects.toThrow(/native source/);
+  });
+});
+
+describe('explicit multi-operator source rows', () => {
+  const mixed = 'BT /F1 12 Tf 1 0 0 1 60 600 Tm (AB) Tj /F1 8 Tf 1 0 0 1 73.8 600 Tm (CD) Tj /F1 12 Tf 1 0 0 1 82.8 600 Tm ( ) Tj 1 0 0 1 200 600 Tm (OTHER) Tj ET\n';
+  const context = { revisionId, pageId, pageIndex: 0 };
+  async function fixture() {
+    const pdfBytes = await clippedDrawing([sourceStreams[0], mixed, sourceStreams[2]]);
+    const content = await readExistingTextPageContentStreams(pdfBytes, 0);
+    const items = listNativeTextRowItems(content, context);
+    const row = buildExistingTextSpan(context, items[0]);
+    return { pdfBytes, content, items, row };
+  }
+
+  it('retains mixed sizes, kerned advances and physical whitespace in one logical source row', async () => {
+    const { content, items, row } = await fixture();
+    expect(items.map(item => item.text)).toEqual(['ABCD ', 'OTHER']);
+    expect(row.nativeRow?.length).toBe(3);
+    expect(row.nativeRow?.map(member => member.range)).toEqual([{ start: 0, end: 2 }, { start: 2, end: 4 }, { start: 4, end: 5 }]);
+    const resolved = resolveIndependentTextRow(content, row);
+    if ('reason' in resolved) throw new Error(resolved.reason);
+    expect(resolved.fragments.map(part => part.show.placement.textSpaceFontSize)).toEqual([12, 8, 12]);
+    expect(resolved.fragments.map(part => part.show.provenance.decodedText)).toEqual(['AB', 'CD', ' ']);
+  });
+
+  it('moves every member of a mixed-size row and leaves the other text and graphics untouched', async () => {
+    const { pdfBytes, row } = await fixture();
+    const result = await applyMoveTextFrameInBytes(moveInput(pdfBytes, row));
+    const content = await readExistingTextPageContentStreams(result.modifiedBytes, 0);
+    const streams = content.streams.map(stream => new TextDecoder().decode(stream.decodedBytes));
+    expect(streams[0]).toBe(sourceStreams[0]);
+    expect(streams[2]).toBe(sourceStreams[2]);
+    const rows = listNativeTextRowItems(content, context);
+    expect(rows.map(item => item.text)).toEqual(['ABCD ', 'OTHER']);
+    expect(rows[0].transform[4]).toBeCloseTo(115, 5);
+    expect(rows[0].transform[5]).toBeCloseTo(621, 5);
+    expect(rows[1].transform.slice(4)).toEqual([200, 600]);
+    const moved = resolveIndependentTextRow(content, buildExistingTextSpan(context, rows[0]));
+    if ('reason' in moved) throw new Error(moved.reason);
+    expect(moved.fragments.map(part => part.show.renderMatrix[4])).toEqual([115, 128.8, 137.8]);
+  });
+
+  it('does not silently lose or substitute members at mutation time', async () => {
+    const { pdfBytes, content, row } = await fixture();
+    const members = row.nativeRow!;
+    for (const nativeRow of [members.slice(0, 2), [members[0], members[0], members[2]], [members[1], members[0], members[2]]]) {
+      const corrupted = { ...row, nativeRow };
+      expect(resolveIndependentTextRow(content, corrupted)).toHaveProperty('reason');
+      await expect(applyMoveTextFrameInBytes(moveInput(pdfBytes, corrupted))).rejects.toThrow(/physical source members/);
+    }
+  });
+
+  it('edits one member in place without flattening the other source font sizes', async () => {
+    const { pdfBytes, row } = await fixture();
+    const replacementText = 'ABCE ';
+    const capability = await evaluateExistingTextUiCapability({ pdfBytes, currentRevisionId: revisionId, span: row, replacementText });
+    if (capability.status !== 'native') throw new Error(JSON.stringify(capability));
+    expect(capability.intent.sourceFragment).toEqual({ start: 2, end: 4 });
+    expect(validateReplaceExistingTextCommandPayload({ schemaVersion: 1, span: row, intent: capability.intent,
+      provenance: capability.provenance }, revisionId)).toEqual([]);
+    const result = await replaceSimpleExistingTextTj({ pdfBytes, currentRevisionId: revisionId, span: row,
+      intent: capability.intent, provenance: capability.provenance });
+    const after = await readExistingTextPageContentStreams(result.pdfBytes, 0);
+    expect(Array.from(after.streams[0].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[0])));
+    expect(Array.from(after.streams[2].decodedBytes)).toEqual(Array.from(new TextEncoder().encode(sourceStreams[2])));
+    const runs = listNativeTextSourceItems(after, context, { includeWhitespace: true });
+    expect(runs.map(run => run.text)).toEqual(['AB', 'CE', ' ', 'OTHER']);
+    expect(runs.map(run => run.transform[3])).toEqual([12, 8, 12, 12]);
   });
 });

@@ -1,4 +1,8 @@
-import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
+import { findImportedNativeFont } from './nativeImportedFont';
+import { findNativeFontDonor } from './nativeFontDonor';
+import { augmentNativeSourceFont } from './nativeFontAugmentation';
+import { inventoryNativeFont, mergeVerifiedSourceGlyphs } from './nativeFontInventory';
+import { NATIVE_REPLACEMENT_FONTS, STANDARD_NATIVE_REPLACEMENT_FONTS, freeTextFace, isEmbeddedEditorFont } from '@/core/annotations/freeTextTypography';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import { EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, type ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
 import { isNextLineTextShow } from '@/core/existing-text/provenanceTypes';
@@ -37,6 +41,8 @@ export function planExistingTextNativeFontEdit(
   lib: Lib,
 ) {
   const chosenFont = nativeReplacementFont(intent.styleOverride);
+  // The synchronous legacy planner only writes Standard-14 fonts.
+  if (chosenFont && !STANDARD_NATIVE_REPLACEMENT_FONTS.some(f => f === chosenFont)) return;
   if ((intent.styleOverride && !chosenFont) || span.rotationDegrees !== 0
     || !/^[\x20-\x7e]+$/.test(intent.replacementText)
     || (!chosenFont && metadata.subtype !== 'Type1' && metadata.subtype !== 'Type0')) return;
@@ -166,7 +172,12 @@ export async function planExistingTextObjectRewrite(
   // ActualText and text clipping require a separate reconstruction strategy.
   if (placement.renderingMode !== 0 || !isOutsideMarkedContent(content, placement.operationIndex) ||
       placement.textSpaceFontSize <= 0 || span.direction === 'ttb') return;
-  const sourceFace = resolveBestMatchingStandard14Font(metadata);
+  const decoder = content.fontDecoders?.[provenance.fontResourceName];
+  const inventory = await inventoryNativeFont(page, provenance.fontResourceName, decoder, lib);
+  const namedMetadata = inventory?.postscriptName ? {
+    ...metadata, baseFont: inventory.postscriptName, cleanFontFamily: inventory.familyName,
+  } : metadata;
+  const sourceFace = resolveBestMatchingStandard14Font(namedMetadata);
   const baseFont = chosenFont
     ? editorPdfFontName(freeTextFace(chosenFont), sourceFace.includes('Bold'), /Italic|Oblique/.test(sourceFace))
     : sourceFace;
@@ -176,7 +187,7 @@ export async function planExistingTextObjectRewrite(
   const strings = sourceOperand?.kind === 'literal-string' || sourceOperand?.kind === 'hex-string'
     ? [sourceOperand.bytes]
     : array.flatMap(item => item.kind === 'literal-string' || item.kind === 'hex-string' ? [item.bytes] : []);
-  const original = chosenFont ? new Map() : observedGlyphCodes(content.fontDecoders?.[provenance.fontResourceName], strings);
+  const original = chosenFont ? new Map() : mergeVerifiedSourceGlyphs(observedGlyphCodes(decoder, strings), inventory);
   let leadingAdjustment = 0;
   for (const item of array) {
     if (item.kind !== 'number') break;
@@ -190,18 +201,42 @@ export async function planExistingTextObjectRewrite(
   const text = prefixOperand ? intent.replacementText.slice(span.text.length) : intent.replacementText;
   let runs: EditableGlyphRun[];
   let embeddedFont: Awaited<ReturnType<typeof findBundledTextFont>>;
+  const missing = missingEditableGlyphs(text, original);
+  const augmented = chosenFont ? undefined : await augmentNativeSourceFont(page, provenance.fontResourceName,
+    decoder, missing, lib);
+  const donor = chosenFont || augmented ? undefined : await findNativeFontDonor(page,
+    provenance.fontResourceName, decoder, missing, lib, inventory);
+  const imported = chosenFont || augmented || donor ? undefined : await findImportedNativeFont(page,
+    provenance.fontResourceName, decoder, missing, lib, inventory);
+  const recovered = augmented ?? donor ?? imported;
+  if (chosenFont && isEmbeddedEditorFont(freeTextFace(chosenFont))) {
+    embeddedFont = await findBundledTextFont(page.doc, baseFont, missing, chosenFont, chosenFont);
+    // An explicitly selected family must not silently become Standard-14.
+    if (!embeddedFont || embeddedFont.family && embeddedFont.family.id !== chosenFont) return;
+  }
+  // Prefer a compatible licensed font when the actual source face identifies
+  // one. Standard-14 remains available when there is no suitable outline.
+  const sourceFamily=inventory?.postscriptName||metadata.baseFont;
+  const metricFamily=/^(?:[A-Z]{6}\+)?(?:Arial|Calibri|Cambria)/i.test(sourceFamily);
+  if(!recovered && !chosenFont && metricFamily && missing.length &&
+      !/[\p{M}\p{Cf}]/u.test(text)){
+    embeddedFont=await findBundledTextFont(page.doc,baseFont,missing,undefined,sourceFamily);
+  }
   try {
-    runs = composeEditableGlyphRuns(text, original, character => ({
+    runs = composeEditableGlyphRuns(text, original, character => recovered?.glyphs.get(character) ?? (embeddedFont ? {
+      hex: Array.from(embeddedFont.font.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
+      width: embeddedFont.font.widthOfTextAtSize(character, 1),
+    } : ({
       hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
       width: substitute.widthOfTextAtSize(character, 1),
-    }));
+    })));
   } catch {
     const missing = missingEditableGlyphs(text, original);
     // The source may itself contain a shaped ligature. Reuse it when observed,
     // but do not emit isolated substitute glyphs for a joining/combining script.
     if (!missing.length || /[\p{M}\p{Cf}]/u.test(text) ||
         missing.some(character => !/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}]$/u.test(character))) return;
-    embeddedFont = await findBundledTextFont(page.doc, baseFont, missing, intent.styleOverride?.fontFamily);
+    embeddedFont = await findBundledTextFont(page.doc, baseFont, missing, intent.styleOverride?.fontFamily, sourceFamily);
     if (!embeddedFont) return;
     const { font } = embeddedFont;
     try {
@@ -211,15 +246,15 @@ export async function planExistingTextObjectRewrite(
       }));
     } catch { return; }
   }
-  const font = !embeddedFont && runs.some(run => !run.sourceFont) ? substitute : undefined;
-  const embeddedFontRef = embeddedFont?.font.ref;
+  const font = !embeddedFont && !recovered && runs.some(run => !run.sourceFont) ? substitute : undefined;
+  const embeddedFontRef = recovered?.ref ?? embeddedFont?.font.ref;
   const start = prefixOperand ? advancePt : 0;
   const end = start + runs.reduce((sum, run) => sum + run.advanceEm * baseline.unitsPerEm, 0);
   if (!Number.isFinite(end) || end <= 0) return;
   const outline = embeddedFont?.outline;
-  const [left, bottom, right, top] = outline
-    ? [outline.bbox.minX, outline.bbox.minY, outline.bbox.maxX, outline.bbox.maxY].map(value => value / outline.unitsPerEm)
-    : substitute.font.FontBBox;
+  const [left, bottom, right, top] = (donor ?? imported)?.fontBox ?? (outline
+    ? [outline.bbox.minX, outline.bbox.minY, outline.bbox.maxX, outline.bbox.maxY].map(value => 1000 * value / outline.unitsPerEm)
+    : substitute.font.FontBBox);
   const sourceBox = existingTextFontBox(metadata, lib);
   const box: FontBox = sourceBox ? [Math.min(left, sourceBox[0]), Math.min(bottom, sourceBox[1]),
     Math.max(right, sourceBox[2]), Math.max(top, sourceBox[3])] : [left, bottom, right, top];
@@ -230,12 +265,16 @@ export async function planExistingTextObjectRewrite(
   if (clearance.status === 'blocked' && clearance.visibilityBoundary) return;
   if (clearance.status === 'unproved' && /clip around/.test(clearance.reason) && end > advancePt) return;
   const layoutAdvisory = [
-    font || embeddedFont ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
+    augmented ? 'Missing Unicode mappings recovered from original embedded font.' :
+      donor ? 'Missing glyphs recovered from verified matching embedded font ' + donor.face + '.' :
+      imported ? 'Missing glyphs recovered from your matching local font ' + imported.face + '.' :
+      embeddedFont ? 'Missing glyphs use bundled font ' + (embeddedFont.family?.label ?? embeddedFont.font.name) + ' (' + embeddedFont.style + ').' :
+      font ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
     clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',
   ].join(' ');
   const operand = '<' + (runs[0]?.hex ?? '') + '>';
   const fit: Extract<ExistingTextNativeFitDiagnostic, { status: 'fits' }> = {
-    schemaVersion: 1, status: 'fits', baseFont: embeddedFont?.font.name ?? (font ? baseFont : metadata.baseFont), sourceText: span.text, replacementText: intent.replacementText,
+    schemaVersion: 1, status: 'fits', baseFont: (donor ?? imported)?.face ?? embeddedFont?.font.name ?? (font ? baseFont : (inventory?.postscriptName || metadata.baseFont)), sourceText: span.text, replacementText: intent.replacementText,
     observedAdvancePt: span.advanceWidthPt, fontSizePt: provenance.fontSizePt,
     tolerancePt: EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, measuredSourceWidthPt: advancePt,
     measuredReplacementWidthPt: end, observedToMetricScale: span.advanceWidthPt / advancePt,

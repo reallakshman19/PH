@@ -82,3 +82,145 @@
   font-display: swap;
   src: url('/src/core/pdf-fonts/assets/ibm-plex/IBMPlexMono-BoldItalic.ttf') format('truetype');
 }
+
+/* Shared PDF authoring faces. CSS loads only the requested style. */
+@font-face {
+  font-family: 'Carlito';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Carlito-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Carlito';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Carlito-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Carlito';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Carlito-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Carlito';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Carlito-BoldItalic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Caladea';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Caladea-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Caladea';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Caladea-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Caladea';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Caladea-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Caladea';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Caladea-BoldItalic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Sans';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSans-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Sans';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSans-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Sans';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSans-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Sans';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSans-BoldItalic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Serif';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSerif-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Serif';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSerif-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Serif';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSerif-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Noto Serif';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/NotoSerif-BoldItalic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Liberation Sans';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Liberation Sans';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('pdfjs-dist/standard_fonts/LiberationSans-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Liberation Sans';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('pdfjs-dist/standard_fonts/LiberationSans-Italic.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Liberation Sans';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('pdfjs-dist/standard_fonts/LiberationSans-BoldItalic.ttf') format('truetype');
+}
