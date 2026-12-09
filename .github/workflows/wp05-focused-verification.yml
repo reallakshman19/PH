@@ -139,7 +139,7 @@ jobs:
           WP05_EVIDENCE_DIR: wp05-evidence
         run: |
           set +e
-          pnpm -C frontend exec playwright test e2e/native-text-source-selection.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/native-text-source
+          pnpm -C frontend exec playwright test e2e/native-text-source-selection.spec.ts e2e/native-page-fill-edit.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/native-text-source
           native_text_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-native-page-labels.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-native
           native_status=$?
