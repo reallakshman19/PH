@@ -145,11 +145,23 @@ export async function measureExistingTextNativeFit(
         'load Standard-14 fit metrics',
       );
 
-    measuredSourceWidthPt =
-      font.widthOfTextAtSize(
-        input.sourceText,
-        input.fontSizePt,
-      );
+    // A Standard-14 face can display only its actual encoding repertoire.
+    // Preserve native source ownership and hand an unavailable glyph to
+    // the same recovery planner as a missing CID, rather than throwing
+    // from pdf-lib's WinAnsi encoder before that planner can execute.
+    const repertoire=new Set(font.getCharacterSet());
+    const missingCharacters=[...new Set(Array.from(input.replacementText)
+      .filter(character=>!repertoire.has(character.codePointAt(0)!)))];
+    if(missingCharacters.length) return {
+      schemaVersion:1,status:'unmeasurable',reason:'MISSING_SUBSET_GLYPHS',
+      missingCharacters,baseFont:input.baseFont,sourceText:input.sourceText,
+      replacementText:input.replacementText,observedAdvancePt:input.observedAdvancePt,
+      fontSizePt:input.fontSizePt,tolerancePt,
+    };
+    measuredSourceWidthPt = Array.from(input.sourceText).every(character=>
+      repertoire.has(character.codePointAt(0)!))
+      ? font.widthOfTextAtSize(input.sourceText,input.fontSizePt)
+      : input.observedAdvancePt;
     measuredReplacementWidthPt =
       font.widthOfTextAtSize(
         input.replacementText,
