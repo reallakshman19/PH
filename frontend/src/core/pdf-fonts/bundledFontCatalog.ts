@@ -3,46 +3,15 @@ import type { ArchivalFontAssetKey } from '../pdfa/assets/archivalFontBundle';
 import { loadArchivalFontkit } from '../pdfa/lazyFontkit';
 import { fontHasUsableCharacter } from './localFontLibrary';
 
-export type BundledFontStyle = 'Regular' | 'Bold' | 'Italic' | 'BoldItalic';
-export type BundledFontCategory = 'sans' | 'serif' | 'mono' | 'symbols' | 'complex';
+import { BUNDLED_PDF_FAMILIES, normalizeBundledFamily, type BundledFontFamily, type BundledFontStyle, type BundledFontCategory } from './fontCatalogMetadata';
+export { BUNDLED_PDF_FAMILIES, bundledFontStyle } from './fontCatalogMetadata';
+export type { BundledFontFamily, BundledFontStyle, BundledFontCategory } from './fontCatalogMetadata';
 type Doc = import('pdf-lib').PDFDocument;
 type LoadedFace = {bytes:Uint8Array; outline:Font};
-export interface BundledFontFamily {
-  id:string;
-  label:string;
-  category:BundledFontCategory;
-  styles:readonly BundledFontStyle[];
-  origin:'plex'|'expanded'|'archival';
-  license:string;
-  /** Complex-script assets are present; native single-glyph editing must
-   * not be mistaken for shaped-script support. */
-  nativeRecovery:boolean;
-}
-const all=['Regular','Bold','Italic','BoldItalic'] as const;
-const regularBold=['Regular','Bold'] as const;
-export const BUNDLED_PDF_FAMILIES:readonly BundledFontFamily[]=[
-  {id:'IBMPlexSans',label:'IBM Plex Sans',category:'sans',styles:all,origin:'plex',license:'ibm-plex-ofl.txt',nativeRecovery:true},
-  {id:'IBMPlexSerif',label:'IBM Plex Serif',category:'serif',styles:all,origin:'plex',license:'ibm-plex-ofl.txt',nativeRecovery:true},
-  {id:'IBMPlexMono',label:'IBM Plex Mono',category:'mono',styles:all,origin:'plex',license:'ibm-plex-ofl.txt',nativeRecovery:true},
-  {id:'LiberationSans',label:'Liberation Sans',category:'sans',styles:all,origin:'archival',license:'liberation',nativeRecovery:true},
-  {id:'Carlito',label:'Carlito',category:'sans',styles:all,origin:'expanded',license:'carlito-ofl.txt',nativeRecovery:true},
-  {id:'Caladea',label:'Caladea',category:'serif',styles:all,origin:'expanded',license:'caladea-ofl.txt',nativeRecovery:true},
-  {id:'NotoSans',label:'Noto Sans',category:'sans',styles:all,origin:'expanded',license:'noto-ofl.txt',nativeRecovery:true},
-  {id:'NotoSerif',label:'Noto Serif',category:'serif',styles:all,origin:'expanded',license:'noto-ofl.txt',nativeRecovery:true},
-  ...[
-    ['NotoSansTamil','Noto Sans Tamil'],['NotoSansDevanagari','Noto Sans Devanagari'],
-    ['NotoSansArabic','Noto Sans Arabic'],['NotoSansBengali','Noto Sans Bengali'],
-  ].map(([id,label]):BundledFontFamily=>({id,label,category:'complex',styles:regularBold,origin:'expanded',license:'noto-ofl.txt',nativeRecovery:false})),
-  ...[['NotoSansSymbols2','Noto Sans Symbols 2'],['NotoSansMath','Noto Sans Math']]
-    .map(([id,label]):BundledFontFamily=>({id,label,category:'symbols',styles:['Regular'],origin:'expanded',license:'noto-ofl.txt',nativeRecovery:true})),
-];
 export const editorFontFeatures={kern:false,liga:false,clig:false,calt:false};
 const urls=import.meta.glob<string>(['./assets/ibm-plex/*.ttf','./assets/expanded/*.ttf'],{eager:true,query:'?url',import:'default'});
 const assets=new Map<string,Promise<LoadedFace>>();
 const embedded=new WeakMap<Doc,Map<string,Promise<{font:import('pdf-lib').PDFFont;outline:Font}>>>();
-export function bundledFontStyle(bold:boolean,italic:boolean):BundledFontStyle {
-  return bold?(italic?'BoldItalic':'Bold'):(italic?'Italic':'Regular');
-}
 export function loadBundledPdfFace(family:BundledFontFamily,style:BundledFontStyle):Promise<LoadedFace> {
   if(!family.styles.includes(style))return Promise.reject(Error('Font style is not available: '+family.label+' '+style));
   const name=family.id+'-'+style;
@@ -85,17 +54,13 @@ export async function embedBundledPdfFace(doc:Doc,family:BundledFontFamily,style
   }
   return pending;
 }
-function normalizedFamily(name:string) {
-  return name.replace(/^[A-Z]{6}\+/,'').toLowerCase().replace(/[-_\s]/g,'')
-    .replace(/(bolditalic|boldoblique|regular|italic|oblique|bold|psmt|mt)$/g,'');
-}
 /** Source-specific alternatives are ordered by real intended family/style.
  * A user preference can change the substitution order, not override a valid
  * original font glyph. Do not silently manufacture italic/bold faces. */
 export function bundledRecoveryCandidates(sourceName:string,category:BundledFontCategory,
   style:BundledFontStyle,preferred?:string){
-  const name=normalizedFamily(sourceName);
-  const matched=BUNDLED_PDF_FAMILIES.find(f=>normalizedFamily(f.id)===name)?.id;
+  const name=normalizeBundledFamily(sourceName);
+  const matched=BUNDLED_PDF_FAMILIES.find(f=>normalizeBundledFamily(f.id)===name)?.id;
   const metric=name.startsWith('calibri')?'Carlito':name.startsWith('cambria')?'Caladea':
     name.startsWith('arial')||name.startsWith('helvetica')?'LiberationSans':undefined;
   const normal=category==='mono'?['IBMPlexMono']:category==='serif'?['IBMPlexSerif','NotoSerif','Caladea']:
