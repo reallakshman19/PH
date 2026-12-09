@@ -1,9 +1,9 @@
 import type { Font } from '@pdf-lib/fontkit';
 import type { ArchivalFontAssetKey } from '../pdfa/assets/archivalFontBundle';
 import { loadArchivalFontkit } from '../pdfa/lazyFontkit';
-import { fontHasUsableCharacter } from './localFontLibrary';
+import { fontHasUsableCharacter, getPreferredBundledFont } from './localFontLibrary';
 
-import { BUNDLED_PDF_FAMILIES, normalizeBundledFamily, type BundledFontFamily, type BundledFontStyle, type BundledFontCategory } from './fontCatalogMetadata';
+import { BUNDLED_PDF_FAMILIES, normalizeBundledFamily, lookupBundledFamily, bundledFontStyle, type BundledFontFamily, type BundledFontStyle, type BundledFontCategory } from './fontCatalogMetadata';
 export { BUNDLED_PDF_FAMILIES, bundledFontStyle } from './fontCatalogMetadata';
 export type { BundledFontFamily, BundledFontStyle, BundledFontCategory } from './fontCatalogMetadata';
 type Doc = import('pdf-lib').PDFDocument;
@@ -84,4 +84,23 @@ export async function findBundledRecoveryFace(doc:Doc,sourceName:string,category
       return {...await embedBundledPdfFace(doc,family,actualStyle),family,style:actualStyle};
     }catch{/* A missing/unusable optional font does not stop editing. */}
   }
+}
+
+/** Shared authoring selection: explicit full-style family first, optional
+ * coverage-based substitution next. Never select an unshaped complex face
+ * as an independent-glyph writer. The actual result includes face and style. */
+export async function resolveBundledAuthoringFace(doc:Doc,requestedName:string|undefined,
+  bold:boolean,italic:boolean,text:string,standardFamily:string,allowFallback:boolean) {
+  const style=bundledFontStyle(bold,italic),requested=lookupBundledFamily(requestedName);
+  const chars=[...new Set(Array.from(text.replace(/[\r\n\t]/g,'')))];
+  if(requested?.nativeRecovery&&requested.styles.includes(style)){
+    try{
+      const {outline}=await loadBundledPdfFace(requested,style);
+      if(chars.every(c=>fontHasUsableCharacter(outline,c)))
+        return {...await embedBundledPdfFace(doc,requested,style),family:requested,style};
+    }catch{/* A failed asset load leaves the existing fallback path usable. */}
+  }
+  if(!allowFallback)return;
+  const category=requested?.category??(standardFamily.startsWith('Times')?'serif':standardFamily.startsWith('Courier')?'mono':'sans');
+  return findBundledRecoveryFace(doc,requestedName??standardFamily,category,style,chars,await getPreferredBundledFont());
 }
