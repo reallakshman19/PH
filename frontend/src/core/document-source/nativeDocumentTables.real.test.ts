@@ -2,6 +2,7 @@ import { describe,expect,it } from 'vitest';
 import { PDFDocument,StandardFonts,rgb } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
+import { rasterizePdfPageForOcr,type PdfRasterizerDocumentLike } from '../ocr/pdfPageRasterizer';
 import { readNativePageStructure } from './nativePageStructure';
 import { readNativeDocumentTables } from './nativeDocumentTables';
 import { importOcrTable } from '../ocr/ocrTableImport';
@@ -82,6 +83,39 @@ describe('shared disconnected native table query on real PDFs',()=>{
    const ids=blocks.flatMap(b=>b.wordIds??[]);
    expect(new Set(ids).size).toBe(ids.length);
    expect(new Set(structure!.words?.map(w=>w.id)).size).toBe(ids.length);
+  }finally{await doc.destroy();}
+ });
+ it('preserves a real merged engineering header and source-raised unit through native full-page Writer exports',async()=>{
+  const source=await PDFDocument.create(),sheet=source.addPage([420,280]),font=await source.embedFont(StandardFonts.Helvetica);
+  // Three logical columns, two header rows. First heading spans two rows;
+  // GLOBAL AXIS spans two columns. No line through either physical master.
+  for(const x of [50,150,350])sheet.drawLine({start:{x,y:80},end:{x,y:200},thickness:.5});
+  sheet.drawLine({start:{x:250,y:80},end:{x:250,y:160},thickness:.5});
+  for(const y of [80,120,200])sheet.drawLine({start:{x:50,y},end:{x:350,y},thickness:.5});
+  sheet.drawLine({start:{x:150,y:160},end:{x:350,y:160},thickness:.5});
+  for(const [text,x,y] of [['NODE',60,171],['GLOBAL AXIS',160,176],['VALUE',160,136],['UNIT',260,136],['001',60,96],['-1722',160,96],['kg/cm',260,96]] as const)
+   sheet.drawText(text,{x,y,font,size:12});
+  sheet.drawText('3',{x:260+font.widthOfTextAtSize('kg/cm',12),y:100.2,font,size:7.5});
+  const doc=await getDocument({data:(await source.save()).slice(),useSystemFonts:true}).promise;
+  try{
+   const raster=await rasterizePdfPageForOcr({document:doc as unknown as PdfRasterizerDocumentLike,pageIndex:0,skipNativePageRaster:true,signal:signal()});
+   expect(raster.imageBytes).toHaveLength(0);
+   const native=raster.nativePageResult!;
+   const tables=native.blocks.filter(b=>b.type==='table') as import('../ocr/types').OcrTableBlock[];
+   expect(tables).toHaveLength(1);
+   const data=importOcrTable(tables[0],{viewportTransform:native.viewportTransform}).data;
+   expect(data.rows[0].cells[0].rowSpan).toBe(2);
+   expect(data.rows[0].cells[1].colSpan).toBe(2);
+   expect(data.rows[2].cells[2].runs?.some(r=>r.text==='3'&&r.script==='super')).toBe(true);
+   expect(tableRowsForCsv(data)).toEqual([['NODE','GLOBAL AXIS',''],['','VALUE','UNIT'],['001','-1722','kg/cm³']]);
+   const html=tableDataToHtml(data);
+   expect(html).toContain('rowspan="2"');expect(html).toContain('colspan="2"');expect(html).toContain('<sup>3</sup>');
+   const region=createOcrRegion({id:tables[0].id,documentFingerprint:'rich-native-test',pageIndex:0,bbox:tables[0].rect,mode:'table',geometryProvenance:'pdf-user-space-v2'});
+   const result=await exportWriterDocx({elements:[createReviewedOcrTableWriterElement({documentFingerprint:'rich-native-test',region,tableData:data})]});
+   expect(result.fatal).toBe(false);
+   const xml=await (await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');
+   expect(xml).toContain('w:val="superscript"');expect(xml).toContain('w:gridSpan');expect(xml).toContain('w:vMerge');
+   expect(xml).toContain('>-1722</w:t>');expect(xml).toContain('>001</w:t>');
   }finally{await doc.destroy();}
  });
  it('uses the real source editor glyph advances to reconcile a long native show',async()=>{
