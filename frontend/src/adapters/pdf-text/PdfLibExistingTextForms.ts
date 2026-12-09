@@ -1,4 +1,5 @@
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
+import { planNativeBytePatches, sameDecodedBytes } from '@/core/existing-text/nativeBytePatch';
 import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
 import { nativeTextSourceKey, nativeTextSpanId, physicalNativeTextSource } from '@/core/existing-text/nativeTextSourceCatalog';
 import { byteSite, formInvocationPath, visitNativeFormScopes, type ByteSite, type Clip, type FormLink } from './nativeFormScopes';
@@ -169,20 +170,15 @@ export function planExistingFormTextEdit(
     : 'This text could not be rewritten safely inside its shared PDF object. The original is preserved.' };
 }
 
-function replaceSite(site: ByteSite, text: string) {
-  const replacement = new TextEncoder().encode(text);
-  const original = site.stream.decodedBytes;
-  const output = new Uint8Array(original.length + replacement.length - (site.end - site.start));
-  output.set(original.subarray(0, site.start), 0);
-  output.set(replacement, site.start);
-  output.set(original.subarray(site.end), site.start + replacement.length);
-  return output;
+function replaceSite(site: ByteSite, text: string, live: Uint8Array) {
+  return planNativeBytePatches(live, site.stream.decodedBytes,
+    [{start: site.start, end: site.end, bytes: new TextEncoder().encode(text)}]).bytes;
 }
 
 function cloneStream(plan: FormOccurrenceWritePlan, source: PDFRawStream, decoded: Uint8Array) {
   const next = plan.document.context.flateStream(decoded);
   for (const [name, value] of source.dict.entries()) {
-    if (!['Length', 'Filter', 'DecodeParms'].includes(name.decodeText())) next.dict.set(name, value);
+    if (!['Length', 'Filter', 'DecodeParms', 'DL'].includes(name.decodeText())) next.dict.set(name, value);
   }
   return next;
 }
@@ -218,14 +214,32 @@ export function applyExistingFormTextPlan(
     throw new Error('The PDF text occurrence changed before it could be written.');
   }
 
+  // Revalidate the entire path before allocating or publishing aliases. Each
+  // invocation's parent and leaf are the actual decoded current stream.
+  if (page.node.Resources() !== links[0].parentResources)
+    throw Error('The page resource binding changed before editing.');
+  const liveParents = links.map((link, i) => {
+    const parent = i === 0 ? source : links[i-1].form;
+    const resources = i === 0 ? page.node.Resources() :
+      parent.dict.lookupMaybe(name('Resources'), lib.PDFDict) ?? links[i-1].parentResources;
+    const xObjects = resources?.lookupMaybe(name('XObject'), lib.PDFDict);
+    if (resources !== link.parentResources || document.context.lookup(xObjects?.get(name(link.formName))) !== link.form)
+      throw Error('The selected Form resource binding changed before editing.');
+    const live = lib.decodePDFRawStream(parent).decode();
+    if (!sameDecodedBytes(live, link.doOperand.stream.decodedBytes)) throw Error('The selected Form invocation changed before editing.');
+    return live;
+  });
+  const lastForm = links[links.length-1].form;
+  const liveLeaf = lib.decodePDFRawStream(lastForm).decode();
+  const rewrittenLeaf = replaceSite(leaf, payload, liveLeaf);
   const pending: { ref: PDFRef; stream: PDFRawStream }[] = [];
-  let rewrittenForm = cloneStream(plan, links[links.length - 1].form, replaceSite(leaf, payload));
+  let rewrittenForm = cloneStream(plan, lastForm, rewrittenLeaf);
   for (let i = links.length - 1; i >= 0; i--) {
     const link = links[i];
     const ref = document.context.nextRef();
     pending.push({ ref, stream: rewrittenForm });
     const copied = isolateAlias(plan, link.parentResources, ref);
-    const rewrittenBytes = replaceSite(link.doOperand, copied.alias.toString());
+    const rewrittenBytes = replaceSite(link.doOperand, copied.alias.toString(), liveParents[i]);
     if (i > 0) {
       rewrittenForm = cloneStream(plan, links[i-1].form, rewrittenBytes);
       rewrittenForm.dict.set(name('Resources'), copied.resources);
