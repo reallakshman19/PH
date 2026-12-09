@@ -57,6 +57,7 @@ export async function augmentNativeSourceFont(page: Page, resource: string,
   const { font } = program;
   const glyphs = new Map<string,GlyphCode>();
   const additions = new Map<number,{text:string;width:number;needsWidth:boolean}>();
+  try {
   for (const text of new Set(missing)) {
     if (Array.from(text).length !== 1 || !/^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}]$/u.test(text)
         || /[\p{M}\p{C}]/u.test(text)) return;
@@ -71,6 +72,7 @@ export async function augmentNativeSourceFont(page: Page, resource: string,
     additions.set(code,{text,width,needsWidth:explicit === undefined});
     glyphs.set(text,{hex:code.toString(16).padStart(4,'0'),width});
   }
+  } catch { return; } // A valid subset may omit its optional cmap table.
   let cache=aliases.get(root);
   if (!cache) { cache=new Map(); aliases.set(root,cache); }
   const fingerprint=JSON.stringify([...additions].sort(([a],[b])=>a-b));
