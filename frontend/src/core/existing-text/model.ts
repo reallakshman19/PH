@@ -1,4 +1,4 @@
-import { nativeTextSourceKey } from './nativeTextSourceCatalog';
+import { nativeTextSpanId } from './nativeTextSourceCatalog';
 import type {
   ExistingTextEditIntent,
   ExistingTextEditability,
@@ -105,7 +105,7 @@ export function buildExistingTextSpan(
 
   return {
     id: item.nativeSource
-      ? `existing-text:native:${nativeTextSourceKey(item.nativeSource)}`
+      ? nativeTextSpanId(item.nativeSource)
       : createExistingTextSpanId(context, item.sourceIndex),
     ...(item.nativeSource ? { nativeSource: item.nativeSource } : {}),
     revisionId: context.revisionId,
