@@ -16,7 +16,7 @@ import { evaluateExistingTextUiCapability } from './PdfLibExistingTextUiEvaluati
 
 const context = { revisionId: 'font-fixture-revision', pageId: 'first', pageIndex: 0 };
 const donorChars = Array.from('Zs4éøΩβ−€Å');
-const labels = Array.from({ length: 10 }, (_, i) => 'AAA' + i);
+const labels = Array.from('ABCDEFGHIJ', character => 'AAA' + character);
 type Lib = Awaited<ReturnType<typeof pdfLib>>;
 let original: Uint8Array;
 let lib: Lib;
@@ -64,7 +64,7 @@ describe('verified Type0 font glyph inventory and native recovery', () => {
   // 100 independent saved-PDF mutations: ten target rows × ten donor glyphs.
   for (const label of labels) for (const character of donorChars) {
     it('preserves the source font when editing ' + label + ' with ' + character, async () => {
-      const { doc, page, content, items, resource, font } = await inspect();
+      const { doc, page, content, items, font } = await inspect();
       const span = buildExistingTextSpan(context, items.find(item => item.text === label)!);
       const source = resolveIndependentTextShow(content, span);
       if ('reason' in source) throw Error(source.reason);
@@ -78,7 +78,10 @@ describe('verified Type0 font glyph inventory and native recovery', () => {
         span, intent, provenance: source.show.provenance });
       const after = await inspect(result.pdfBytes);
       expect(after.items.map(item => item.text)).toEqual(labels.map(text => text === label ? replacement : text));
-      expect(after.items.every(item => item.fontName === resource)).toBe(true);
+      // pdf-lib gives each draw a distinct resource alias even though the
+      // aliases resolve to one physical font. Preserve the actual per-show
+      // alias, not the alias of the first show on the page.
+      expect(after.items.map(item => item.fontName)).toEqual(items.map(item => item.fontName));
       expect(after.items.map(item => item.transform)).toEqual(items.map(item => item.transform));
       const secondBefore = readExistingTextPageContentStreamsFromDocument(doc, 1, lib);
       const secondAfter = readExistingTextPageContentStreamsFromDocument(after.doc, 1, lib);
