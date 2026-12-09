@@ -1,5 +1,6 @@
+import { BUNDLED_PDF_FAMILIES } from '@/core/pdf-fonts/bundledFontCatalog';
 import { useEffect, useState } from 'react';
-import { importLocalFont, listLocalFonts, removeLocalFont, type ImportedFontRecord } from '@/core/pdf-fonts/localFontLibrary';
+import { importLocalFont, listLocalFonts, removeLocalFont, getPreferredBundledFont, setPreferredBundledFont, type ImportedFontRecord } from '@/core/pdf-fonts/localFontLibrary';
 import { Button } from '@/components/ui/Button';
 
 export function LocalFontSettings() {
@@ -8,11 +9,13 @@ export function LocalFontSettings() {
   const [permission,setPermission]=useState(false);
   const [busy,setBusy]=useState(false);
   const [status,setStatus]=useState('');
+  const [preferred,setPreferred]=useState('');
   useEffect(()=>{
     let active=true;
     void listLocalFonts().then(value=>{if(active)setFonts(value);},error=>{
       if(active)setStatus(error instanceof Error?error.message:String(error));
     });
+    void getPreferredBundledFont().then(value=>{if(active)setPreferred(value??'');});
     return ()=>{active=false;};
   },[]);
   async function add() {
@@ -38,8 +41,30 @@ export function LocalFontSettings() {
       setStatus('Removed '+font.family+' '+font.style+' from local library. Previously saved PDFs are unchanged.');
     } catch(error) { setStatus(error instanceof Error?error.message:String(error)); }
   }
+  async function changePreference(value:string) {
+    try { await setPreferredBundledFont(value||undefined); setPreferred(value); }
+    catch(error){setStatus(error instanceof Error?error.message:String(error));}
+  }
   return <>
-    <h2 id="docplane-settings-fonts-heading" className="text-lg font-semibold">Local PDF fonts</h2>
+    <h2 id="docplane-settings-fonts-heading" className="text-lg font-semibold">PDF fonts</h2>
+    <p className="mt-1 text-sm">3 standard families and {BUNDLED_PDF_FAMILIES.length} embeddable families ({BUNDLED_PDF_FAMILIES.reduce((total,f)=>total+f.styles.length,0)} bundled faces). Font files load on demand.</p>
+    <label className="mt-3 block text-sm font-medium">Preferred bundled substitute
+      <select aria-label="Preferred bundled substitute" className="mt-1 block w-full rounded-md border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-900"
+        value={preferred} onChange={event=>void changePreference(event.target.value)}>
+        <option value="">Automatic — match original family</option>
+        {BUNDLED_PDF_FAMILIES.filter(f=>f.nativeRecovery).map(f=><option key={f.id} value={f.id}>{f.label}</option>)}
+      </select>
+    </label>
+    <details className="mt-3 rounded-md border border-slate-200 p-2 dark:border-slate-700">
+      <summary className="cursor-pointer font-medium">Bundled font catalog</summary>
+      <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Helvetica, Times and Courier are standard PDF families. The following outline fonts are bundled locally.</p>
+      <div className="mt-2 space-y-1">
+        {BUNDLED_PDF_FAMILIES.map(f=><div key={f.id} className="flex flex-wrap justify-between gap-x-2 border-b border-slate-100 py-1 text-sm dark:border-slate-800">
+          <span>{f.label}</span><span className="text-xs text-slate-500 dark:text-slate-400">{f.styles.join(', ')}{f.nativeRecovery?'':' · shaping integration pending'}</span>
+        </div>)}
+      </div>
+    </details>
+    <h3 className="mt-5 font-semibold">Local imported fonts</h3>
     <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
       Import licensed static TTF or OTF faces for native text recovery. Files remain in this browser, not on a server.
       A matching face is used only when its glyph outlines and metrics agree with the original PDF.
