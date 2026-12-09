@@ -16,7 +16,7 @@ function median(v:number[]){const s=v.slice().sort((a,b)=>a-b);return s[Math.flo
  * order. A line cannot span a column gutter merely because baselines match.
  * Geometric criteria scale with measured type size; no inferred glyph widths. */
 export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:OcrAnyBlock[],transform:OcrAffineTransform,pageIndex:number){
- const [a,b,c,d,e,f]=transform;
+ const [a,b,c,d,,f]=transform;
  const positioned:Positioned[]=words.map(word=>{
   const n=word.nativeRun,box=projectRectWithAffineTransform(word.bbox,transform);
   return {word,box,baseline:b*n.baseline[0]+d*n.baseline[1]+f,height:box.height,
@@ -55,7 +55,9 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
  });
  // Estimate body size from the actual measured text population, not a
  // hard-coded font. Heading classification is conservative and editable.
- const body=median(positioned.filter(p=>p.horizontal).flatMap(p=>Array(Math.min(40,p.word.text.length)).fill(p.height) as number[]));
+ const weighted=positioned.filter(p=>p.horizontal).map(p=>({height:p.height,weight:Math.min(40,p.word.text.length)})).sort((p,q)=>p.height-q.height);
+ const half=weighted.reduce((n,p)=>n+p.weight,0)/2;let count=0;
+ const body=weighted.find(p=>(count+=p.weight)>=half)?.height??0;
  const byId=new Map(lineRecords.map(r=>[r.line.id,r]));
  const provisional:OcrAnyBlock[]=lineRecords.map(({line,size,horizontal})=>{
   const heading=horizontal&&body>0&&size>=body*1.25&&line.text.length<=100;

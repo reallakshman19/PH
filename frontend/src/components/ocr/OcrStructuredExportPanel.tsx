@@ -39,6 +39,7 @@ import {
   type ExportOcrMarkdownZipInput,
   type OcrMarkdownZipExportResult,
 } from '@/core/ocr/export/ocrMarkdownZipExport';
+import { OcrDocxDownloadButton } from './OcrDocxDownloadButton';
 import { convertOcrDocumentToWriterElements } from '@/core/ocr/ocrDocumentToWriterV2';
 
 export type OcrStructuredExportFormat = 'markdown' | 'text' | 'json';
@@ -78,7 +79,6 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
 }) => {
   const [format, setFormat] = React.useState<OcrStructuredExportFormat>('markdown');
   const [copied, setCopied] = React.useState(false);
-  const [docxExporting,setDocxExporting]=React.useState(false);
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
   const exportSourceKey = React.useMemo(
     () =>
@@ -233,20 +233,6 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
     URL.revokeObjectURL(url);
 
     setStatusMessage(`Downloaded ${extensions[format].toUpperCase()} file.`);
-  };
-
-  const handleDocxDownload=async()=>{
-    if(!ocrResult||docxExporting)return;
-    setDocxExporting(true);
-    try{
-      const {exportOcrDocumentDocx}=await import('@/core/ocr/export/exportOcrDocumentDocx');
-      const title=(documentFileName??'document').replace(/\.pdf$/i,'');
-      const result=await exportOcrDocumentDocx(ocrResult,title);
-      const bytes=result.bytes.slice();
-      downloadBlob(new Blob([bytes],{type:result.mimeType}),title+(effectiveCoverage.downloadMode==='partial'?'-partial':'')+'.docx');
-      setStatusMessage('Downloaded Word document ('+result.sourcePageCount+' source pages). '+[...result.warnings,...result.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' '));
-    }catch(error){setStatusMessage('Word export failed: '+String(error));}
-    finally{setDocxExporting(false);}
   };
 
   const handleCancelZip = () => {
@@ -579,9 +565,7 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
           <span>{zipExporting ? (zipProgressText ?? 'Building Markdown ZIP...') : downloadZipButtonLabel}</span>
         </Button>
 
-        <Button variant="secondary" size="sm" disabled={isRunning||docxExporting||!ocrResult||effectiveCoverage.downloadMode==='disabled'} onClick={()=>void handleDocxDownload()} data-testid="ocr-export-docx-btn">
-          <Download className="h-3.5 w-3.5 mr-1" />{docxExporting?'Building Word...':'Download '+(effectiveCoverage.downloadMode==='partial'?'partial ':'')+'DOCX'}
-        </Button>
+        <OcrDocxDownloadButton key={exportSourceKey} result={ocrResult} title={documentFileName} disabled={isRunning||effectiveCoverage.downloadMode==='disabled'} partial={effectiveCoverage.downloadMode==='partial'} onStatus={setStatusMessage}/>
 
         {zipExporting ? (
           <Button

@@ -15,6 +15,9 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   return pageIndex===undefined?[]:[{...element,pageIndex}];
  });
  const warnings=[...(conversion.warnings??[])];
+ if(entries.some(e=>e.page?.pageType==='mixed'||e.page?.pageType==='imageHeavy'||e.page?.pageType==='engineeringDrawing'||e.page?.blocks.some(b=>b.type==='figure'))){
+  warnings.push('This editable export contains recognized text and tables; source figure/image assets are not yet carried automatically. Retain the original PDF for graphical content.');
+ }
  for(const [index,entry] of entries.entries()){
   const marker=formatCoverageMarker(entry);
   if(!marker||entry.outcome?.status==='blank'||entry.page?.isBlankPage)continue;
