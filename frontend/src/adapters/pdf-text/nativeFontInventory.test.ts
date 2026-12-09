@@ -6,6 +6,7 @@ import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSource
 import { buildExistingTextSpan, createExistingTextEditIntent } from '@/core/existing-text/model';
 import { resolveIndependentTextShow } from '@/core/existing-text/independentTextShow';
 import { encodeTextForFont } from '@/core/pdf-fonts';
+import { augmentNativeSourceFont, serializeIdentityUnicodeMap } from './nativeFontAugmentation';
 import { inventoryNativeFont, verifiedNativeFontMetadata } from './nativeFontInventory';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
@@ -22,7 +23,7 @@ let lib: Lib;
 
 beforeAll(async () => {
   lib = await pdfLib();
-  const { default: data } = await import('@/core/ocr/assets/drawing-ocr-sans.ttf?inline');
+  const { default: data } = await import('@/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-Regular.ttf?inline');
   const doc = await lib.PDFDocument.create();
   doc.registerFontkit(await loadArchivalFontkit());
   const font = await doc.embedFont(lib.decodeFromBase64DataUri(data), { subset: true });
@@ -42,7 +43,8 @@ async function inspect(bytes = original) {
   const page = doc.getPage(0);
   const content = readExistingTextPageContentStreamsFromDocument(doc, 0, lib);
   const items = listNativeTextSourceItems(content, context);
-  const resource = items[0].fontName;
+  const resource = items[0]?.fontName;
+  if (!resource) throw Error('Expected a physical source font resource');
   const font = extractPdfFontFromPage(page, resource, lib)!;
   const decoder = content.fontDecoders?.[resource];
   // Build inventory from the physical resource rather than PDF.js text items.
@@ -113,5 +115,57 @@ describe('verified Type0 font glyph inventory and native recovery', () => {
     const verified = await verifiedNativeFontMetadata(altered.page, altered.font, altered.decoder, lib);
     expect(encodeTextForFont('Z', verified, 12)).toMatchObject({ status: 'missing-glyphs', missingCharacters: ['Z'] });
     expect(encodeTextForFont('s', verified, 12)).toHaveProperty('status', 'encodable');
+  });
+});
+
+describe('font program outline exists without ToUnicode', () => {
+  it('recovers missing mapped characters without changing the shared original font program or page', async () => {
+    const { default: data } = await import('@/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-Regular.ttf?inline');
+    const doc = await lib.PDFDocument.create();
+    doc.registerFontkit(await loadArchivalFontkit());
+    const font = await doc.embedFont(lib.decodeFromBase64DataUri(data), { subset: false });
+    const page = doc.addPage([612,792]), second = doc.addPage([612,792]);
+    page.drawText('AAAA', {font,x:72,y:700,size:12});
+    second.drawText('SIBLING', {font,x:72,y:700,size:12});
+    const loaded = await lib.PDFDocument.load(await doc.save());
+    const sourcePage = loaded.getPage(0);
+    const content = readExistingTextPageContentStreamsFromDocument(loaded,0,lib);
+    const resource = listNativeTextSourceItems(content,context)[0]?.fontName;
+    if (!resource) throw Error('Missing original resource');
+    const decoder = content.fontDecoders?.[resource];
+    if (!decoder) throw Error('Missing original decoder');
+    const key = lib.PDFName.of;
+    const root = sourcePage.node.Resources()!.lookup(key('Font'),lib.PDFDict).lookup(key(resource),lib.PDFDict);
+    const retained = new Map([...decoder.toUnicode].filter(([,text]) => !['Z','s','4'].includes(text)));
+    root.set(key('ToUnicode'),loaded.context.register(loaded.context.flateStream(serializeIdentityUnicodeMap(retained))));
+    const sourceBytes = await loaded.save();
+    const sourceDoc = await lib.PDFDocument.load(sourceBytes);
+    const source = readExistingTextPageContentStreamsFromDocument(sourceDoc,0,lib);
+    const span = buildExistingTextSpan(context,listNativeTextSourceItems(source,context)[0]);
+    const provenance = resolveIndependentTextShow(source,span);
+    if ('reason' in provenance) throw Error(provenance.reason);
+    const replacementText = 'AZs4';
+    const result = await evaluateExistingTextUiCapability({pdfBytes:sourceBytes,currentRevisionId:context.revisionId,span,replacementText});
+    if (result.status !== 'native') throw Error(JSON.stringify(result));
+    expect(result.nativeFit.layoutAdvisory).toContain('Unicode mappings recovered');
+    const final = await replaceSimpleExistingTextTj({pdfBytes:sourceBytes,currentRevisionId:context.revisionId,
+      span,intent:result.intent,provenance:result.provenance});
+    const afterDoc = await lib.PDFDocument.load(final.pdfBytes);
+    const after = readExistingTextPageContentStreamsFromDocument(afterDoc,0,lib);
+    expect(listNativeTextSourceItems(after,context).map(item=>item.text).join('')).toBe(replacementText);
+    const oldFont=sourceDoc.getPage(1).node.Resources()!.lookup(key('Font'),lib.PDFDict);
+    const newFont=afterDoc.getPage(1).node.Resources()!.lookup(key('Font'),lib.PDFDict);
+    expect(newFont.toString()).toBe(oldFont.toString());
+    const oldSecond=readExistingTextPageContentStreamsFromDocument(sourceDoc,1,lib);
+    const newSecond=readExistingTextPageContentStreamsFromDocument(afterDoc,1,lib);
+    expect(newSecond.streams.map(s=>Array.from(s.decodedBytes))).toEqual(oldSecond.streams.map(s=>Array.from(s.decodedBytes)));
+    const oldRoot=sourceDoc.getPage(0).node.Resources()!.lookup(key('Font'),lib.PDFDict).lookup(key(resource),lib.PDFDict);
+    const alias=afterDoc.getPage(0).node.Resources()!.lookup(key('Font'),lib.PDFDict);
+    const added=alias.keys().find(name=>name.decodeText().startsWith('PDFHubEdit'));
+    expect(added).toBeDefined();
+    const newRoot=alias.lookup(added!,lib.PDFDict);
+    const descriptorRef=(dict: import('pdf-lib').PDFDict)=>dict.lookup(key('DescendantFonts'),lib.PDFArray).lookup(0,lib.PDFDict).get(key('FontDescriptor'))?.toString();
+    expect(descriptorRef(newRoot)).toBe(descriptorRef(oldRoot));
+    expect(await augmentNativeSourceFont(sourceDoc.getPage(0),resource,source.fontDecoders?.[resource],['🦄'],lib)).toBeUndefined();
   });
 });
