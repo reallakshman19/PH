@@ -16,6 +16,7 @@ import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { resolveBestMatchingStandard14Font } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { applyNativeExistingTextMoveToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
+import { applyNativeGlyphMutationToDocument } from './PdfLibNativeGlyphMutation';
 import { embedExistingTextLayoutFont, formatSourceTextFill } from './PdfLibExistingTextLayoutFont';
 
 import { resolveIndependentTextRow } from '@/core/existing-text/independentTextShow';
@@ -95,6 +96,13 @@ export async function applyMoveTextFrameToDocument(
         sourceSpan.pageIndex !== input.pageIndex || sourceSpan.pageId !== input.intent.pageId ||
         frame.spanIds.length !== 1 || frame.spanIds[0] !== sourceSpan.id || frame.text !== sourceSpan.text) {
       throw new Error('The selected text no longer matches this page or revision.');
+    }
+    if (sourceSpan.nativeSource?.formPath) {
+      const moved=applyNativeGlyphMutationToDocument(document,lib,{
+        currentRevisionId:input.currentRevisionId,span:sourceSpan,range:{start:0,end:sourceSpan.text.length},
+        edit:{kind:'move',dxPage:targetPosition.x-frame.bounds.x,dyPage:targetPosition.y-frame.bounds.y},signal:input.signal,
+      });
+      return {mutatedBytes:new Uint8Array(),newBounds,warnings:moved.warnings};
     }
     applyNativeExistingTextMoveToDocument(document, lib, {
       span: sourceSpan,

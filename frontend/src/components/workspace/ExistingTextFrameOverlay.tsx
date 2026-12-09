@@ -262,7 +262,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         addToast({
           type: 'success',
           title: 'Text frame moved',
-          message: `Repositioned frame to (${targetXPt}, ${targetYPt}) pt`,
+          message: result.message ?? `Repositioned frame to (${targetXPt}, ${targetYPt}) pt`,
         });
       } catch (err) {
         addToast({

@@ -113,6 +113,8 @@ function makePlan(
 }
 
 type FormTextPlan = NonNullable<ReturnType<typeof makePlan>>;
+/** Physical occurrence writer reused by source-bound glyph operations. */
+type FormOccurrenceWritePlan = Pick<FormTextPlan, 'document' | 'lib' | 'leaf' | 'links' | 'payload'>;
 type Resolution = { kind: 'none' } | { kind: 'unsafe'; reason: string } | { kind: 'editable'; plan: FormTextPlan };
 
 export function planExistingFormTextEdit(
@@ -177,7 +179,7 @@ function replaceSite(site: ByteSite, text: string) {
   return output;
 }
 
-function cloneStream(plan: FormTextPlan, source: PDFRawStream, decoded: Uint8Array) {
+function cloneStream(plan: FormOccurrenceWritePlan, source: PDFRawStream, decoded: Uint8Array) {
   const next = plan.document.context.flateStream(decoded);
   for (const [name, value] of source.dict.entries()) {
     if (!['Length', 'Filter', 'DecodeParms'].includes(name.decodeText())) next.dict.set(name, value);
@@ -185,7 +187,7 @@ function cloneStream(plan: FormTextPlan, source: PDFRawStream, decoded: Uint8Arr
   return next;
 }
 
-function isolateAlias(plan: FormTextPlan, resources: PDFDict, ref: PDFRef): { resources: PDFDict; alias: PDFName } {
+function isolateAlias(plan: FormOccurrenceWritePlan, resources: PDFDict, ref: PDFRef): { resources: PDFDict; alias: PDFName } {
   const name = plan.lib.PDFName.of;
   const cloned = resources.clone();
   const xObjects = resources.lookup(name('XObject'), plan.lib.PDFDict).clone();
@@ -200,7 +202,7 @@ function isolateAlias(plan: FormTextPlan, resources: PDFDict, ref: PDFRef): { re
 /** Publish one new contents entry and a private branch of resource bindings.
  * The old page/Form resources and every unselected invocation remain intact. */
 export function applyExistingFormTextPlan(
-  plan: FormTextPlan, pageIndex: number, signal?: AbortSignal,
+  plan: FormOccurrenceWritePlan, pageIndex: number, signal?: AbortSignal,
 ): ExistingTextSimpleReplacementProof['contentTopology'] {
   const { document, lib, leaf, links, payload } = plan;
   const name = lib.PDFName.of;

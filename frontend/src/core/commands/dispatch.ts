@@ -2218,7 +2218,7 @@ export async function dispatchPdfCommand(
         return commandSuccess(
           command,
           true,
-          `Moved text frame to (${intent.targetPosition.x}, ${intent.targetPosition.y}) [bounds: ${moveResult.newBounds.width}x${moveResult.newBounds.height}]`,
+          `Moved text frame to (${intent.targetPosition.x}, ${intent.targetPosition.y}) [bounds: ${moveResult.newBounds.width}x${moveResult.newBounds.height}]${moveResult.warnings?.length ? ' — Warning: '+moveResult.warnings.join(' ') : ''}`,
           result.nextBytes,
           result.nextPageCount,
         );
