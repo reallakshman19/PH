@@ -1,3 +1,4 @@
+import { readNativePageSource } from '../pdf-text/nativePageSourceCache';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from '../pdf-text/PdfLibExistingTextContentStreams';
 import { installNativePageContentPatch } from '../pdf-text/PdfLibExistingTextReplacement';
@@ -20,9 +21,8 @@ export function readNativePageFillsFromDocument(document: Doc, lib: Lib, context
 }
 
 export async function readNativePageFills(bytes: Uint8Array, context: ExistingTextPageContext) {
-  const lib = await pdfLib();
-  const document = await lib.PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: false });
-  return readNativePageFillsFromDocument(document, lib, context);
+  const { document, content } = await readNativePageSource(bytes, context.pageIndex);
+  return listNativePageFills(content, context, pageBounds(document, context.pageIndex));
 }
 
 export function applyNativePageFillEdit(document: Doc, lib: Lib, context: ExistingTextPageContext,
