@@ -1,7 +1,7 @@
 import { freeTextFace, isEmbeddedEditorFont } from '@/core/annotations/freeTextTypography';
 import { bundledFontStyle, findBundledRecoveryFace } from '@/core/pdf-fonts/bundledFontCatalog';
 import { lookupBundledFamily } from '@/core/pdf-fonts/fontCatalogMetadata';
-import { getPreferredBundledFont } from '@/core/pdf-fonts/localFontLibrary';
+import { getPreferredBundledFont, fontHasUsableCharacter } from '@/core/pdf-fonts/localFontLibrary';
 import { embedEditorPdfFont } from '@/core/pdf-fonts/editorPdfFont';
 import { standardFontForBaseFont } from './PdfLibExistingTextFont';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -36,7 +36,7 @@ export async function findBundledTextFont(document: Doc, baseFont: string, chara
   if(explicit){
     try{
       const existing=await embedEditorPdfFont(document,face,bold,italic);
-      if(existing.outline&&characters.every(c=>existing.outline!.hasGlyphForCodePoint(c.codePointAt(0)!)))
+      if(existing.outline&&characters.every(c=>fontHasUsableCharacter(existing.outline!,c)))
         return {...existing,outline:existing.outline, family:lookupBundledFamily(family),style:bundledFontStyle(bold,italic)};
     }catch{/* use the shared resolver */}
   }
