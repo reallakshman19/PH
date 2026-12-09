@@ -15,11 +15,15 @@ export interface ImportedFontRecord {
 
 interface FontDatabase extends DBSchema {
   fonts: {key: string; value: ImportedFontRecord};
+  settings: {key: 'preferredBundledFont'; value: string};
 }
 let db: ReturnType<typeof openDB<FontDatabase>> | undefined;
 function database() {
-  if (!db) db = openDB<FontDatabase>('docplane-local-fonts', 1, {
-    upgrade(database) { database.createObjectStore('fonts', {keyPath:'id'}); },
+  if (!db) db = openDB<FontDatabase>('docplane-local-fonts', 2, {
+    upgrade(database) {
+      if(!database.objectStoreNames.contains('fonts'))database.createObjectStore('fonts', {keyPath:'id'});
+      if(!database.objectStoreNames.contains('settings'))database.createObjectStore('settings');
+    },
     blocking() { void db?.then(connection => connection.close()); db = undefined; },
   }).catch(error => { db = undefined; throw error; });
   return db;
@@ -91,4 +95,16 @@ export function fontHasUsableCharacter(outline:Font,text:string) {
   return /^\p{Zs}$/u.test(text) ? !path.trim() && glyph.advanceWidth>0 :
     !!path.trim() && [box.minX,box.minY,box.maxX,box.maxY].every(Number.isFinite) &&
     box.maxX>box.minX && box.maxY>box.minY;
+}
+
+export async function getPreferredBundledFont():Promise<string|undefined> {
+  if(typeof indexedDB==='undefined')return;
+  try{return await (await database()).get('settings','preferredBundledFont');}
+  catch{return undefined;} // Original-family automatic resolution remains available.
+}
+
+export async function setPreferredBundledFont(family:string|undefined) {
+  const connection=await database();
+  if(family)await connection.put('settings',family,'preferredBundledFont');
+  else await connection.delete('settings','preferredBundledFont');
 }
