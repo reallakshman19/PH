@@ -60,11 +60,14 @@ for(const style of styles){
     for(const [i,label] of labels.entries()){
       const option=select.locator('option').filter({hasText:new RegExp('^'+label+'(?:\\s|$)')});
       await expect(option).toHaveCount(1);
-      await select.selectOption((await option.getAttribute('value'))!);
+      const priorId=(await option.getAttribute('value'))!;
+      await select.selectOption(priorId);
       await field.fill(expected[i]);
       await page.getByTestId('existing-text-check-btn').click();
       await expect(page.getByText(/Missing glyphs recovered from your matching local font/).first()).toBeVisible();
       await apply.click();
+      await expect(apply).toHaveText('Apply text edit');
+      await expect.poll(async()=>await select.locator('option').evaluateAll((options,id)=>options.some(option=>(option as HTMLOptionElement).value===id),priorId)).toBe(false);
       await expect(page.getByText('Existing text updated',{exact:true}).last()).toBeVisible();
       // Mixed source/donor text may be shown as separate inspector entries.
       // Verify each native commit with the actual downloaded PDF instead of
