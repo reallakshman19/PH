@@ -56,8 +56,9 @@ async function inspect(bytes = original) {
 describe('verified Type0 font glyph inventory and native recovery', () => {
   it('identifies the actual embedded family and includes glyphs outside the selected show', async () => {
     const { inventory } = await inspect();
-    expect(inventory.postscriptName).not.toBe('');
-    expect(inventory.familyName).not.toBe('');
+    // A real pdf-lib subset may omit name records. Glyph verification must
+    // not depend on those optional records (full-font case below checks names).
+    expect(inventory.glyphs.size).toBeGreaterThan(10);
     for (const c of donorChars) expect([...inventory.glyphs.values()].some(g => g.text === c)).toBe(true);
   });
   // 100 independent saved-PDF mutations: ten target rows × ten donor glyphs.
@@ -134,6 +135,9 @@ describe('font program outline exists without ToUnicode', () => {
     if (!resource) throw Error('Missing original resource');
     const decoder = content.fontDecoders?.[resource];
     if (!decoder) throw Error('Missing original decoder');
+    const fullInventory = await inventoryNativeFont(sourcePage,resource,decoder,lib);
+    expect(fullInventory?.postscriptName).toBe('IBMPlexSans');
+    expect(fullInventory?.familyName).toBe('IBM Plex Sans');
     const key = lib.PDFName.of;
     const root = sourcePage.node.Resources()!.lookup(key('Font'),lib.PDFDict).lookup(key(resource),lib.PDFDict);
     const retained = new Map([...decoder.toUnicode].filter(([,text]) => !['Z','s','4'].includes(text)));
