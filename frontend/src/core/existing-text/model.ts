@@ -1,3 +1,4 @@
+import { nativeTextRowId } from './nativeTextRows';
 import { nativeTextSpanId } from './nativeTextSourceCatalog';
 import type {
   ExistingTextEditIntent,
@@ -104,10 +105,11 @@ export function buildExistingTextSpan(
     });
 
   return {
-    id: item.nativeSource
+    id: item.nativeRow ? nativeTextRowId(item.nativeRow) : item.nativeSource
       ? nativeTextSpanId(item.nativeSource)
       : createExistingTextSpanId(context, item.sourceIndex),
     ...(item.nativeSource ? { nativeSource: item.nativeSource } : {}),
+    ...(item.nativeRow ? { nativeRow: item.nativeRow } : {}),
     revisionId: context.revisionId,
     pageId: context.pageId,
     pageIndex: context.pageIndex,
