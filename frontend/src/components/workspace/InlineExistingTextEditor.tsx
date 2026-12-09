@@ -1,3 +1,4 @@
+import { readNativeSelectionSpans } from './nativeTextSelection';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import type {
@@ -38,6 +39,7 @@ export interface InlineExistingTextEditorProps {
   pageNumber: number;
   pageId: string;
   sourceIndex: number;
+  nativeSpan?: ExistingTextSpan;
   initialText: string;
   mode?: 'edit' | 'widen';
   bounds: {
@@ -78,6 +80,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
   pageNumber,
   pageId,
   sourceIndex,
+  nativeSpan,
   initialText,
   mode = 'edit',
   bounds,
@@ -153,6 +156,18 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     const resolveSpan = async () => {
       if (!workingBytes || !documentKey) return;
       try {
+        if (nativeSpan) {
+          const spans = await readNativeSelectionSpans(workingBytes, { revisionId: documentKey, pageId, pageIndex: pageNumber - 1 });
+          if (!active) return;
+          const matched = spans.find(candidate => candidate.id === nativeSpan.id);
+          if (!matched) return; // Never reinterpret a lost native owner as a displayed index.
+          setSpan(matched);
+          setPageSpans(spans);
+          const grids = detectTableGridsForPage(spans);
+          setTableGrids(grids);
+          setTableCell(findTableCellForSpan(matched, grids));
+          return;
+        }
         const lease = await PdfRendererAdapter.acquireDocument(workingBytes);
         try {
           const page = await lease.doc.getPage(pageNumber);
@@ -190,7 +205,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
     return () => {
       active = false;
     };
-  }, [workingBytes, documentKey, pageNumber, pageId, sourceIndex]);
+  }, [workingBytes, documentKey, pageNumber, pageId, sourceIndex, nativeSpan]);
 
   // 2. Select text and focus input on mount or mode change
   useEffect(() => {
