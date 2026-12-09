@@ -1,7 +1,8 @@
+import { LocalFontSettings } from './LocalFontSettings';
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { CircleHelp, FileText, FlaskConical, Monitor, Moon, PanelsTopLeft, Sun, X } from 'lucide-react';
+import { CircleHelp, FileText, FlaskConical, Monitor, Moon, PanelsTopLeft, Sun, Type, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { APP_BRAND } from '@/core/appBrand';
 import { useEditorStore } from '@/core/editor/store';
@@ -83,6 +84,7 @@ export function SettingsPanel({ isMobile, onClose, fallbackFocus, mockEnabled, m
                 { id: 'appearance', label: 'Appearance', Icon: Sun },
                 { id: 'workspace', label: 'Workspace', Icon: PanelsTopLeft },
                 { id: 'document', label: 'Current document', Icon: FileText },
+                { id: 'fonts', label: 'PDF fonts', Icon: Type },
                 { id: 'help', label: 'Shortcuts & help', Icon: CircleHelp },
               ].map(({ id, label, Icon }) => (
                 <a key={id} href={`#docplane-settings-${id}`} onClick={(event) => {
@@ -141,6 +143,9 @@ export function SettingsPanel({ isMobile, onClose, fallbackFocus, mockEnabled, m
                   <dt>Page</dt><dd>{currentPage} of {pageCount}</dd>
                   <dt>Zoom</dt><dd>{zoom}%</dd>
                 </dl> : <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">No PDF is open.</p>}
+              </section>
+              <section id="docplane-settings-fonts" tabIndex={-1} className={sectionClass} aria-labelledby="docplane-settings-fonts-heading">
+                <LocalFontSettings />
               </section>
               <section id="docplane-settings-help" tabIndex={-1} className={sectionClass} aria-labelledby="docplane-settings-help-heading">
                 <h2 id="docplane-settings-help-heading" className="text-lg font-semibold">Shortcuts &amp; help</h2>

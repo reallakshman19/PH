@@ -56,6 +56,8 @@ export interface ThumbnailRenderResource {
 }
 
 export interface TextLayerItem {
+  nativeSpan?: import('@/core/existing-text/types').ExistingTextSpan;
+  hitPolygon?: import('@/core/existing-text/nativeSelectionGeometry').SelectionPolygon;
   id: string;
   sourceIndex?: number;
   text: string;

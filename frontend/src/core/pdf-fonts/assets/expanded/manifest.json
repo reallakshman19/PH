@@ -1,0 +1,213 @@
+{
+  "formatVersion": 1,
+  "assets": [
+    {
+      "file": "Carlito-Regular.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/carlito/Carlito-Regular.ttf",
+      "gitBlobSha1": "427b95989fee609ab683d800ad00e22a4b14ecad",
+      "license": "carlito-ofl.txt"
+    },
+    {
+      "file": "Carlito-Bold.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/carlito/Carlito-Bold.ttf",
+      "gitBlobSha1": "67543b5a1efe4b910317116b02e8e9e01659692e",
+      "license": "carlito-ofl.txt"
+    },
+    {
+      "file": "Carlito-Italic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/carlito/Carlito-Italic.ttf",
+      "gitBlobSha1": "8dc3c84edfc8f0b6c6acdbd112abfda827b484ac",
+      "license": "carlito-ofl.txt"
+    },
+    {
+      "file": "Carlito-BoldItalic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/carlito/Carlito-BoldItalic.ttf",
+      "gitBlobSha1": "e2c5d8803828d9a3373459d71cf18ec06753cef5",
+      "license": "carlito-ofl.txt"
+    },
+    {
+      "file": "Caladea-Regular.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/caladea/Caladea-Regular.ttf",
+      "gitBlobSha1": "a490e8f0ee259187614fb36ff3e6fae98dc5b355",
+      "license": "caladea-ofl.txt"
+    },
+    {
+      "file": "Caladea-Bold.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/caladea/Caladea-Bold.ttf",
+      "gitBlobSha1": "a4a9703fbce8958e5dc141a5b498255d9e7a3d97",
+      "license": "caladea-ofl.txt"
+    },
+    {
+      "file": "Caladea-Italic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/caladea/Caladea-Italic.ttf",
+      "gitBlobSha1": "2c910c61f92637fd3ec1332340f14f80a0f82573",
+      "license": "caladea-ofl.txt"
+    },
+    {
+      "file": "Caladea-BoldItalic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/caladea/Caladea-BoldItalic.ttf",
+      "gitBlobSha1": "a9bb487022313de900d5c665baf9ebb166d38c84",
+      "license": "caladea-ofl.txt"
+    },
+    {
+      "file": "NotoSans-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSans/NotoSans-Regular.ttf",
+      "gitBlobSha1": "d55220958aa51eeeb85048d746eabe43d2cd9f14",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSans-Bold.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSans/NotoSans-Bold.ttf",
+      "gitBlobSha1": "27131f8f479947ef1b6c1d0bc9ad5ab3d30bd831",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSans-Italic.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSans/NotoSans-Italic.ttf",
+      "gitBlobSha1": "c7c67b281b9c6134c4be186cdd4639688e08855e",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSans-BoldItalic.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSans/NotoSans-BoldItalic.ttf",
+      "gitBlobSha1": "1c06d9a8c3ef7067446f8a24a501b8648b549404",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSerif-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSerif/NotoSerif-Regular.ttf",
+      "gitBlobSha1": "8ef59c11cbdad66a73a9b4ea381ec3e5dcf45faf",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSerif-Bold.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSerif/NotoSerif-Bold.ttf",
+      "gitBlobSha1": "3d1ffeba22aaf475e37f231b8e159dacab0fe4f9",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSerif-Italic.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSerif/NotoSerif-Italic.ttf",
+      "gitBlobSha1": "c6463b3e2af4fccc50f7da860196edfb5bd25b9c",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSerif-BoldItalic.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSerif/NotoSerif-BoldItalic.ttf",
+      "gitBlobSha1": "802a235f2117565bcb8f366a9fbada205193324f",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansTamil-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansTamil/NotoSansTamil-Regular.ttf",
+      "gitBlobSha1": "e64d13fe042ce2705eba95658c481552044f3476",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansTamil-Bold.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansTamil/NotoSansTamil-Bold.ttf",
+      "gitBlobSha1": "a104b5c704a63045f74fd792a593203da55aaf8e",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansDevanagari-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Regular.ttf",
+      "gitBlobSha1": "d9167f632b699b82eb81e0e0ad1ddb89bcdbd6c3",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansDevanagari-Bold.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansDevanagari/NotoSansDevanagari-Bold.ttf",
+      "gitBlobSha1": "6fdb1c1a31ae8cebadb3ca02878cfdacf75ddfe4",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansArabic-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansArabic/NotoSansArabic-Regular.ttf",
+      "gitBlobSha1": "ce21d4f5ac8765b51b9eedb1bb5c0069ee8115a4",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansArabic-Bold.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansArabic/NotoSansArabic-Bold.ttf",
+      "gitBlobSha1": "8819e4df65ce3884a2ac2ecdedeb2d9a8caa353c",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansBengali-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansBengali/NotoSansBengali-Regular.ttf",
+      "gitBlobSha1": "3e66c1a9ea885b999ce9736aa3b509cc51935fff",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansBengali-Bold.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansBengali/NotoSansBengali-Bold.ttf",
+      "gitBlobSha1": "267c839f225d5c0e7c3f13f612427486ee3b2413",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansSymbols2-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansSymbols2/NotoSansSymbols2-Regular.ttf",
+      "gitBlobSha1": "d786ee8fd3e7d6b0c431ab10fdcab0003fd27897",
+      "license": "noto-ofl.txt"
+    },
+    {
+      "file": "NotoSansMath-Regular.ttf",
+      "sourceRepository": "notofonts/noto-fonts",
+      "sourceRevision": "ffebf8c1ee449e544955a7e813c54f9b73848eac",
+      "sourcePath": "hinted/ttf/NotoSansMath/NotoSansMath-Regular.ttf",
+      "gitBlobSha1": "268f9ec650e2adcb63c806a9a8ffc224c4bd06f9",
+      "license": "noto-ofl.txt"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { NativePageFillOverlay } from './NativePageFillOverlay';
 import { selectedMarkupTextRects } from './textSelectionGeometry';
 import React from 'react';
 import { pdfEnggLabels, useEnggTools, type PdfEnggTool } from '@/components/shell/EnggTools';
@@ -9,6 +10,8 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useMockPdf } from '@/hooks/useMockPdf';
 
 import { PdfRendererAdapter, type PdfDocumentLease, type TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
+import { useNativeTextHitItems, pickNativeTextHit, primaryNativeHitItems } from './nativeTextSelection';
+import type { ExistingTextSpan } from '@/core/existing-text/types';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { selectionBounds } from '@/core/cad-geometry/cadSelectionNavigation';
 import type { SceneRect } from '@/core/cad-geometry/sourceScene';
@@ -1334,6 +1337,7 @@ export const DocumentWorkspace: React.FC = () => {
         pageNumber: number,
         pageId: string,
         sourceIndex: number,
+        nativeSpan?: ExistingTextSpan,
       ) => {
         if (!documentKey) {
           return;
@@ -1344,6 +1348,7 @@ export const DocumentWorkspace: React.FC = () => {
             documentKey,
           pageId,
           sourceIndex,
+          ...(nativeSpan ? { nativeSpan } : {}),
         });
         setInspectorTab('text');
         setPage(pageNumber);
@@ -1574,6 +1579,7 @@ export const DocumentWorkspace: React.FC = () => {
           selectedExistingTextSourceIndex={
             selectedExistingTextSourceIndex
           }
+          selectedNativeSpan={selectedExistingTextSourceIndex !== null ? existingTextSelection?.nativeSpan : undefined}
           onSelectExistingText={
             selectExistingText
           }
@@ -2034,11 +2040,13 @@ interface PageSurfaceProps {
   selectedAnnotationIds: string[];
   existingTextPageId: string | null;
   selectedExistingTextSourceIndex: number | null;
+  selectedNativeSpan?: ExistingTextSpan;
   onActivate: () => void;
   onSelectExistingText: (
     pageNumber: number,
     pageId: string,
     sourceIndex: number,
+    nativeSpan?: ExistingTextSpan,
   ) => void;
   onDeselectExistingText?: () => void;
   onRevealSearchHit?: (request: SearchNavigationRequest) => void;
@@ -2086,6 +2094,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   selectedAnnotationIds,
   existingTextPageId,
   selectedExistingTextSourceIndex,
+  selectedNativeSpan,
   onActivate,
   onSelectExistingText,
   onDeselectExistingText,
@@ -2128,6 +2137,8 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     pageNumber: number;
     pageId: string;
     sourceIndex: number;
+    revisionId: string;
+    nativeSpan?: ExistingTextSpan;
     initialText: string;
     mode?: 'edit' | 'widen';
     bounds: {
@@ -2355,6 +2366,27 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     isRapidScrolling,
   });
   const nativePreviews = useNativeAppearancePreviews(doc, pageAnnotations);
+  const nativeTextItems = useNativeTextHitItems(doc, workingBytes, resolvedDocumentKey, existingTextPageId,
+    pageNumber, scale, isSelectTool && !isPlaceholderActive && !isRapidScrolling);
+  const editingTextItems: readonly TextLayerItem[] = isSelectTool ? [...primaryNativeHitItems(nativeTextItems, selectedNativeSpan?.id), ...textItems] : textItems;
+  const selectionTarget = (item: TextLayerItem, event: { clientX: number; clientY: number; altKey?: boolean }): TextLayerItem | undefined => {
+    const rect = pageRef.current?.getBoundingClientRect();
+    if (!rect) return item.nativeSpan ? undefined : item;
+    const x = event.clientX - rect.left, y = event.clientY - rect.top;
+    const native = pickNativeTextHit(nativeTextItems, x, y, event.altKey);
+    if (native) return native;
+    // Never re-admit a rejected native polygon through its rectangular DOM hit box.
+    return item.nativeSpan ? undefined : item;
+  };
+  const isSelectedTextItem = (item: TextLayerItem) => selectedNativeSpan
+    ? item.nativeSpan?.id === selectedNativeSpan.id
+    : !item.nativeSpan && selectedExistingTextSourceIndex === item.sourceIndex;
+  const currentInlineTarget = inlineEditingTarget?.revisionId === resolvedDocumentKey &&
+    inlineEditingTarget.pageId === existingTextPageId &&
+    (selectedNativeSpan ? inlineEditingTarget.nativeSpan?.id === selectedNativeSpan.id :
+      !inlineEditingTarget.nativeSpan && inlineEditingTarget.sourceIndex === selectedExistingTextSourceIndex)
+    ? inlineEditingTarget : null;
+  const selectedTextItem = editingTextItems.find(isSelectedTextItem) ?? null;
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -3418,7 +3450,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       } else {
         onClearSelection();
         if ((currentMarquee.width > 5 || currentMarquee.height > 5) && existingTextPageId) {
-          const hitItem = textItems.find((item) => {
+          const hitItem = editingTextItems.find((item) => {
             const itemRect: Rect = {
               x: item.x / scale,
               y: item.y / scale,
@@ -3428,7 +3460,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             return intersects(itemRect, currentMarquee);
           });
           if (hitItem && typeof hitItem.sourceIndex === 'number') {
-            onSelectExistingText(pageNumber, existingTextPageId, hitItem.sourceIndex);
+            onSelectExistingText(pageNumber, existingTextPageId, hitItem.sourceIndex, hitItem.nativeSpan);
           }
         }
       }
@@ -3822,23 +3854,24 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         )}
         <SearchHighlightOverlay pageNumber={pageNumber} scale={scale} />
 
-        {textItems.map((item) => (
+        {editingTextItems.map((item) => (
           <span
             key={item.id}
-            data-text-item="true"
+            data-text-item={item.nativeSpan ? undefined : "true"}
+            data-existing-text-native-id={item.nativeSpan?.id}
+            data-existing-text-native-members={item.nativeSpan?.nativeRow?.length}
+            title={item.nativeSpan?.nativeRow ? 'Native text row · Alt + double-click for individual run' : undefined}
             data-existing-text-source-index={
-              item.sourceIndex
+              item.nativeSpan ? undefined : item.sourceIndex
             }
             data-existing-text-selected={
-              selectedExistingTextSourceIndex
-                === item.sourceIndex
-                ? 'true'
-                : 'false'
+              isSelectedTextItem(item) ? 'true' : 'false'
             }
             onDoubleClick={(event) => {
               if (matchPropertiesActive() || !isSelectTool) return;
-              const sourceIndex =
-                item.sourceIndex;
+              const target = selectionTarget(item, event);
+              if (!target) return;
+              const sourceIndex = target.sourceIndex;
               if (
                 !existingTextPageId
                 || typeof sourceIndex !== 'number'
@@ -3856,18 +3889,21 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 pageNumber,
                 existingTextPageId,
                 sourceIndex,
+                target.nativeSpan,
               );
               setInlineEditingTarget({
                 pageNumber,
                 pageId: existingTextPageId,
                 sourceIndex,
-                initialText: item.text,
+                revisionId: resolvedDocumentKey,
+                nativeSpan: target.nativeSpan,
+                initialText: target.text,
                 bounds: {
-                  left: item.x,
-                  top: item.y,
-                  width: item.width,
-                  height: item.height,
-                  fontSize: item.fontSize,
+                  left: target.x,
+                  top: target.y,
+                  width: target.width,
+                  height: target.height,
+                  fontSize: target.fontSize,
                 },
               });
             }}
@@ -3879,8 +3915,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 return;
               }
 
-              const sourceIndex =
-                item.sourceIndex;
+              const target = selectionTarget(item, event);
+              if (!target) return;
+              const sourceIndex = target.sourceIndex;
               if (
                 !existingTextPageId
                 || typeof sourceIndex !== 'number'
@@ -3908,6 +3945,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
                 pageNumber,
                 existingTextPageId,
                 sourceIndex,
+                target.nativeSpan,
               );
             }}
             style={{
@@ -3917,42 +3955,43 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               width: item.width,
               height: item.height,
               fontSize: item.fontSize,
+              clipPath: item.hitPolygon ? `polygon(${item.hitPolygon.map(([x,y]) => `${x-item.x}px ${y-item.y}px`).join(',')})` : undefined,
               lineHeight: `${item.height}px`,
               fontFamily: 'sans-serif',
               whiteSpace: 'pre',
               color: 'transparent',
               visibility:
-                inlineEditingTarget
-                && inlineEditingTarget.pageNumber === pageNumber
-                && inlineEditingTarget.sourceIndex === item.sourceIndex
+                currentInlineTarget
+                && currentInlineTarget.pageNumber === pageNumber
+                && (currentInlineTarget.nativeSpan ? currentInlineTarget.nativeSpan.id === item.nativeSpan?.id : !item.nativeSpan && currentInlineTarget.sourceIndex === item.sourceIndex)
                   ? 'hidden'
                   : 'visible',
               backgroundColor:
-                selectedExistingTextSourceIndex
-                  === item.sourceIndex
+                isSelectedTextItem(item)
                   ? 'rgba(59, 130, 246, 0.18)'
                   : undefined,
               boxShadow:
-                selectedExistingTextSourceIndex
-                  === item.sourceIndex
+                isSelectedTextItem(item)
                   ? 'inset 0 0 0 1px rgba(37, 99, 235, 0.55)'
                   : undefined,
-              userSelect: 'text',
-              WebkitUserSelect: 'text',
+              userSelect: item.nativeSpan ? 'none' : 'text',
+              WebkitUserSelect: item.nativeSpan ? 'none' : 'text',
             }}
           >
-            {item.text}
+            {item.nativeSpan ? null : item.text}
           </span>
         ))}
 
-        {inlineEditingTarget && inlineEditingTarget.pageNumber === pageNumber && (
+        {currentInlineTarget && currentInlineTarget.pageNumber === pageNumber && (
           <InlineExistingTextEditor
-            pageNumber={inlineEditingTarget.pageNumber}
-            pageId={inlineEditingTarget.pageId}
-            sourceIndex={inlineEditingTarget.sourceIndex}
-            initialText={inlineEditingTarget.initialText}
-            mode={inlineEditingTarget.mode}
-            bounds={inlineEditingTarget.bounds}
+            key={JSON.stringify([resolvedDocumentKey, currentInlineTarget.pageId, currentInlineTarget.nativeSpan?.id ?? currentInlineTarget.sourceIndex, currentInlineTarget.mode])}
+            pageNumber={currentInlineTarget.pageNumber}
+            pageId={currentInlineTarget.pageId}
+            sourceIndex={currentInlineTarget.sourceIndex}
+            nativeSpan={currentInlineTarget.nativeSpan}
+            initialText={currentInlineTarget.initialText}
+            mode={currentInlineTarget.mode}
+            bounds={currentInlineTarget.bounds}
             workingBytes={workingBytes}
             documentKey={resolvedDocumentKey}
             onCommitSuccess={() => setInlineEditingTarget(null)}
@@ -3961,7 +4000,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
         )}
 
         {selectedExistingTextSourceIndex !== null &&
-          (!inlineEditingTarget || inlineEditingTarget.pageNumber !== pageNumber) && (
+          (!currentInlineTarget || currentInlineTarget.pageNumber !== pageNumber) && (
             <ExistingTextFrameOverlay
               pageNumber={pageNumber}
               pageId={existingTextPageId ?? ''}
@@ -3971,21 +4010,22 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               workingBytes={workingBytes}
               documentKey={resolvedDocumentKey}
               selectedSourceIndex={selectedExistingTextSourceIndex}
-              textItem={
-                textItems.find(
-                  (item) => item.sourceIndex === selectedExistingTextSourceIndex,
-                ) ?? null
-              }
+              nativeSpan={selectedNativeSpan}
+              textItem={selectedTextItem}
               onDeselect={() => onDeselectExistingText?.()}
-              onOpenEditor={(mode) => {
-                const targetItem = textItems.find(
-                  (item) => item.sourceIndex === selectedExistingTextSourceIndex,
-                );
-                if (!existingTextPageId || !targetItem) return;
+              onOpenEditor={(mode, event) => {
+                const targetItem = selectedTextItem && event?.altKey
+                  ? selectionTarget(selectedTextItem, event) : selectedTextItem;
+                if (!existingTextPageId || !targetItem || typeof targetItem.sourceIndex !== 'number') return;
+                if (targetItem.id !== selectedTextItem?.id) {
+                  onSelectExistingText(pageNumber, existingTextPageId, targetItem.sourceIndex, targetItem.nativeSpan);
+                }
                 setInlineEditingTarget({
                   pageNumber,
                   pageId: existingTextPageId,
-                  sourceIndex: selectedExistingTextSourceIndex,
+                  sourceIndex: targetItem.sourceIndex,
+                  revisionId: resolvedDocumentKey,
+                  nativeSpan: targetItem.nativeSpan,
                   initialText: targetItem.text,
                   mode,
                   bounds: {
@@ -4000,6 +4040,11 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
             />
           )}
       </div>
+
+      <NativePageFillOverlay doc={doc} bytes={workingBytes} revisionId={resolvedDocumentKey}
+        pageId={existingTextPageId} pageNumber={pageNumber} scale={scale}
+        enabled={isSelectTool && viewportReady && !isPlaceholderActive && !isRapidScrolling && !guidedSelecting && !guidedReviewing}
+        onSelect={() => { setInlineEditingTarget(null); onDeselectExistingText?.(); onClearSelection(); clearTextSelectionDraft(); }} />
 
       {textSelectionDraft && (
         <>
@@ -4428,6 +4473,7 @@ const PageSurfaceMemo = React.memo(
     prev.selectedAnnotationIds === next.selectedAnnotationIds &&
     prev.existingTextPageId === next.existingTextPageId &&
     prev.selectedExistingTextSourceIndex === next.selectedExistingTextSourceIndex &&
+    prev.selectedNativeSpan === next.selectedNativeSpan &&
     prev.onSelectExistingText === next.onSelectExistingText &&
     prev.onDeselectExistingText === next.onDeselectExistingText &&
     prev.drawingLineStart === next.drawingLineStart &&

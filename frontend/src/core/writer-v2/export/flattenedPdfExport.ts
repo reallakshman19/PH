@@ -12,7 +12,7 @@ import { PdfSmallCapsFonts, smallCapsParts } from './pdfSmallCaps';
 import { cssColorToDocxHex } from './docx/docxUnits';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { pickStandard14Font } from './fontFamilyResolver';
-import {fontCoversText,compatibleFontKey,embedCompatiblePdfFont} from './compatiblePdfFont';
+import {fontCoversText,compatibleFontKey,embedCompatiblePdfFont,resolveWriterCatalogFont} from './compatiblePdfFont';
 import { WRITER_HEADING_SIZE, WRITER_HEADING_SPACING, WRITER_PARAGRAPH_SPACING } from '../editor/writerHeadingTypography';
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import type { ArchivalFontAssetKey } from '@/core/pdfa/assets/archivalFontBundle';
@@ -406,11 +406,19 @@ async function getFontForStyle(
 
   const family = style.fontFamily ?? context.elementFontFamily;
   const variant = await pickStandard14Font(family, !!style.bold, !!style.italic);
+  const selectedCatalogFont=await resolveWriterCatalogFont(context.doc,family,!!style.bold,!!style.italic,text,variant,false);
+  if(selectedCatalogFont)return selectedCatalogFont.font;
+
 
   const key = smallCapsAlias ? `${variant}:smallCaps` : variant;
   let embedded=context.fontCache.get(key);
   if(!embedded){embedded=await context.doc.embedFont(variant);context.fontCache.set(key,embedded);}
   if(!text||fontCoversText(embedded,text))return embedded;
+  const shared=await resolveWriterCatalogFont(context.doc,family,!!style.bold,!!style.italic,text,variant,true);
+  if(shared){
+    context.fontWarnings?.add('Bundled '+shared.family.label+' ('+shared.style+') substituted for '+(family??variant)+' to preserve Unicode characters.');
+    return shared.font;
+  }
   const compatible=compatibleFontKey(variant,!!style.bold,!!style.italic);
   const fallbackKey='compatible:'+compatible+(smallCapsAlias?':smallCaps':'');
   let fallback=context.fontCache.get(fallbackKey);

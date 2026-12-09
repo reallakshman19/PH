@@ -1,4 +1,6 @@
+import { verifiedNativeFontMetadata } from './nativeFontInventory';
 import { applyExistingFormTextPlan, planExistingFormTextEdit } from './PdfLibExistingTextForms';
+import { planNativeBytePatches } from '@/core/existing-text/nativeBytePatch';
 import { isNextLineTextShow } from '@/core/existing-text/provenanceTypes';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import {
@@ -251,6 +253,11 @@ async function prepareSimpleExistingTextReplacement(
     lib,
   );
 
+  if (fontMetadata) {
+    fontMetadata = await verifiedNativeFontMetadata(located.page, fontMetadata,
+      currentContent.fontDecoders?.[input.provenance.fontResourceName], lib);
+  }
+
   if (input.intent.nativeFontEdit === true || isNextLineTextShow(input.provenance.operator)) {
     const edit = rewritePlan ?? (fontMetadata
       ? (planExistingTextNativeFontEdit(currentContent, input.span, input.provenance, input.intent, fontMetadata, located.page, lib) ??
@@ -268,10 +275,16 @@ async function prepareSimpleExistingTextReplacement(
     const size = lib.PDFNumber.of(show.placement.textSpaceFontSize);
     if (font || embeddedFontRef) {
       const fonts = located.page.node.Resources()?.lookupMaybe(lib.PDFName.of('Font'), lib.PDFDict);
-      const name = Array.from({ length: 64 }, (_, index) => lib.PDFName.of(`PDFHubEdit${index + 1}`))
-        .find((key) => !fonts?.has(key));
-      if (!name) throw provenanceDrift('The page has no free resource name for the replacement font.');
-      matchingFont = { name, ref: embeddedFontRef ?? font!.embedIntoContext(document.context) };
+      const ref = embeddedFontRef ?? font!.embedIntoContext(document.context);
+      // Reuse an existing alias to this exact resource, and allocate another
+      // when necessary. The number of previous edits is not an edit limit.
+      let name = fonts?.entries().find(([, value]) => value instanceof lib.PDFRef &&
+        value.toString() === ref.toString())?.[0];
+      if (!name) {
+        let index = 1;
+        do { name = lib.PDFName.of(`PDFHubEdit${index++}`); } while (fonts?.has(name));
+      }
+      matchingFont = { name, ref };
       if (!edit.runs) before += `${name} ${size} Tf\n`;
       after = `${originalFont} ${size} Tf\n`;
     }
@@ -623,7 +636,13 @@ export async function applySimpleExistingTextReplacementToDocument(
 
   const { patch, baseFont, replacementRange, fit, matchingFont } = await prepareSimpleExistingTextReplacement(document, lib, input, undefined, undefined, true);
   const { located, decoded: originalDecoded, start: writeStart, end: writeEnd, bytes: writeBytes } = patch;
-  const rewrittenDecoded = replaceByteRange(originalDecoded, writeStart, writeEnd, writeBytes);
+  const currentContents = located.page.node.lookup(lib.PDFName.of('Contents'));
+  const currentEntry = currentContents instanceof lib.PDFArray ? currentContents.get(located.streamIndex) : located.page.node.get(lib.PDFName.of('Contents'));
+  if (document.context.lookup(currentEntry) !== located.targetStream) throw provenanceDrift('The physical stream occurrence changed before editing.');
+  const liveDecoded = lib.decodePDFRawStream(located.targetStream).decode();
+  let rewrittenDecoded: Uint8Array;
+  try { rewrittenDecoded = planNativeBytePatches(liveDecoded, originalDecoded, [{ start: writeStart, end: writeEnd, bytes: writeBytes }]).bytes; }
+  catch (error) { throw provenanceDrift(error instanceof Error ? error.message : String(error)); }
   const operandRange = input.provenance.operandRange;
   throwIfAborted(input.signal, 'write existing PDF text');
   const stream = document.context.flateStream(rewrittenDecoded);
@@ -692,7 +711,11 @@ function registerTextEditFont(document: PDFDocumentT, lib: PdfLibNs, page: PDFPa
   const fontKey = lib.PDFName.of('Font');
   const resources = page.node.Resources()?.clone(document.context) ?? document.context.obj({});
   const fonts = resources.lookupMaybe(fontKey, lib.PDFDict)?.clone(document.context) ?? document.context.obj({});
-  if (fonts.has(font.name)) throw provenanceDrift('Replacement font name already exists.');
+  if (fonts.has(font.name)) {
+    const current = fonts.get(font.name);
+    if (current instanceof lib.PDFRef && current.toString() === font.ref.toString()) return;
+    throw provenanceDrift('Replacement font name belongs to a different resource.');
+  }
   fonts.set(font.name, font.ref);
   resources.set(fontKey, fonts);
   page.node.set(resourcesKey, resources);
@@ -868,53 +891,66 @@ export async function applyNativeExistingTextLinesToDocument(
 }
 
 function prepareTextStreamPatches(
-  document: PDFDocumentT,
-  patches: readonly ExistingTextStreamPatch[],
+  document: PDFDocumentT, lib: PdfLibNs, patches: readonly ExistingTextStreamPatch[],
 ) {
-  const groups = new Map<number, ExistingTextStreamPatch[]>();
+  // Group by page occurrence AND stream slot, never by reused resource alone.
+  const groups = new Map<PDFPageT, Map<number, ExistingTextStreamPatch[]>>();
   for (const patch of patches) {
-    const group = groups.get(patch.located.streamIndex) ?? [];
-    group.push(patch);
-    groups.set(patch.located.streamIndex, group);
+    const {page, streamIndex} = patch.located;
+    let pageGroups = groups.get(page);
+    if (!pageGroups) { pageGroups = new Map(); groups.set(page, pageGroups); }
+    const group = pageGroups.get(streamIndex) ?? [];
+    group.push(patch); pageGroups.set(streamIndex, group);
   }
-
-  return Array.from(groups.values(), (patches) => {
-    const { located, decoded } = patches[0];
-    const ordered = patches.sort((first, second) => first.start - second.start);
-    let previousEnd = 0;
-    let size = decoded.length;
-    for (const patch of ordered) {
-      if (patch.start < previousEnd) throw provenanceDrift('Two edits target the same PDF text bytes.');
-      size += patch.bytes.length - (patch.end - patch.start);
-      previousEnd = patch.end;
+  return Array.from(groups.values()).flatMap(pageGroups => Array.from(pageGroups.values(), group => {
+    const { located, decoded } = group[0];
+    const key = lib.PDFName.of('Contents');
+    const raw = located.page.node.get(key), contents = located.page.node.lookup(key);
+    const entry = contents instanceof lib.PDFArray ? contents.get(located.streamIndex) : raw;
+    const current = document.context.lookup(entry);
+    if (current !== located.targetStream || group.some(p => p.located.targetStream !== current))
+      throw provenanceDrift('The physical stream occurrence changed before editing.');
+    const live = lib.decodePDFRawStream(located.targetStream).decode();
+    for (const patch of group) {
+      if (!byteRangesEqual(live, 0, live.length, patch.decoded, 0, patch.decoded.length))
+        throw provenanceDrift('The physical source snapshot changed before editing.');
     }
-    const rewritten = new Uint8Array(size);
-    let sourceEnd = 0;
-    let writeAt = 0;
-    for (const patch of ordered) {
-      const gap = decoded.subarray(sourceEnd, patch.start);
-      rewritten.set(gap, writeAt);
-      writeAt += gap.length;
-      rewritten.set(patch.bytes, writeAt);
-      writeAt += patch.bytes.length;
-      sourceEnd = patch.end;
-    }
-    rewritten.set(decoded.subarray(sourceEnd), writeAt);
+    let rewritten: Uint8Array;
+    try { rewritten = planNativeBytePatches(live, decoded, group).bytes; }
+    catch (error) { throw provenanceDrift(error instanceof Error ? error.message : String(error)); }
     const stream = document.context.flateStream(rewritten);
     copyPassiveStreamEntries(located.targetStream, stream);
     return { located, stream };
-  });
-
+  }));
 }
 
 function installTextStreamPatches(
   document: PDFDocumentT, lib: PdfLibNs, patches: readonly ExistingTextStreamPatch[],
   signal: AbortSignal | undefined, operation: string, beforeInstall?: () => void,
 ): void {
-  const streams = prepareTextStreamPatches(document, patches);
+  const streams = prepareTextStreamPatches(document, lib, patches);
   throwIfAborted(signal, operation);
   beforeInstall?.();
   for (const { located, stream } of streams) installRewrittenStream(document, located, stream, lib);
+}
+
+/** Shared occurrence-local page content writer. The caller derives ranges
+ * from the current parsed source program; this preserves other stream bytes
+ * and copy-on-write behavior for reused streams and Contents arrays. */
+export function installNativePageContentPatch(
+  document: PDFDocumentT, lib: PdfLibNs,
+  input: { pageIndex: number; streamIndex: number; streamRef: string | null;
+    decoded: Uint8Array; start: number; end: number; bytes: Uint8Array; signal?: AbortSignal },
+): void {
+  const located = locateContentStream(document, document.getPage(input.pageIndex), input, lib);
+  const live = lib.decodePDFRawStream(located.targetStream).decode();
+  if (!Number.isSafeInteger(input.start) || !Number.isSafeInteger(input.end) ||
+      input.start < 0 || input.end <= input.start || input.end > live.length ||
+      !byteRangesEqual(live, 0, live.length, input.decoded, 0, input.decoded.length)) {
+    throw provenanceDrift('The physical page content changed before editing.');
+  }
+  installTextStreamPatches(document, lib, [{ located, decoded: input.decoded, start: input.start,
+    end: input.end, bytes: input.bytes }], input.signal, 'edit native page paint');
 }
 
 /** Native region replacement. Excise only the selected glyph painting,
@@ -955,7 +991,7 @@ export function replaceExistingTextRowsWithLayout(
         bytes: new TextEncoder().encode(`${textShowLinePrelude(show, lib)}${textCursorAdvance(advance, show.placement.charSpacing, lib)}`) });
     }
   }
-  const streams = prepareTextStreamPatches(document, patches);
+  const streams = prepareTextStreamPatches(document, lib, patches);
   const contentsKey = lib.PDFName.of('Contents');
   const contents = page.node.lookup(contentsKey);
   const entries = contents instanceof lib.PDFArray ? contents.asArray() : [page.node.get(contentsKey)!];
@@ -1137,7 +1173,7 @@ function locateContentStream(
   document: PDFDocumentT,
   page: PDFPageT,
   provenance:
-    ExistingTextSimpleTextOperator,
+    Pick<ExistingTextSimpleTextOperator, 'streamIndex' | 'streamRef'>,
   lib: PdfLibNs,
 ): LocatedContentStream {
   const contentsName =
@@ -1531,43 +1567,9 @@ function sameProvenance(
   );
 }
 
-function replaceByteRange(
-  source: Uint8Array,
-  start: number,
-  end: number,
-  replacement: Uint8Array,
-): Uint8Array {
-  if (
-    !Number.isInteger(start)
-    || !Number.isInteger(end)
-    || start < 0
-    || end < start
-    || end > source.length
-  ) {
-    throw provenanceDrift(
-      'The provenance operand byte range is outside the decoded content stream.',
-    );
-  }
-
-  const output =
-    new Uint8Array(
-      source.length
-      - (end - start)
-      + replacement.length,
-    );
-  output.set(
-    source.subarray(0, start),
-    0,
-  );
-  output.set(
-    replacement,
-    start,
-  );
-  output.set(
-    source.subarray(end),
-    start + replacement.length,
-  );
-  return output;
+function replaceByteRange(source: Uint8Array, start: number, end: number, replacement: Uint8Array): Uint8Array {
+  try { return planNativeBytePatches(source, source, [{ start, end, bytes: replacement }]).bytes; }
+  catch (error) { throw provenanceDrift(error instanceof Error ? error.message : String(error)); }
 }
 
 function copyPassiveStreamEntries(

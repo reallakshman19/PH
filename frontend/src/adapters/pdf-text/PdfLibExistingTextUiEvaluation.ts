@@ -171,6 +171,10 @@ export async function evaluateExistingTextUiCapability(
   if (prepared.page?.content.pageIndex !== input.span.pageIndex) {
     prepared.page = { content: readExistingTextPageContentStreamsFromDocument(document, input.span.pageIndex, lib, input.signal) };
   }
+  if (input.span.nativeSource?.formPath && input.span.revisionId !== input.currentRevisionId) return {
+    status: 'unavailable', intent, onlyEditableCorrection: true,
+    reasons: ['The selected PDF Form occurrence belongs to an earlier revision.'],
+  };
   const form = planExistingFormTextEdit(document, lib, prepared.page.content, input.span, intent, input.signal);
   if (form.kind === 'editable' && input.regionReflow) return {
     status: 'unavailable', intent, onlyEditableCorrection: true,

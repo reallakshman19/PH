@@ -1,18 +1,17 @@
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
-import {
-  getExistingTextPageProgram,
-  readExistingTextScopedProgram,
-} from '@/core/existing-text/existingTextPageProgram';
+import { planNativeBytePatches, sameDecodedBytes } from '@/core/existing-text/nativeBytePatch';
+import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
+import { nativeTextSourceKey, nativeTextSpanId, physicalNativeTextSource } from '@/core/existing-text/nativeTextSourceCatalog';
+import { byteSite, formInvocationPath, visitNativeFormScopes, type ByteSite, type Clip, type FormLink } from './nativeFormScopes';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import type { ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
 import type {
-  ExistingTextContentStreamReadResult, ExistingTextDecodedContentStream, ExistingTextSimpleTextOperator,
+  ExistingTextContentStreamReadResult, ExistingTextSimpleTextOperator,
 } from '@/core/existing-text/provenanceTypes';
 import type { ExistingTextSimpleReplacementProof } from '@/core/existing-text/replacementTypes';
 import type { ExistingTextEditIntent, ExistingTextSpan } from '@/core/existing-text/types';
-import { multiplyTransforms, type PdfContentOperation, type PdfContentTransform } from '@/core/pdf-content-stream';
+import type { PdfContentOperation } from '@/core/pdf-content-stream';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
-import { buildExistingTextResourceDecoders } from './PdfLibExistingTextFontDecoders';
 import { existingTextFontBox } from './PdfLibExistingTextFont';
 import { extractResourceFonts } from './PdfLibFontExtractor';
 
@@ -24,40 +23,7 @@ type PDFRef = import('pdf-lib').PDFRef;
 type Lib = Awaited<ReturnType<typeof pdfLib>>;
 type Program = NonNullable<ReturnType<typeof getExistingTextPageProgram>>;
 type Candidate = Program['shows'][number];
-type Clip = { transform: PdfContentTransform; box: readonly number[] };
-type ByteSite = { stream: ExistingTextDecodedContentStream; start: number; end: number };
-interface FormLink {
-  parentResources: PDFDict;
-  /** The occurrence's operand, not the shared Form dictionary's name binding. */
-  doOperand: ByteSite;
-  formName: string;
-  form: PDFRawStream;
-}
-const MAX_DEPTH = 8;
-const MAX_INVOCATIONS = 256;
-const MAX_DECODED_BYTES = 8 * 1024 * 1024;
 const POSITION_TOLERANCE = 0.05;
-
-function byteSite(content: ExistingTextContentStreamReadResult, program: Program, start: number, end: number): ByteSite | undefined {
-  if (!Number.isInteger(start) || end <= start) return;
-  const index = content.streams.findIndex((_, i) => start >= program.offsets[i] && end <= program.offsets[i + 1]);
-  if (index < 0) return;
-  return { stream: content.streams[index], start: start - program.offsets[index], end: end - program.offsets[index] };
-}
-
-function nameOperand(site: ByteSite): boolean {
-  // The lexer already identifies the operand. Confirm its physical bytes so
-  // copying a stream cannot replace a different token or part of an operand.
-  const bytes = site.stream.decodedBytes.subarray(site.start, site.end);
-  return bytes[0] === 0x2f && bytes.length > 1;
-}
-
-function pdfNumbers(dict: PDFDict, name: string, length: number, lib: Lib): number[] | undefined {
-  const array = dict.lookupMaybe(lib.PDFName.of(name), lib.PDFArray);
-  if (!array || array.size() !== length) return;
-  const numbers = array.asArray().map((_, index) => array.lookupMaybe(index, lib.PDFNumber)?.asNumber());
-  return numbers.every((n): n is number => typeof n === 'number' && Number.isFinite(n)) ? numbers : undefined;
-}
 
 function enclose({ transform, box }: Clip, points: readonly (readonly [number, number])[]): boolean {
   const [a,b,c,d,e,f] = transform;
@@ -134,10 +100,7 @@ function makePlan(
     ? `${token} Tj` : `[${token} ${lib.PDFNumber.of(delta)}] TJ`;
   const provenance: ExistingTextSimpleTextOperator = {
     ...candidate.provenance, streamIndex: leaf.stream.streamIndex, streamRef: leaf.stream.streamRef,
-    formPath: links.map(({ doOperand, formName }) => ({
-      streamIndex: doOperand.stream.streamIndex, streamRef: doOperand.stream.streamRef,
-      operandStart: doOperand.start, formName,
-    })),
+    formPath: formInvocationPath(links),
   };
   const units = Math.hypot(a,b) / placement.horizontalFontSize;
   const fit: Extract<ExistingTextNativeFitDiagnostic, { status: 'fits' }> = {
@@ -151,131 +114,76 @@ function makePlan(
 }
 
 type FormTextPlan = NonNullable<ReturnType<typeof makePlan>>;
+/** Physical occurrence writer reused by source-bound glyph operations. */
+type FormOccurrenceWritePlan = Pick<FormTextPlan, 'document' | 'lib' | 'leaf' | 'links' | 'payload'>;
 type Resolution = { kind: 'none' } | { kind: 'unsafe'; reason: string } | { kind: 'editable'; plan: FormTextPlan };
 
 export function planExistingFormTextEdit(
   document: PDFDocument, lib: Lib, root: ExistingTextContentStreamReadResult,
   span: ExistingTextSpan, intent: ExistingTextEditIntent, signal?: AbortSignal,
 ): Resolution {
+  const bound = span.nativeSource?.formPath ? span.nativeSource : undefined;
+  if (span.nativeSource && !bound) return { kind: 'none' };
+  if (bound && (span.nativeRow || bound.revisionId !== span.revisionId || bound.pageId !== span.pageId ||
+      bound.pageIndex !== span.pageIndex || root.pageIndex !== span.pageIndex ||
+      span.id !== nativeTextSpanId(bound) || intent.sourceRevisionId !== span.revisionId)) {
+    return { kind: 'unsafe', reason: 'The selected PDF Form occurrence no longer matches this document revision.' };
+  }
   const rootProgram = getExistingTextPageProgram(root);
-  if (!rootProgram?.invocations.length) return { kind: 'none' };
-  const page = document.getPage(root.pageIndex);
-  const resources = page.node.Resources();
-  if (!resources) return { kind: 'none' };
-  const media = page.getMediaBox(), crop = page.getCropBox();
-  const pageClip: Clip = { transform: [1,0,0,1,0,0], box: [
-    Math.max(media.x,crop.x), Math.max(media.y,crop.y),
-    Math.min(media.x+media.width,crop.x+crop.width), Math.min(media.y+media.height,crop.y+crop.height),
-  ] };
+  if (!rootProgram?.invocations.length) return bound
+    ? { kind: 'unsafe', reason: 'The selected PDF Form occurrence is not present.' }
+    : { kind: 'none' };
   const matches = (candidate: Candidate) => candidate.text === span.text
     && candidate.renderMatrix.every((value, index) => Math.abs(value - span.transform[index]) <= POSITION_TOLERANCE);
-  const directCount = rootProgram.shows.filter(matches).length;
-  const active = new Set<PDFRawStream>();
-  const decodedCache = new Map<PDFRawStream, Uint8Array>();
-  const resourceDecoders = new WeakMap<PDFDict, ReturnType<typeof buildExistingTextResourceDecoders>>();
-  let traversed = 0, scanBudget = MAX_DECODED_BYTES, remainingBytes = MAX_DECODED_BYTES, scopedCount = 0, incomplete = false;
+  const directCount = bound ? 0 : rootProgram.shows.filter(matches).length;
+  let scopedCount = 0;
   let plan: FormTextPlan | undefined;
-
-  function visit(content: ExistingTextContentStreamReadResult, program: Program, res: PDFDict, links: FormLink[], clips: Clip[]) {
-    const xObjects = res.lookupMaybe(lib.PDFName.of('XObject'), lib.PDFDict);
-    if (!xObjects) return;
-    for (const { operation, state } of program.invocations) {
-      if (scopedCount > 1) return;
-      throwIfAborted(signal, 'resolve shared PDF text');
-      const name = operation.operands[0];
-      if (operation.operands.length !== 1 || name?.kind !== 'name') continue;
-      const key = lib.PDFName.of(name.name.replace(/^\//, ''));
-      const ref = xObjects.get(key);
-      const stream = document.context.lookup(ref);
-      if (!(stream instanceof lib.PDFRawStream) || stream.dict.lookup(lib.PDFName.of('Subtype')) !== lib.PDFName.of('Form')) continue;
-      if (++traversed > MAX_INVOCATIONS) { incomplete = true; return; }
-      if (links.length >= MAX_DEPTH || active.has(stream) || !state.ctmKnown) { incomplete = true; continue; }
-      const from = name.rawStart, to = name.rawEnd;
-      const operandSite = from === undefined || to === undefined ? undefined : byteSite(content, program, from, to);
-      const matrix = stream.dict.has(lib.PDFName.of('Matrix')) ? pdfNumbers(stream.dict, 'Matrix', 6, lib) : [1,0,0,1,0,0];
-      const bbox = pdfNumbers(stream.dict, 'BBox', 4, lib);
-      if (!operandSite || !nameOperand(operandSite) || !matrix || !bbox || stream.dict.has(lib.PDFName.of('F'))) {
-        incomplete = true; continue;
+  const { incomplete } = visitNativeFormScopes(document, lib, root, ({ content, program, resources, links, clips }) => {
+    const path = formInvocationPath(links);
+    for (const candidate of program.shows) {
+      if (bound) {
+        const record = physicalNativeTextSource(content, program, candidate);
+        if (!record || nativeTextSourceKey({
+          revisionId: span.revisionId, pageId: span.pageId, pageIndex: span.pageIndex,
+          streamIndex: record.stream.streamIndex, streamRef: record.stream.streamRef,
+          operatorIndex: record.operatorIndex, operatorStart: record.operatorStart, operatorEnd: record.operatorEnd,
+          formPath: path,
+        }) !== nativeTextSourceKey(bound)) continue;
+        if (!matches(candidate)) continue;
+      } else if (!matches(candidate)) continue;
+      scopedCount++;
+      if (scopedCount > 1 || directCount > 0) continue;
+      const show = candidate.placement && program.operations[candidate.placement.operationIndex];
+      if (show?.rawStart === undefined || show.rawEnd === undefined) continue;
+      const leaf = byteSite(content, program, show.rawStart, show.rawEnd);
+      if (leaf && program.operations.every(op => op.operator !== 'BI' && op.operator !== 'MP' && op.operator !== 'DP')) {
+        plan = makePlan(document, lib, span, intent, candidate, show, leaf, links, resources, content, clips);
       }
-      let decoded = decodedCache.get(stream);
-      if (!decoded) {
-        if (stream.getContentsSize() > remainingBytes) { incomplete = true; continue; }
-        try {
-          const decodedRaw = lib.decodePDFRawStream(stream).getBytes(remainingBytes + 1);
-          decoded = decodedRaw instanceof Uint8Array ? decodedRaw : Uint8Array.from(decodedRaw);
-        } catch { incomplete = true; continue; }
-        if (decoded.length > remainingBytes) { incomplete = true; continue; }
-        remainingBytes -= decoded.length;
-        decodedCache.set(stream, decoded);
-      }
-      scanBudget -= decoded.length;
-      if (scanBudget < 0) { incomplete = true; return; }
-      const nextResources = stream.dict.lookupMaybe(lib.PDFName.of('Resources'), lib.PDFDict) ?? res;
-      let fontDecoders = resourceDecoders.get(nextResources);
-      if (!fontDecoders) {
-        fontDecoders = buildExistingTextResourceDecoders(nextResources, lib);
-        resourceDecoders.set(nextResources, fontDecoders);
-      }
-      const nextContent: ExistingTextContentStreamReadResult = {
-        pageIndex: root.pageIndex, complete: true, diagnostics: [],
-        streams: [{ streamIndex: 0, streamRef: ref instanceof lib.PDFRef ? ref.toString() : null, decodedBytes: decoded }],
-        fontDecoders,
-      };
-      const ctm = multiplyTransforms(matrix as PdfContentTransform, state.ctm);
-      const nextProgram = readExistingTextScopedProgram(nextContent, {
-        ...state, ctm, formEffectsUnresolved: state.formEffectsUnresolved ||
-          ['OC', 'StructParent', 'StructParents'].some(entry => stream.dict.has(lib.PDFName.of(entry))),
-      });
-      if (!nextProgram) { incomplete = true; continue; }
-      const path = [...links, { parentResources: res, doOperand: operandSite, formName: key.decodeText(), form: stream }];
-      const scopes = [...clips, { transform: ctm, box: bbox }];
-      for (const candidate of nextProgram.shows.filter(matches)) {
-        scopedCount += 1;
-        if (scopedCount > 1 || directCount > 0) return;
-        const show = candidate.placement && nextProgram.operations[candidate.placement.operationIndex];
-        if (show?.rawStart === undefined || show.rawEnd === undefined) continue;
-        const leaf = byteSite(nextContent, nextProgram, show.rawStart, show.rawEnd);
-        if (leaf && nextProgram.operations.every(op => op.operator !== 'BI' && op.operator !== 'MP' && op.operator !== 'DP')) {
-          plan = makePlan(document, lib, span, intent, candidate, show, leaf, path, nextResources, nextContent, scopes);
-        }
-      }
-      active.add(stream);
-      visit(nextContent, nextProgram, nextResources, path, scopes);
-      active.delete(stream);
     }
-  }
-  try { visit(root, rootProgram, resources, [], [pageClip]); }
-  catch (error) {
-    throwIfAborted(signal, 'resolve shared PDF text');
-    if (!(error instanceof Error)) throw error;
-    incomplete = true;
-  }
+  }, signal);
+  // A bound physical path never falls back to an equal-looking occurrence.
+  if (bound && !scopedCount) return { kind: 'unsafe', reason: 'The selected PDF Form occurrence no longer matches this document revision.' };
   if (!scopedCount && !incomplete) return { kind: 'none' };
-  if (plan && scopedCount === 1 && !directCount && !incomplete) return { kind: 'editable', plan };
+  if (plan && scopedCount === 1 && !directCount && (bound || !incomplete)) return { kind: 'editable', plan };
   return { kind: 'unsafe', reason: scopedCount > 1 || directCount > 0
     ? 'This text does not have a unique occurrence in the shared PDF objects.'
     : 'This text could not be rewritten safely inside its shared PDF object. The original is preserved.' };
 }
 
-function replaceSite(site: ByteSite, text: string) {
-  const replacement = new TextEncoder().encode(text);
-  const original = site.stream.decodedBytes;
-  const output = new Uint8Array(original.length + replacement.length - (site.end - site.start));
-  output.set(original.subarray(0, site.start), 0);
-  output.set(replacement, site.start);
-  output.set(original.subarray(site.end), site.start + replacement.length);
-  return output;
+function replaceSite(site: ByteSite, text: string, live: Uint8Array) {
+  return planNativeBytePatches(live, site.stream.decodedBytes,
+    [{start: site.start, end: site.end, bytes: new TextEncoder().encode(text)}]).bytes;
 }
 
-function cloneStream(plan: FormTextPlan, source: PDFRawStream, decoded: Uint8Array) {
+function cloneStream(plan: FormOccurrenceWritePlan, source: PDFRawStream, decoded: Uint8Array) {
   const next = plan.document.context.flateStream(decoded);
   for (const [name, value] of source.dict.entries()) {
-    if (!['Length', 'Filter', 'DecodeParms'].includes(name.decodeText())) next.dict.set(name, value);
+    if (!['Length', 'Filter', 'DecodeParms', 'DL'].includes(name.decodeText())) next.dict.set(name, value);
   }
   return next;
 }
 
-function isolateAlias(plan: FormTextPlan, resources: PDFDict, ref: PDFRef): { resources: PDFDict; alias: PDFName } {
+function isolateAlias(plan: FormOccurrenceWritePlan, resources: PDFDict, ref: PDFRef): { resources: PDFDict; alias: PDFName } {
   const name = plan.lib.PDFName.of;
   const cloned = resources.clone();
   const xObjects = resources.lookup(name('XObject'), plan.lib.PDFDict).clone();
@@ -290,7 +198,7 @@ function isolateAlias(plan: FormTextPlan, resources: PDFDict, ref: PDFRef): { re
 /** Publish one new contents entry and a private branch of resource bindings.
  * The old page/Form resources and every unselected invocation remain intact. */
 export function applyExistingFormTextPlan(
-  plan: FormTextPlan, pageIndex: number, signal?: AbortSignal,
+  plan: FormOccurrenceWritePlan, pageIndex: number, signal?: AbortSignal,
 ): ExistingTextSimpleReplacementProof['contentTopology'] {
   const { document, lib, leaf, links, payload } = plan;
   const name = lib.PDFName.of;
@@ -306,14 +214,32 @@ export function applyExistingFormTextPlan(
     throw new Error('The PDF text occurrence changed before it could be written.');
   }
 
+  // Revalidate the entire path before allocating or publishing aliases. Each
+  // invocation's parent and leaf are the actual decoded current stream.
+  if (page.node.Resources() !== links[0].parentResources)
+    throw Error('The page resource binding changed before editing.');
+  const liveParents = links.map((link, i) => {
+    const parent = i === 0 ? source : links[i-1].form;
+    const resources = i === 0 ? page.node.Resources() :
+      parent.dict.lookupMaybe(name('Resources'), lib.PDFDict) ?? links[i-1].parentResources;
+    const xObjects = resources?.lookupMaybe(name('XObject'), lib.PDFDict);
+    if (resources !== link.parentResources || document.context.lookup(xObjects?.get(name(link.formName))) !== link.form)
+      throw Error('The selected Form resource binding changed before editing.');
+    const live = lib.decodePDFRawStream(parent).decode();
+    if (!sameDecodedBytes(live, link.doOperand.stream.decodedBytes)) throw Error('The selected Form invocation changed before editing.');
+    return live;
+  });
+  const lastForm = links[links.length-1].form;
+  const liveLeaf = lib.decodePDFRawStream(lastForm).decode();
+  const rewrittenLeaf = replaceSite(leaf, payload, liveLeaf);
   const pending: { ref: PDFRef; stream: PDFRawStream }[] = [];
-  let rewrittenForm = cloneStream(plan, links[links.length - 1].form, replaceSite(leaf, payload));
+  let rewrittenForm = cloneStream(plan, lastForm, rewrittenLeaf);
   for (let i = links.length - 1; i >= 0; i--) {
     const link = links[i];
     const ref = document.context.nextRef();
     pending.push({ ref, stream: rewrittenForm });
     const copied = isolateAlias(plan, link.parentResources, ref);
-    const rewrittenBytes = replaceSite(link.doOperand, copied.alias.toString());
+    const rewrittenBytes = replaceSite(link.doOperand, copied.alias.toString(), liveParents[i]);
     if (i > 0) {
       rewrittenForm = cloneStream(plan, links[i-1].form, rewrittenBytes);
       rewrittenForm.dict.set(name('Resources'), copied.resources);

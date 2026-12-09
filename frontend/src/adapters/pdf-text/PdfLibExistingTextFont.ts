@@ -1,3 +1,4 @@
+import { resolveBundledAuthoringFace } from '@/core/pdf-fonts/bundledFontCatalog';
 import {
   ExistingTextReplacementError,
 } from '@/core/existing-text/replacementError';
@@ -157,8 +158,13 @@ export async function embedExistingTextReconstructionFont(
   lib: PdfLibNs,
   baseFont: string,
   style?: ExistingTextSpanStyleOverride,
+  text?: string,
 ): Promise<EditorPdfFont> {
   const family = style?.fontFamily;
+  const bold = style?.bold ?? baseFont.includes('Bold');
+  const italic = style?.italic ?? /Italic|Oblique/.test(baseFont);
+  const explicit = await resolveBundledAuthoringFace(document, family, bold, italic, text ?? '', baseFont, false);
+  if (explicit) return explicit;
   if (family !== undefined) {
     if (!isEditablePdfFontFamily(family)) {
       throw new ExistingTextReplacementError('UNSUPPORTED_FONT_RESOURCE', 'Choose a supported replacement font.');
@@ -174,7 +180,15 @@ export async function embedExistingTextReconstructionFont(
   if (!LATIN_STANDARD_14.has(baseFont)) {
     throw new ExistingTextReplacementError('UNSUPPORTED_FONT_RESOURCE', 'The original font cannot be reconstructed.');
   }
-  return { font: await document.embedFont(standardFontForBaseFont(baseFont, lib)) };
+  const font=await document.embedFont(standardFontForBaseFont(baseFont,lib));
+  if(text){
+    const codes=new Set(font.getCharacterSet());
+    if(!Array.from(text.replace(/[\r\n\t]/g,'')).every(c=>codes.has(c.codePointAt(0)!))){
+      const fallback=await resolveBundledAuthoringFace(document,family,bold,italic,text,baseFont,true);
+      if(fallback)return fallback;
+    }
+  }
+  return {font};
 }
 
 export function standardFontEmbedderForBaseFont(baseFont: string, lib: PdfLibNs) {

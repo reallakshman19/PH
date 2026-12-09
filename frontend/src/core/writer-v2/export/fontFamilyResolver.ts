@@ -1,3 +1,4 @@
+import { BUNDLED_PDF_FAMILIES } from '@/core/pdf-fonts/fontCatalogMetadata';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 
 /**
@@ -100,4 +101,7 @@ export const RIBBON_FONT_FAMILIES: Array<{ label: string; value: string }> = [
   { label: 'Times New Roman', value: 'Times New Roman' },
   { label: 'Georgia', value: 'Georgia' },
   { label: 'Courier New', value: 'Courier New' },
+  ...BUNDLED_PDF_FAMILIES.filter(f=>f.nativeRecovery&&f.styles.length===4).map(f=>({
+    label:f.label,value:f.origin==='plex'?'PDF Hub '+f.label:f.label,
+  })),
 ];

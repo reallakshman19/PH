@@ -1,3 +1,4 @@
+export { resolveBundledAuthoringFace as resolveWriterCatalogFont } from '@/core/pdf-fonts/bundledFontCatalog';
 import {loadArchivalFontkit} from '@/core/pdfa/lazyFontkit';
 import type {ArchivalFontAssetKey} from '@/core/pdfa/assets/archivalFontBundle';
 
@@ -21,3 +22,4 @@ export async function embedCompatiblePdfFont(doc:Document,key:ArchivalFontAssetK
   doc.registerFontkit(fontkit);
   return doc.embedFont(loadArchivalFontAsset(key),{subset:true,...(alias?{features:{liga:false,clig:false}}:{})});
 }
+

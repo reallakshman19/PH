@@ -1,4 +1,5 @@
-import { isNextLineTextShow } from './provenanceTypes';
+import { isNativeTextRow, listNativeTextRowItems, nativeTextRowId } from './nativeTextRows';
+import { findNativeTextSource, nativeTextSpanId, physicalNativeTextSource } from './nativeTextSourceCatalog';
 import type { PdfContentOperation, PdfContentTransform } from '@/core/pdf-content-stream';
 import { getExistingTextPageProgram } from './existingTextPageProgram';
 import { normalizeExistingTextForMatch } from './fontDecoding';
@@ -45,6 +46,8 @@ export function resolveIndependentTextShow(
 
   const program = getExistingTextPageProgram(content);
   if (!program) return { reason: 'The selected page has an unsupported text program.' };
+  if (span.nativeRow) return { reason: 'The selected native row contains multiple physical text shows.' };
+  if (span.nativeSource) return resolveBoundSource(content, program, span);
   const matches = exactShows(program, span);
   if (matches.length !== 1) {
     return { reason: 'The selected text could not be matched to exactly one PDF text show.' };
@@ -63,6 +66,11 @@ export function resolveIndependentTextRow(
 ): { fragments: readonly ExistingTextRowFragment[] } | { reason: string } {
   const program = getExistingTextPageProgram(content);
   if (!program) return { reason: 'The selected page content could not be read in full.' };
+  if (span.nativeRow) return resolveBoundRow(content, program, span);
+  if (span.nativeSource) {
+    const result = resolveBoundSource(content, program, span);
+    return 'reason' in result ? result : { fragments: [{ show: result.show, range: { start: 0, end: span.text.length } }] };
+  }
   const exact = exactShows(program, span);
   if (exact.length > 0) {
     if (exact.length !== 1) return { reason: 'More than one PDF text show matches the selected row.' };
@@ -207,17 +215,57 @@ export function projectNativeTextFragmentsEdit(
 }
 
 export function describeFragment(row: ExistingTextSpan, { show, range }: ExistingTextRowFragment, replacementText: string) {
+  const member = row.nativeRow?.find(item => item.range.start === range.start && item.range.end === range.end);
   const span = buildExistingTextSpan(row, {
+    ...(member ? { nativeSource: member.source } : {}),
     sourceIndex: row.sourceIndex,
     text: show.provenance.decodedText,
     transform: show.renderMatrix,
     width: show.placement.advancePt!,
-    height: row.sourceHeightPt,
-    fontName: row.fontName,
+    height: Math.hypot(show.renderMatrix[2], show.renderMatrix[3]),
+    fontName: member ? show.provenance.fontResourceName : row.fontName,
     direction: row.direction,
     hasEol: row.hasEol,
   });
   return { show, range, span, replacementText };
+}
+
+/** Re-derive the source grouping from the current source program, not from
+ * displayed text. A stale, missing, reordered or substituted member cannot
+ * select a different row. Materialize every member before writing any. */
+function resolveBoundRow(
+  content: ExistingTextContentStreamReadResult, program: PageProgram, span: ExistingTextSpan,
+): { fragments: readonly ExistingTextRowFragment[] } | { reason: string } {
+  const members = span.nativeRow;
+  const reason = 'The selected native row no longer matches its physical source members.';
+  if (!isNativeTextRow(members) || !span.nativeSource ||
+      span.id !== nativeTextRowId(members) ||
+      nativeTextSpanId(span.nativeSource) !== nativeTextSpanId(members[0].source)) return { reason };
+  const canonical = listNativeTextRowItems(content, span).find(item =>
+    item.nativeRow && nativeTextRowId(item.nativeRow) === span.id);
+  if (!canonical || canonical.text !== span.text || canonical.width !== span.advanceWidthPt ||
+      canonical.height !== span.sourceHeightPt ||
+      !canonical.transform.every((v, i) => v === span.transform[i])) return { reason };
+  const fragments: ExistingTextRowFragment[] = [];
+  for (const { source, range } of members) {
+    const record = findNativeTextSource(content, program, span, source);
+    if (!record || record.candidate.text !== span.text.slice(range.start, range.end)) return { reason };
+    const part = materializeShow(content, program, record.candidate, record.candidate.text);
+    if ('reason' in part) return part;
+    fragments.push({ show: part.show, range });
+  }
+  return { fragments };
+}
+
+function resolveBoundSource(
+  content: ExistingTextContentStreamReadResult, program: PageProgram, span: ExistingTextSpan,
+): { show: IndependentTextShow } | { reason: string } {
+  const record = span.nativeSource && findNativeTextSource(content, program, span, span.nativeSource);
+  if (!record || !span.nativeSource || span.id !== nativeTextSpanId(span.nativeSource) || record.candidate.text !== span.text ||
+      !record.candidate.renderMatrix.every((value, index) => value === span.transform[index])) {
+    return { reason: 'The selected native source no longer matches this document revision.' };
+  }
+  return materializeShow(content, program, record.candidate, span.text);
 }
 
 function near(actual: number, expected: number): boolean {
@@ -237,7 +285,7 @@ function materializeShow(
   candidate: ExistingTextPageSpaceCandidate,
   decodedText: string,
 ): { show: IndependentTextShow } | { reason: string } {
-  const { offsets, operations } = program;
+  const { operations } = program;
   const { placement, provenance, renderMatrix } = candidate;
   if (!placement || ![0, 1, 2].some((mode) => placement.renderingMode === mode)) {
     return { reason: 'The selected text uses an unsupported font binding or text rendering mode.' };
@@ -273,16 +321,18 @@ function materializeShow(
   }
 
   const operation = operations[placement.operationIndex];
-  const start = isNextLineTextShow(provenance.operator)
-    ? operation.rawStart
-    : provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
-  if (start === undefined) return { reason: 'The selected text show has no verified starting offset.' };
-  const end = provenance.operatorRange.end;
-  const physicalIndex = content.streams.findIndex((_, index) => start >= offsets[index] && end <= offsets[index + 1]);
-  if (physicalIndex < 0) return { reason: 'The selected text show spans multiple PDF content entries.' };
-
-  const offset = offsets[physicalIndex];
-  const stream = content.streams[physicalIndex];
+  const record = physicalNativeTextSource(content, program, candidate);
+  if (!record) {
+    const start = provenance.operator === "'" || provenance.operator === '"'
+      ? operation?.rawStart
+      : provenance.operator === 'TJ' ? provenance.arrayRange.start : provenance.operandRange.start;
+    const end = provenance.operatorRange.end;
+    const crossesStream = start !== undefined && start >= 0 && end > start &&
+      program.offsets.slice(1, -1).some(offset => start < offset && offset < end);
+    return { reason: crossesStream ? 'The selected text show spans multiple PDF content entries.'
+      : 'The selected text show has no verified physical content range.' };
+  }
+  const { stream, offset } = record;
   const mapRange = (range: { start: number; end: number }) => ({
     start: range.start - offset,
     end: range.end - offset,
@@ -291,7 +341,7 @@ function materializeShow(
     ...provenance,
     streamIndex: stream.streamIndex,
     streamRef: stream.streamRef,
-    operatorIndex: placement.operationIndex + 1 - operations.filter((op) => (op.rawEnd ?? 0) <= offset).length,
+    operatorIndex: record.operatorIndex,
     operatorRange: mapRange(provenance.operatorRange),
     operandRange: mapRange(provenance.operandRange),
     decodedText,
@@ -305,8 +355,8 @@ function materializeShow(
       operation,
       placement,
       renderMatrix,
-      start: start - offset,
-      end: end - offset,
+      start: record.start,
+      end: record.end,
       restoreLineMatrix,
       resumeCursorAdjustment,
     },

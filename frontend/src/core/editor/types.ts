@@ -20,6 +20,7 @@ export type InspectorTab = 'properties' | 'text' | 'style' | 'history' | 'review
 export type RibbonTab = 'file' | 'organize' | 'annotate' | 'macro' | 'view';
 
 export interface ExistingPdfTextSelection {
+  nativeSpan?: import('@/core/existing-text/types').ExistingTextSpan;
   revisionId: string;
   pageId: PageId;
   sourceIndex: number;

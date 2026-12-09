@@ -1,3 +1,4 @@
+import { verifiedNativeFontMetadata } from './nativeFontInventory';
 import { isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
 import { computeLineAlignmentLayout } from '@/core/existing-text/alignmentEngine';
 import { measureEditorFontInk } from '@/core/pdf-fonts/editorPdfFont';
@@ -272,6 +273,7 @@ async function analyzeMatchedText(
         lib,
       );
       if (fontMetadata) {
+        fontMetadata = await verifiedNativeFontMetadata(page, fontMetadata, content.fontDecoders?.[input.provenance.fontResourceName], lib);
         baseFont = fontMetadata.baseFont;
       } else {
         baseFont =
@@ -413,40 +415,50 @@ async function analyzeMatchedText(
         nativeFit.measuredReplacementWidthPt,
       );
     } else {
-      const substituteFontName = resolveBestMatchingStandard14Font(fontMetadata, baseFont);
-      const measurementDoc = await lib.PDFDocument.create();
-      const { font, outline } = await raceWithAbort(
-        embedExistingTextReconstructionFont(measurementDoc, lib, substituteFontName, style),
-        input.signal,
-        'load reconstructed existing-text font metrics',
-      );
-      const measuredWidth = font.widthOfTextAtSize(
-        input.intent.replacementText,
-        targetSizePt,
-      );
-      reconstructedAdvancePt = Math.max(
-        input.span.advanceWidthPt,
-        measuredWidth,
-        trueTypePlan?.fit?.status === 'overflows' ? trueTypePlan.fit.projectedReplacementAdvancePt : 0,
-      );
-      if (outline) {
-        if (isRotated) {
-          return unproved('CLEARANCE_GEOMETRY_INVALID', [
-            'Bundled replacement fonts are available for horizontal PDF text.',
-          ], nativeFit, fontMetadata);
+      try {
+        const substituteFontName = resolveBestMatchingStandard14Font(fontMetadata, baseFont);
+        const measurementDoc = await lib.PDFDocument.create();
+        const { font, outline } = await raceWithAbort(
+          embedExistingTextReconstructionFont(measurementDoc, lib, substituteFontName, style, input.intent.replacementText),
+          input.signal,
+          'load reconstructed existing-text font metrics',
+        );
+        const measuredWidth = font.widthOfTextAtSize(
+          input.intent.replacementText,
+          targetSizePt,
+        );
+        reconstructedAdvancePt = Math.max(
+          input.span.advanceWidthPt,
+          measuredWidth,
+          trueTypePlan?.fit?.status === 'overflows' ? trueTypePlan.fit.projectedReplacementAdvancePt : 0,
+        );
+        if (outline) {
+          if (isRotated) {
+            return unproved('CLEARANCE_GEOMETRY_INVALID', [
+              'Bundled replacement fonts are available for horizontal PDF text.',
+            ], nativeFit, fontMetadata);
+          }
+          const layout = computeLineAlignmentLayout(input.intent.replacementText, measuredWidth, reconstructedAdvancePt,
+            style?.align, true, { horizontalScalePercent: style?.horizontalScalePercent, letterSpacingPt: style?.letterSpacingPt });
+          const ink = measureEditorFontInk(outline, input.intent.replacementText,
+            targetSizePt, layout.charSpacingPt, layout.horizontalScalePercent / 100);
+          if (ink) {
+            replacementInk = {
+              x: input.span.originPt.x + layout.offsetX + ink.minX,
+              y: input.span.originPt.y + ink.minY,
+              width: ink.maxX - ink.minX,
+              height: ink.maxY - ink.minY,
+            };
+          }
         }
-        const layout = computeLineAlignmentLayout(input.intent.replacementText, measuredWidth, reconstructedAdvancePt,
-          style?.align, true, { horizontalScalePercent: style?.horizontalScalePercent, letterSpacingPt: style?.letterSpacingPt });
-        const ink = measureEditorFontInk(outline, input.intent.replacementText,
-          targetSizePt, layout.charSpacingPt, layout.horizontalScalePercent / 100);
-        if (ink) {
-          replacementInk = {
-            x: input.span.originPt.x + layout.offsetX + ink.minX,
-            y: input.span.originPt.y + ink.minY,
-            width: ink.maxX - ink.minX,
-            height: ink.maxY - ink.minY,
-          };
-        }
+      } catch (error) {
+        if (isOperationCancelledError(error)) throw error;
+        // A visual reconstruction font may not encode the replacement.
+        // Keep the already resolved native source and fit diagnostics so
+        // the caller can try actual embedded-glyph and Unicode recovery.
+        return unproved('PDF_ANALYSIS_FAILED', [
+          error instanceof Error ? error.message : String(error),
+        ], nativeFit, fontMetadata);
       }
     }
 
