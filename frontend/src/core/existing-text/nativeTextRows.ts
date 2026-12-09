@@ -39,7 +39,7 @@ export function isNativeTextRow(value: unknown): value is readonly NativeTextRow
  * joins, a gap of at least one fifth em is represented as inferred space.
  * Kerning can overlap the prior advance, but must progress beyond its last
  * actual glyph origin. Coincident shows are separate selectable rows. */
-export function listNativeTextRowItems(
+function buildNativeTextRowItems(
   content: ExistingTextContentStreamReadResult, context: ExistingTextPageContext,
 ): ExistingTextSourceItem[] {
   const program = getExistingTextPageProgram(content);
@@ -102,4 +102,14 @@ export function listNativeTextRowItems(
   }
   flush();
   return result;
+}
+
+const rowCatalogs = new WeakMap<ExistingTextContentStreamReadResult, Map<string, ExistingTextSourceItem[]>>();
+export function listNativeTextRowItems(content: ExistingTextContentStreamReadResult, context: ExistingTextPageContext) {
+  let catalog = rowCatalogs.get(content);
+  if (!catalog) { catalog = new Map(); rowCatalogs.set(content, catalog); }
+  const key = JSON.stringify([context.revisionId, context.pageId, context.pageIndex]);
+  let rows = catalog.get(key);
+  if (!rows) { rows = buildNativeTextRowItems(content, context); catalog.set(key, rows); }
+  return rows;
 }
