@@ -11,7 +11,8 @@ export function readNativePageResource<T>(page:object,key:string,read:()=>Promis
   let job=pending.get(key) as Promise<T>|undefined;
   if(!job){
     const bucket=pending;
-    job=Promise.resolve().then(read);
+    // Start immediately, preserving the existing renderer text-read contract.
+    try { job=Promise.resolve(read()); } catch(cause) { job=Promise.reject(cause); }
     bucket.set(key,job);
     const release=()=>{if(bucket.get(key)===job)bucket.delete(key);};
     void job.then(release,release);

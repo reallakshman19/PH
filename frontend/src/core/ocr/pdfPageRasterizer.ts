@@ -1,4 +1,5 @@
 import { readNativePageResource } from '../document-source/nativePageRead';
+import { readNativePageTextContent } from '../document-source/nativePageTextContent';
 import {
   AnnotationMode,
   getDocument,
@@ -231,7 +232,7 @@ export async function rasterizePdfPageForOcr(
         diagnostics.push({level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:input.pageIndex,message:label+': '+String(cause)});
       };
       const [textContent,operators]=await Promise.all([
-        page.getTextContent?readNativePageResource(page,'text:normalized',()=>page.getTextContent!(),input.signal).catch(cause=>{warnNative('Native text unavailable',cause);return undefined;}):undefined,
+        page.getTextContent?readNativePageTextContent(page,'normalized',()=>page.getTextContent!(),input.signal,'read native OCR page text').catch(cause=>{warnNative('Native text unavailable',cause);return undefined;}):undefined,
         page.getOperatorList?readNativePageResource(page,'operators:default',()=>page.getOperatorList!(),input.signal).catch(cause=>{warnNative('Native operator inspection unavailable',cause);return undefined;}):undefined,
       ]);
       const items=Array.isArray(textContent?.items)?textContent.items:[];

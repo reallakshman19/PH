@@ -1,4 +1,5 @@
 import { readPageTextItems } from './pageTextContentCache';
+import { readNativePageResource } from '@/core/document-source/nativePageRead';
 import { convertTextContentToOcrPageResult } from '@/core/ocr/ocrPdfSourceBridge';
 import { contentFromOcrPage } from '@/core/engineering-canvas/ocrCanvasBridge';
 import { cadPathSha256 } from '@/core/cad-geometry/cadProjectCodec';
@@ -85,7 +86,7 @@ export async function openSourceCadPreview(
   const { signal } = request;
   try {
     const viewport = page.getViewport({ scale: 1 });
-    const ops = await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE });
+    const ops = await readNativePageResource(page, 'operators:no-annotations', () => page.getOperatorList({ annotationMode: AnnotationMode.DISABLE }), signal);
     if (signal.aborted || !unchanged()) return null;
     const [scene, reference] = await Promise.all([
       extract({
@@ -122,7 +123,7 @@ export async function readGuidedSourceCadPreview(
 ): Promise<import('@/core/cad-modeling/sourceSceneStore').SourceScenePreview | null> {
   if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
   const viewport = page.getViewport({ scale: 1 });
-  const ops = await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE });
+  const ops = await readNativePageResource(page, 'operators:no-annotations', () => page.getOperatorList({ annotationMode: AnnotationMode.DISABLE }), signal);
   if (signal.aborted || !isDocumentMutationOwnerCurrent(owner)) return null;
   const scene = await extract({
     operatorList: { fnArray: ops.fnArray, argsArray: ops.argsArray, ops: { ...OPS } },

@@ -3,6 +3,7 @@ import { AnnotationMode, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { readNativePageResource } from '@/core/document-source/nativePageRead';
+import { readNativePageTextContent } from '@/core/document-source/nativePageTextContent';
 import { createOcrRegion } from './ocrRegionModel';
 import { planOcrArea, planRuledTableArea } from './ocrAreaProcessing';
 import { useOcrStore } from './ocrStore';
@@ -81,7 +82,7 @@ export async function reviewGuidedOcrRegion(input:{
     try{return await read();}catch(cause){check();warnings.push(label+': '+String(cause));return undefined;}
   };
   const [textContent,operators]=forceRaster?[undefined,undefined] as const:await Promise.all([
-    readAvailable('Native text unavailable',()=>readNativePageResource(page,'text:raw',()=>page.getTextContent({disableNormalization:true}),signal)),
+    readAvailable('Native text unavailable',()=>readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read native region text')),
     readAvailable('Native operator inspection unavailable',()=>readNativePageResource(page,'operators:no-annotations',()=>page.getOperatorList({annotationMode:AnnotationMode.DISABLE}),signal)),
   ]);
   check();

@@ -1,4 +1,6 @@
 import { OPS } from 'pdfjs-dist';
+import { readNativePageTextContent } from '../../document-source/nativePageTextContent';
+import { readNativePageResource } from '../../document-source/nativePageRead';
 import { invertAffineMatrix, multiplyAffineMatrices } from '../../cad-geometry/matrix';
 import { raceWithAbort } from '../../cancellation/operationCancellation';
 import type { PdfRect } from '../../writer-v2/types';
@@ -136,8 +138,8 @@ export async function readNativeTableFormula(
     const page = await raceWithAbort(pdf.getPage(source.pageIndex + 1), signal, 'read formula source page');
     if (!page.getTextContent || !page.getOperatorList) return;
     const [text, operators] = await raceWithAbort(Promise.all([
-      page.getTextContent({ disableNormalization: true }),
-      page.getOperatorList(),
+      readNativePageTextContent(page, 'raw', () => page.getTextContent!({ disableNormalization: true }), signal, 'read native formula text'),
+      readNativePageResource(page, 'operators:default', () => page.getOperatorList!(), signal),
     ]), signal, 'read formula source evidence');
     return hasVisibleNativeText(operators)
       ? draftFromNativeTableCell(text.items, cellPixels, pdfToRaster, text.styles)
