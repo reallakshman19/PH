@@ -55,7 +55,7 @@ jobs:
       - name: Typecheck
         run: pnpm -C frontend run typecheck
       - name: Native text source regression
-        run: pnpm -C frontend exec vitest run src/adapters/pdf-text/PdfLibNativeTextSourceCatalog.test.ts src/adapters/pdf-text/__tests__/selectedExistingTextRow.test.ts src/adapters/pdf-mutation/PdfLibNativePageFillEdit.test.ts src/adapters/pdf-text/PdfLibExistingTextReplacement.test.ts src/adapters/pdf-text/nativeFontInventory.test.ts src/adapters/pdf-text/nativeFontDonor.test.ts --pool=forks --maxWorkers=1 --reporter=verbose
+        run: pnpm -C frontend exec vitest run src/adapters/pdf-text/PdfLibNativeTextSourceCatalog.test.ts src/adapters/pdf-text/__tests__/selectedExistingTextRow.test.ts src/adapters/pdf-mutation/PdfLibNativePageFillEdit.test.ts src/adapters/pdf-text/PdfLibExistingTextReplacement.test.ts src/adapters/pdf-text/nativeFontInventory.test.ts src/adapters/pdf-text/nativeFontDonor.test.ts src/core/pdf-fonts/localFontLibrary.test.ts --pool=forks --maxWorkers=1 --reporter=verbose
       - name: Combined WP-01 and WP-05 source-level regression set
         run: |
           WP05_DISPATCH_DIAG=1 pnpm -C frontend exec vitest run \
@@ -147,7 +147,7 @@ jobs:
           WP05_EVIDENCE_DIR: wp05-evidence
         run: |
           set +e
-          pnpm -C frontend exec playwright test e2e/native-text-source-selection.spec.ts e2e/native-page-fill-edit.spec.ts e2e/native-source-mutation-cycles.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/native-text-source
+          pnpm -C frontend exec playwright test e2e/native-text-source-selection.spec.ts e2e/native-page-fill-edit.spec.ts e2e/native-source-mutation-cycles.spec.ts e2e/native-local-font-import.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/native-text-source
           native_text_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-native-page-labels.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-native
           native_status=$?
