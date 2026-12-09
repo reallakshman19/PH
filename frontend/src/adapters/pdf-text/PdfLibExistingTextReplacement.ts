@@ -917,6 +917,25 @@ function installTextStreamPatches(
   for (const { located, stream } of streams) installRewrittenStream(document, located, stream, lib);
 }
 
+/** Shared occurrence-local page content writer. The caller derives ranges
+ * from the current parsed source program; this preserves other stream bytes
+ * and copy-on-write behavior for reused streams and Contents arrays. */
+export function installNativePageContentPatch(
+  document: PDFDocumentT, lib: PdfLibNs,
+  input: { pageIndex: number; streamIndex: number; streamRef: string | null;
+    decoded: Uint8Array; start: number; end: number; bytes: Uint8Array; signal?: AbortSignal },
+): void {
+  const located = locateContentStream(document, document.getPage(input.pageIndex), input, lib);
+  const live = lib.decodePDFRawStream(located.targetStream).decode();
+  if (!Number.isSafeInteger(input.start) || !Number.isSafeInteger(input.end) ||
+      input.start < 0 || input.end <= input.start || input.end > live.length ||
+      !byteRangesEqual(live, 0, live.length, input.decoded, 0, input.decoded.length)) {
+    throw provenanceDrift('The physical page content changed before editing.');
+  }
+  installTextStreamPatches(document, lib, [{ located, decoded: input.decoded, start: input.start,
+    end: input.end, bytes: input.bytes }], input.signal, 'edit native page paint');
+}
+
 /** Native region replacement. Excise only the selected glyph painting,
  * preserve advances, and install occurrence-local streams and font resources.
  * New text is painted in page space, not over an opaque background. */
@@ -1137,7 +1156,7 @@ function locateContentStream(
   document: PDFDocumentT,
   page: PDFPageT,
   provenance:
-    ExistingTextSimpleTextOperator,
+    Pick<ExistingTextSimpleTextOperator, 'streamIndex' | 'streamRef'>,
   lib: PdfLibNs,
 ): LocatedContentStream {
   const contentsName =
