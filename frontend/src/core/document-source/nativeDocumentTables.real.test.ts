@@ -20,6 +20,8 @@ async function sourcePdf(){
   for(const b of [0,50,100,150])page.drawRectangle({x:70,y:y+b-.2,width:300,height:.4,borderWidth:0,color:rgb(0,0,0)});
   for(const [r,row] of rows.entries())for(const [c,value] of row.entries())if(value)page.drawText(value,{x:82+c*150,y:y+120-r*50,size:12,font});
  }
+ // Single-contact annotation mark near the top ruling, not another column.
+ page.drawLine({start:{x:320,y:540},end:{x:320,y:560},color:rgb(1,0,0),thickness:1});
  page.drawText('OUTSIDE TABLE',{x:100,y:340,size:10,font});
  return {doc:await getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise,expected};
 }
