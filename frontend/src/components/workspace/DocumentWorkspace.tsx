@@ -2376,7 +2376,10 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     ? item.nativeSpan?.id === selectedNativeSpan.id
     : !item.nativeSpan && selectedExistingTextSourceIndex === item.sourceIndex;
   const currentInlineTarget = inlineEditingTarget?.revisionId === resolvedDocumentKey &&
-    inlineEditingTarget.pageId === existingTextPageId ? inlineEditingTarget : null;
+    inlineEditingTarget.pageId === existingTextPageId &&
+    (selectedNativeSpan ? inlineEditingTarget.nativeSpan?.id === selectedNativeSpan.id :
+      !inlineEditingTarget.nativeSpan && inlineEditingTarget.sourceIndex === selectedExistingTextSourceIndex)
+    ? inlineEditingTarget : null;
   const selectedTextItem = editingTextItems.find(isSelectedTextItem) ?? null;
 
   React.useEffect(() => {
