@@ -364,8 +364,8 @@ export const DocumentWorkspace: React.FC = () => {
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
   // The previous renderer is never offered for editing a newer revision.
   // Its canonical layout alone can keep the virtual scroll host mounted.
-  const keepRevisionLayout = loadedPdf?.sessionGeneration === sessionGeneration
-    && sameWorkspacePageLayout(loadedPdf.layout, pageGraph);
+  const keepRevisionLayout = React.useMemo(() => loadedPdf?.sessionGeneration === sessionGeneration
+    && sameWorkspacePageLayout(loadedPdf.layout, pageGraph), [loadedPdf, sessionGeneration, pageGraph]);
   const displayPageCount = pdfDoc?.numPages ?? (keepRevisionLayout ? pageGraph?.pages.length ?? 0 : 0);
   const [guided, setGuided] = React.useState<{
     tool: PdfEnggTool; owner: DocumentMutationOwner; pdf: PDFDocumentProxy; crop?: GuidedCrop; output?: GuidedCanvasOutput;
@@ -1533,7 +1533,7 @@ export const DocumentWorkspace: React.FC = () => {
         : null;
 
     return (
-      <div key={pageNumber} style={viewState.viewMode === 'continuous'
+      <div key={pageNumber} data-workspace-page-slot={pageNumber} style={viewState.viewMode === 'continuous'
         ? { width: 'max-content', minWidth: '100cqw', display: 'flex', justifyContent: 'center', padding: '16px 32px' }
         : { width: 'fit-content', margin: '16px auto', padding: '16px 32px' }}>
         {pdfDoc ? <PageSurfaceMemo
