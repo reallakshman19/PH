@@ -7,14 +7,14 @@
 | PR | #248 (draft) |
 | Branch | feat/shared-document-evidence-d01-d02 |
 | Base commit | 1d85926d03baa124a48b5089774335f51ca4b338 |
-| Current HEAD | D03B/D04A production 865d7c517c150c00f16c1e0bae6ba5c782f733de plus final UI/test/report revision; exact head in PR |
+| Current HEAD | Checkpoint following bc9a46ff934a601afdccf9cabe5024a55f25118e; exact head in PR |
 | PR status | Open draft; unmerged |
-| Current stage | D03B scheduler/index and D04A native-first single-region implementation; integrated CI pending |
+| Current stage | D04B / D05 partial — multi-table native ownership, Select Box/OCR shared consumption, independent geometry verified |
 | Last completed stage | D03B source-scene execution and indexed crop queries; D04A direct native table routing committed |
 | Engineering status | Shared bounded evidence, priority scheduling, subscriber cancellation, indexed scene queries, native-first existing table review |
 | Validation status | Previous ruling/cache component receipts retained; exact index 3800/3800 against linear oracle; new scheduler and browser tests pending CI |
 | Current blocker | None; no new export admission requirements |
-| Exact next action | Inspect exact-head CI; D04B disconnected grids / stable cell ownership; D05 common consumer migration |
+| Exact next action | Verify exact-head CI; D04C exact source text and rich runs / integrated export validation, then D06 common layout |
 ### Handover in 60 seconds
 Shared native text, paint and full-page scenes are in place. D03B uses one priority executor for equivalent scene requests with independent subscriber cancellation, configurable concurrency and geometry timeout; the geometry worker builds a packed BVH, and crops query shared paths. Index memory is included in cache estimate. D04A reuses existing Table Pro and Region OCR review; eligible native ruled tables bypass raster recognition (preview still renders). Explicit OCR/image cleanup/comparison and mixed or uncertain sources keep the existing fallback. The exact BVH blob independently matched 3800/3800 linear queries on 16 original PDF pages plus 3 dense generated PDFs (1000, 10000, 40000 paths). Do not assume browser, cell-value or DOCX/CSV accuracy is established. Multi-table selection, cross-revision reuse, image asset ownership, independent leases, all-worker migration and browser heap/latency remain unfinished. PDF.js operator streams may complete after the last subscriber aborts, but associated scene work is cancelled and abandoned results cannot populate scene retention. Next: exact CI, D04B and D05.
 ## 1. Mission and Engineering Intent
@@ -29,8 +29,9 @@ Source PDF engineering data must retain signs, units, blanks, cell ownership and
 | D03B source-scene priority scheduler and spatial index | high | IMPLEMENTED | 4 | 918eef2; 3800/3800 independent index equality; real PDF worker tests pending |
 | D03C cross-revision / cross-worker lifecycle | high | NOT_STARTED | 4 | Persistent identity, other workers, independent leases and image assets |
 | D04A native-first single-region recognition | critical | IMPLEMENTED | 4 | 865d7c5; existing review and Table Pro, direct route browser test pending |
-| D04B multi-table ownership and exact native text | critical | NOT_STARTED | 4 | 2 p7 tables / 82 positions; signed p9 values, stable IDs, disconnected grids |
-| D05–D08 consumer migration and export | high | NOT_STARTED | 1 | Writer/CSV/DOCX/structured OCR |
+| D04B multi-table ownership and exact native text | critical | IN_PROGRESS | 5 | Four grids independently correct, 147 positions; 12/12 signed placement independently; exact production text/merges pending |
+| D05 common consumer migration | critical | IN_PROGRESS | 5 | Select Box and guided OCR migrated; existing Writer/CSV/DOCX projections; integrated tests pending |
+| D06–D08 layout / exports / cleanup | high | NOT_STARTED | 5 | Common document structure, full-document export, legacy path retirement |
 ## 3. Engineering Item Register
 | ID | Type | Severity | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
@@ -96,3 +97,12 @@ Independent validation: exact sourceSceneIndex.ts Git blob f32d085c1699eac7fe21f
 |10000|200|200|13.853|1.833|21.787|171008|
 |40000|200|200|62.834|8.300|23.287|684224|
 At 865d7c5, Guards and V3.1 Relay successful, other five workflows in progress; no exact-head CI pass claimed. Actual owner PDF never published or modified. Browser runs use GitHub Actions Playwright rather than inaccessible D: drive. No merge. Next D04B: two disconnected p7 grids, 82 logical positions and signed p9 native values with stable identities and rich runs; prefer shared Table Pro topology over new detector. D05: migrate Select Box and Writer/CSV/DOCX projections, compare 2 tables x 3 consumers x 2 export formats; prefer shared source model over additional UI path. D03C remains explicitly registered.
+
+
+## D04B / D05 checkpoint — disconnected grids and shared table consumption
+
+Production commits 6cbbd18, b8a228a, 7e86894, bc9a46f plus this checkpoint. Common native table query uses whole-page measured raw PDF text runs, stable page-local geometry-derived table/cell IDs, source-run provenance, common paint scene and Table Pro partition/reconstruction. Select Box and Guided Region OCR consume the same native table entities; explicit table selector supports multiple grids. Writer projection uses existing importer; CSV/TSV share logical cell projection; HTML keeps span ownership. The structural result is retained in the existing bounded cache, with shared execution following scene acquisition (no nested scheduler). A native clipping candidate is advisory, not proof of visibility; force OCR and comparison remain. Formula visibility remains strict. Native table topology still runs synchronously in the scheduler callback; dedicated structure worker and cross-revision stable identity remain open.
+
+Actual independent benchmark (private source unchanged SHA-256 d736da905b521cf2a26184bff68c0deedc054666629b99e3c64b0e91aef163bc). Exact ruledComponents.ts blob 65314ebef6eabb8c06a7f8d88548fa149720ae94 and native ruling projection, Node 22.16.0 with independent PyMuPDF drawing extraction. Page 7: 2 grids 11x5 and 9x3, 82 positions, 78 and 48 retained rules. Page 9: rendered-reference 5x8 and 5x5, 65 positions; first candidate initially 5x9 because a colored heading mark touched the outer rule. Independent PyMuPDF table axes 7x13 are also spurious for that first table; rendered reference adjudicates. Single-contact rule pruning removes the mark, leaves 53/38 rules and correct axes. Signed numeric source words 12/12 placed in expected table/row/column using independent word-center assignment to those axes, not the production Table Pro importer/exporter. Controls: side-by-side generated real PDF two 2x2 grids, separate non-grid marks zero candidates, blank page zero, shaded background zero. These are executed geometry/placement checks only. Real-PDF regression for shared identities, separate selection, native signs/leading zeros/blanks, existing Writer CSV/DOCX ZIP and HTML/TSV serialization committed; pending integrated CI, not claimed passed. Original PDF and extracted owner values not published.
+
+Earlier head e24140c had six successful workflows, Frontend CI cancelled (three browser shards passed, fourth cancelled). Exact successor CI pending. D04B/D05 are implemented in part; owner-page all cell values/merged headers/rich script fidelity, full production export comparisons, other OCR batch/table paths, document layout and full-document export remain unfinished. Next: (1) D04C — 147 logical positions on four grids, 12 signed values, multi-level header spans and explicit scientific script, exact PDF.js/Table Pro replay and 12 end-to-end output comparisons; (2) D06 — common block/reading-order reconstruction across 16 pages and same shared model, no new converter. D03C remains outstanding (all-worker consolidation, cross-revision identity, full browser heap/latency). Do not merge.

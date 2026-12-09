@@ -1,7 +1,7 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
 import type { PdfRect,OcrTableBlock } from '../ocr/types';
 import { getCachedNativeEvidence,rememberNativeEvidence } from './nativeEvidenceCache';
-import { readNativePageResource } from './nativePageRead';
+import { nativeEvidenceExecution } from './nativeEvidenceExecution';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readNativePageOperators,nativePageImagePaint } from './nativePageOperators';
 import { classifyNativeTextPaint } from './nativeTextVisibility';
@@ -18,27 +18,30 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
  if(!transform)return [];
  const key='native-tables:'+JSON.stringify(transform);
  const bounds=projectRectWithAffineTransform(selection,transform);
- const cached=getCachedNativeEvidence<OcrTableBlock[]>(page,key);
- const tables=cached??await readNativePageResource(page,key,async()=>{
+ let tables=getCachedNativeEvidence<OcrTableBlock[]>(page,key);
+ if(!tables){
   const [text,operators]=await Promise.all([
-   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),undefined,'read table text'),
-   readNativePageOperators(page,'no-annotations'),
+   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read table text'),
+   readNativePageOperators(page,'no-annotations',signal),
   ]);
   const paint=classifyNativeTextPaint(operators);
   if(nativePageImagePaint(operators.fnArray).hasRasterImage||paint==='unsupported')return [];
   const words=nativeTableRuns(text.items,page.pageNumber-1);
   if(!words.length)return [];
-  // This shared recognition has no individual caller's cancellation token.
-  // Its scene acquisition is scoped to the source page, not a UI selection.
-  const work=new AbortController();
-  const scene=await readNativeSourceScene(page,undefined,undefined,work.signal,{page,policy:'no-annotations',operators});
-  const found=nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1});
-  const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const})):found;
-  const cells=result.flatMap(table=>table.rows.flatMap(row=>row.cells));
-  const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);
-  if(!page.destroyed)rememberNativeEvidence(page,key,result,{items:cells.length,chars,estimatedBytes:cells.length*256+chars*2});
-  return result;
- },signal);
+  // Acquire scene before scheduling structure work: nested scheduled reads
+  // could otherwise deadlock at concurrency one. Share scene cancellation.
+  const scene=await readNativeSourceScene(page,undefined,undefined,signal,{page,policy:'no-annotations',operators});
+  tables=getCachedNativeEvidence<OcrTableBlock[]>(page,key)??await nativeEvidenceExecution.read(page,key,'interactive',async work=>{
+   work.throwIfAborted();
+   const found=nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1});
+   const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const})):found;
+   const cells=result.flatMap(table=>table.rows.flatMap(row=>row.cells));
+   const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);
+   work.throwIfAborted();
+   if(!page.destroyed)rememberNativeEvidence(page,key,result,{items:cells.length,chars,estimatedBytes:cells.length*256+chars*2});
+   return result;
+  },signal);
+ }
  signal.throwIfAborted();
  const tol=Math.max(.25,Math.min(2,Math.min(page.getViewport({scale:1}).width,page.getViewport({scale:1}).height)*.003));
  return tables.filter(table=>{const r=table.bbox;return r&&r.x>=bounds.x-tol&&r.y>=bounds.y-tol
