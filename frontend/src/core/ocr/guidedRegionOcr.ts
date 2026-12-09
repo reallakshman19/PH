@@ -99,7 +99,8 @@ export async function reviewGuidedOcrRegion(input:{
   let sceneJob:Promise<SourceScene>|undefined;
   const nativeTableFor=async(words:readonly OcrWord[],transform:OcrAffineTransform)=>{
     if(!operators||!words.length)return undefined;
-    sceneJob??=readNativeSourceScene(page,projectRectWithAffineTransform(bbox,transform),undefined,signal);
+    sceneJob??=readNativeSourceScene(page,projectRectWithAffineTransform(bbox,transform),undefined,signal,
+      {page,policy:'no-annotations',operators});
     const scene=await sceneJob;
     check();
     return nativeTableFromScene({scene,transform,words,pageIndex});

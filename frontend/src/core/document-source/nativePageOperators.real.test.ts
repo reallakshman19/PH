@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, rectangle, fill, setFillingColor } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { OPS } from 'pdfjs-dist';
 import { readNativePageOperators, nativePageImagePaint } from './nativePageOperators';
@@ -18,8 +18,12 @@ async function open(mixed=false) {
   const page=pdf.addPage([200,160]);
   const font=await pdf.embedFont(StandardFonts.Helvetica);
   // Explicit 0.4-point filled rules, no stroke, as in Word-generated PDFs.
-  for(const x of [20,100,180])page.drawRectangle({x:x-.2,y:40,width:.4,height:80,borderWidth:0,color:rgb(0,0,0)});
-  for(const y of [40,80,120])page.drawRectangle({x:20,y:y-.2,width:160,height:.4,borderWidth:0,color:rgb(0,0,0)});
+  // Multiple disjoint contours in one PDF fill operation are common in
+  // Word tables (the owner's p7 has 19 such paint operations).
+  page.pushOperators(setFillingColor(rgb(0,0,0)),
+    ...[20,100,180].map(x=>rectangle(x-.2,40,.4,80)),fill());
+  page.pushOperators(setFillingColor(rgb(0,0,0)),
+    ...[40,80,120].map(y=>rectangle(20,y-.2,160,.4)),fill());
   // Broad shaded background must not be reclassified as a ruling.
   page.drawRectangle({x:21,y:82,width:78,height:36,borderWidth:0,color:rgb(.9,.9,.9)});
   for(const [text,x,y] of [['A',32,95],['001',112,95],['B',32,55],['-1722',112,55]] as const)page.drawText(text,{x,y,font,size:10});
@@ -50,7 +54,8 @@ describe('real PDF common native paint evidence',()=>{
       const viewport=page.getViewport({scale:1}),transform=viewport.transform as unknown as OcrAffineTransform;
       const [a,b]=await Promise.all([readNativeSourceScene(page,tableRegion,undefined,signal),readNativeSourceScene(page,tableRegion,undefined,signal)]);
       expect(a).toBe(b);
-      expect(a.paths.filter(path=>path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')).toHaveLength(7);
+      expect(a.paths.filter(path=>path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')).toHaveLength(3);
+      expect(a.paths.filter(path=>path.subpaths.length===3)).toHaveLength(2);
       expect(nativeRulingSegments(a.paths,a.region)).toHaveLength(6);
       const text=await page.getTextContent({disableNormalization:true});
       const native=convertTextContentToOcrPageResult({pageIndex:0,width:viewport.width,height:viewport.height,viewportTransform:transform,items:text.items.flatMap(i=>'str'in i?[i]:[])});
@@ -58,7 +63,20 @@ describe('real PDF common native paint evidence',()=>{
       expect(table).toBeDefined();
       expect(importOcrTable(table!).data.rows.map(row=>row.cells.map(cell=>cell.text))).toEqual([['A','001'],['B','-1722']]);
       // Original CAD paths remain filled geometry rather than rewritten strokes.
-      expect(a.paths.filter(path=>path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')).toHaveLength(7);
+      expect(a.paths.filter(path=>path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')).toHaveLength(3);
+    }finally{await doc.destroy();}
+  });
+  it('does not interpret nested or intersecting fill contours as independent rules',async()=>{
+    const pdf=await PDFDocument.create(),sheet=pdf.addPage([200,160]);
+    sheet.pushOperators(setFillingColor(rgb(0,0,0)),rectangle(10,10,100,.5),
+      rectangle(20,10,40,.5),fill());
+    const doc=await getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise;
+    try{
+      const page=await doc.getPage(1);
+      const scene=await readNativeSourceScene(page,undefined,undefined,new AbortController().signal);
+      expect(scene.paths).toHaveLength(1);
+      expect(scene.paths[0].subpaths).toHaveLength(2);
+      expect(nativeRulingSegments(scene.paths,scene.region)).toHaveLength(0);
     }finally{await doc.destroy();}
   });
   it('distinguishes image paint evidence from vector-only content and keeps mixed masking conservative',async()=>{

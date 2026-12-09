@@ -1,6 +1,7 @@
 import { OPS, type PDFPageProxy } from 'pdfjs-dist';
 import { readNativePageResource } from './nativePageRead';
 import { readNativePageOperators } from './nativePageOperators';
+import type { NativeOperatorPolicy } from './nativePageOperators';
 import { buildSourceScene, type SceneRect, type SourceScene, type SourceSceneInput } from '../cad-geometry/sourceScene';
 import type { AffineMatrix2D } from '../cad-geometry/types';
 
@@ -27,6 +28,8 @@ function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceSc
 }
 
 
+type SceneOperatorEvidence = { readonly page:PDFPageProxy; readonly policy:NativeOperatorPolicy; readonly operators:Awaited<ReturnType<PDFPageProxy['getOperatorList']>> };
+
 /** Existing CAD worker and parser, shared at the document evidence boundary.
  * Exact region/projection requests coalesce. Region-specific scene results are
  * not retained; scalable indexed whole-page reuse is D03. The shared worker
@@ -34,7 +37,7 @@ function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceSc
  */
 export function readNativeSourceScene(
   page: PDFPageProxy, region: SceneRect | undefined, regionPolicy: 'contained' | undefined,
-  signal: AbortSignal,
+  signal: AbortSignal, evidence?:SceneOperatorEvidence,
 ): Promise<SourceScene> {
   signal.throwIfAborted();
   const viewport = page.getViewport({ scale: 1 });
@@ -42,7 +45,8 @@ export function readNativeSourceScene(
     region ? [region.x, region.y, region.width, region.height] : null, regionPolicy ?? null]);
   return readNativePageResource(page, key, async () => {
     const work = new AbortController();
-    const ops = await readNativePageOperators(page, 'no-annotations', work.signal);
+    const ops = evidence?.page===page&&evidence.policy==='no-annotations'
+      ? evidence.operators : await readNativePageOperators(page, 'no-annotations', work.signal);
     try {
       return await extract({
         operatorList: { fnArray: ops.fnArray, argsArray: ops.argsArray, ops: { ...OPS } },

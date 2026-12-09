@@ -4,7 +4,7 @@ import type { PdfRect } from '../types';
 
 type Bounds = { x0:number; y0:number; x1:number; y1:number };
 /** Accept only a four-corner, axis-aligned rectangular contour, not a curve,
- * triangle, bow tie, broad background or compound fill. Filled contours
+ * triangle, bow tie or arbitrary filled contour. Filled contours
  * close implicitly in PDF. Coordinate epsilon is for roundoff only. */
 function rectangle(sub: CadPathSubpath): Bounds | undefined {
   if (sub.operations.some(op => op.type === 'curve')) return;
@@ -29,22 +29,55 @@ function rectangle(sub: CadPathSubpath): Bounds | undefined {
 function contains(outer:Bounds,inner:Bounds) {
   return outer.x0<=inner.x0&&outer.y0<=inner.y0&&outer.x1>=inner.x1&&outer.y1>=inner.y1;
 }
-function fillRule(path:CadHarvestedPath,tolerance:number):SourceLine|undefined {
-  if (path.fillAlpha===0 || path.subpaths.length!==1) return;
-  const b=rectangle(path.subpaths[0]);
-  if (!b) return;
-  // Do not treat partially clipped fills as measured full-length rules.
-  for (const clip of path.clips??[]) {
-    if(clip.subpaths.length!==1) return;
-    const clipBounds=rectangle(clip.subpaths[0]);
-    if(!clipBounds||!contains(clipBounds,b)) return;
+/** Positive-area overlap changes even-odd/nonzero fill semantics. Only
+ * disjoint rectangular contours are independently interpretable. Sweep
+ * x events over compressed y intervals; O(n log n), including dense PDFs.
+ * Shared boundaries are not overlaps.
+ */
+function disjoint(bounds:readonly Bounds[]):boolean {
+  if(bounds.length<2)return true;
+  const ys=[...new Set(bounds.flatMap(b=>[b.y0,b.y1]))].sort((a,b)=>a-b);
+  const index=new Map(ys.map((v,i)=>[v,i]));
+  const max=new Int32Array(ys.length*4),lazy=new Int32Array(ys.length*4);
+  const update=(node:number,lo:number,hi:number,from:number,to:number,delta:number):void=>{
+    if(from<=lo&&hi<=to){max[node]+=delta;lazy[node]+=delta;return;}
+    const mid=(lo+hi)>>1;
+    if(from<=mid)update(node*2,lo,mid,from,to,delta);
+    if(to>mid)update(node*2+1,mid+1,hi,from,to,delta);
+    max[node]=lazy[node]+Math.max(max[node*2],max[node*2+1]);
+  };
+  const events=bounds.flatMap(b=>[{x:b.x0,delta:1,b},{x:b.x1,delta:-1,b}])
+    .sort((a,b)=>a.x-b.x||a.delta-b.delta);
+  for(const {delta,b} of events){
+    update(1,0,ys.length-2,index.get(b.y0)!,index.get(b.y1)!-1,delta);
+    if(max[1]>1)return false;
   }
-  const w=b.x1-b.x0,h=b.y1-b.y0;
-  // Use the same scale-dependent geometric tolerance as Table Pro; the
-  // aspect-ratio test distinguishes long rule ink from rectangular glyphs.
-  if(Math.min(w,h)>2*tolerance||Math.max(w,h)<8*Math.min(w,h)) return;
-  return w>h?{x1:b.x0,y1:(b.y0+b.y1)/2,x2:b.x1,y2:(b.y0+b.y1)/2}
-    :{x1:(b.x0+b.x1)/2,y1:b.y0,x2:(b.x0+b.x1)/2,y2:b.y1};
+  return true;
+}
+function fillRules(path:CadHarvestedPath,tolerance:number):SourceLine[] {
+  if(path.fillAlpha===0||!path.subpaths.length)return [];
+  const contours=path.subpaths.map(rectangle);
+  if(contours.some(b=>!b))return [];
+  const bounds=contours as Bounds[];
+  if(!disjoint(bounds))return [];
+  const clipBounds:Bounds[]=[];
+  for(const clip of path.clips??[]){
+    if(clip.subpaths.length!==1)return [];
+    const b=rectangle(clip.subpaths[0]);
+    if(!b)return [];
+    clipBounds.push(b);
+  }
+  const lines:SourceLine[]=[];
+  for(const b of bounds){
+    // Do not treat partially clipped fills as measured full-length rules.
+    if(clipBounds.some(clip=>!contains(clip,b)))continue;
+    const w=b.x1-b.x0,h=b.y1-b.y0;
+    // Geometric tolerance follows the existing Table Pro scale policy.
+    if(Math.min(w,h)>2*tolerance||Math.max(w,h)<8*Math.min(w,h))continue;
+    lines.push(w>h?{x1:b.x0,y1:(b.y0+b.y1)/2,x2:b.x1,y2:(b.y0+b.y1)/2}
+      :{x1:(b.x0+b.x1)/2,y1:b.y0,x2:(b.x0+b.x1)/2,y2:b.y1});
+  }
+  return lines;
 }
 
 /** Table-specific projection of the common painted path evidence. Never
@@ -59,8 +92,7 @@ export function nativeRulingSegments(paths:readonly CadHarvestedPath[],region:Pd
   };
   for(const path of paths) {
     if(path.paintingOp==='fill'||path.paintingOp==='fill-even-odd') {
-      const line=fillRule(path,tolerance);
-      if(line)lines.push(line);
+      for(const line of fillRules(path,tolerance))lines.push(line);
       continue;
     }
     if(path.paintingOp==='clip-only'||path.strokeAlpha===0)continue;
