@@ -92,6 +92,21 @@ function sourceCatalog(content: ExistingTextContentStreamReadResult, program: Pa
   return catalog;
 }
 
+export function isNativeTextSourceIdentity(value: unknown): value is NativeTextSourceIdentity {
+  if (!value || typeof value !== 'object') return false;
+  const source = value as Partial<NativeTextSourceIdentity>;
+  return typeof source.revisionId === 'string' && !!source.revisionId &&
+    typeof source.pageId === 'string' && !!source.pageId &&
+    (source.streamRef === null || typeof source.streamRef === 'string') &&
+    [source.pageIndex, source.streamIndex, source.operatorIndex, source.operatorStart, source.operatorEnd]
+      .every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) &&
+    source.operatorIndex! > 0 && source.operatorEnd! > source.operatorStart!;
+}
+
+export function nativeTextSpanId(source: NativeTextSourceIdentity): string {
+  return 'existing-text:native:' + nativeTextSourceKey(source);
+}
+
 export function nativeTextSourceKey(source: NativeTextSourceIdentity): string {
   return JSON.stringify([source.revisionId, source.pageId, source.pageIndex,
     source.streamIndex, source.streamRef, source.operatorIndex,
@@ -124,7 +139,7 @@ export function listNativeTextSourceItems(
   return program.shows.flatMap((candidate, sourceIndex) => {
     const record = physicalNativeTextSource(content, program, candidate);
     const width = candidate.placement?.advancePt;
-    if (!record || typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return [];
+    if (!record || !candidate.text.trim() || ![0, 1, 2].includes(candidate.placement?.renderingMode ?? -1) || typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return [];
     const transform = candidate.renderMatrix;
     return [{
       sourceIndex, text: candidate.text, transform, width,
