@@ -1,3 +1,4 @@
+import { augmentNativeSourceFont } from './nativeFontAugmentation';
 import { inventoryNativeFont, mergeVerifiedSourceGlyphs } from './nativeFontInventory';
 import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
@@ -196,8 +197,10 @@ export async function planExistingTextObjectRewrite(
   const text = prefixOperand ? intent.replacementText.slice(span.text.length) : intent.replacementText;
   let runs: EditableGlyphRun[];
   let embeddedFont: Awaited<ReturnType<typeof findBundledTextFont>>;
+  const augmented = chosenFont ? undefined : await augmentNativeSourceFont(page, provenance.fontResourceName,
+    decoder, missingEditableGlyphs(text, original), lib);
   try {
-    runs = composeEditableGlyphRuns(text, original, character => ({
+    runs = composeEditableGlyphRuns(text, original, character => augmented?.glyphs.get(character) ?? ({
       hex: Array.from(substitute.encodeText(character).asBytes(), byte => byte.toString(16).padStart(2, '0')).join(''),
       width: substitute.widthOfTextAtSize(character, 1),
     }));
@@ -217,8 +220,8 @@ export async function planExistingTextObjectRewrite(
       }));
     } catch { return; }
   }
-  const font = !embeddedFont && runs.some(run => !run.sourceFont) ? substitute : undefined;
-  const embeddedFontRef = embeddedFont?.font.ref;
+  const font = !embeddedFont && !augmented && runs.some(run => !run.sourceFont) ? substitute : undefined;
+  const embeddedFontRef = augmented?.ref ?? embeddedFont?.font.ref;
   const start = prefixOperand ? advancePt : 0;
   const end = start + runs.reduce((sum, run) => sum + run.advanceEm * baseline.unitsPerEm, 0);
   if (!Number.isFinite(end) || end <= 0) return;
@@ -236,7 +239,8 @@ export async function planExistingTextObjectRewrite(
   if (clearance.status === 'blocked' && clearance.visibilityBoundary) return;
   if (clearance.status === 'unproved' && /clip around/.test(clearance.reason) && end > advancePt) return;
   const layoutAdvisory = [
-    font || embeddedFont ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
+    augmented ? 'Missing Unicode mappings recovered from original embedded font.' :
+      font || embeddedFont ? 'Missing glyphs use a compatible font.' : 'Original glyphs retained.',
     clearance.status === 'clear' ? 'Original positioning preserved.' : 'Review the edited text against nearby content.',
   ].join(' ');
   const operand = '<' + (runs[0]?.hex ?? '') + '>';
