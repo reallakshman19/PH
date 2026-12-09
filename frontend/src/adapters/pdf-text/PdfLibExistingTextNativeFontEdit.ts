@@ -1,3 +1,4 @@
+import { inventoryNativeFont, mergeVerifiedSourceGlyphs } from './nativeFontInventory';
 import { NATIVE_REPLACEMENT_FONTS, freeTextFace } from '@/core/annotations/freeTextTypography';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import { EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, type ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
@@ -166,7 +167,12 @@ export async function planExistingTextObjectRewrite(
   // ActualText and text clipping require a separate reconstruction strategy.
   if (placement.renderingMode !== 0 || !isOutsideMarkedContent(content, placement.operationIndex) ||
       placement.textSpaceFontSize <= 0 || span.direction === 'ttb') return;
-  const sourceFace = resolveBestMatchingStandard14Font(metadata);
+  const decoder = content.fontDecoders?.[provenance.fontResourceName];
+  const inventory = await inventoryNativeFont(page, provenance.fontResourceName, decoder, lib);
+  const namedMetadata = inventory?.postscriptName ? {
+    ...metadata, baseFont: inventory.postscriptName, cleanFontFamily: inventory.familyName,
+  } : metadata;
+  const sourceFace = resolveBestMatchingStandard14Font(namedMetadata);
   const baseFont = chosenFont
     ? editorPdfFontName(freeTextFace(chosenFont), sourceFace.includes('Bold'), /Italic|Oblique/.test(sourceFace))
     : sourceFace;
@@ -176,7 +182,7 @@ export async function planExistingTextObjectRewrite(
   const strings = sourceOperand?.kind === 'literal-string' || sourceOperand?.kind === 'hex-string'
     ? [sourceOperand.bytes]
     : array.flatMap(item => item.kind === 'literal-string' || item.kind === 'hex-string' ? [item.bytes] : []);
-  const original = chosenFont ? new Map() : observedGlyphCodes(content.fontDecoders?.[provenance.fontResourceName], strings);
+  const original = chosenFont ? new Map() : mergeVerifiedSourceGlyphs(observedGlyphCodes(decoder, strings), inventory);
   let leadingAdjustment = 0;
   for (const item of array) {
     if (item.kind !== 'number') break;
@@ -235,7 +241,7 @@ export async function planExistingTextObjectRewrite(
   ].join(' ');
   const operand = '<' + (runs[0]?.hex ?? '') + '>';
   const fit: Extract<ExistingTextNativeFitDiagnostic, { status: 'fits' }> = {
-    schemaVersion: 1, status: 'fits', baseFont: embeddedFont?.font.name ?? (font ? baseFont : metadata.baseFont), sourceText: span.text, replacementText: intent.replacementText,
+    schemaVersion: 1, status: 'fits', baseFont: embeddedFont?.font.name ?? (font ? baseFont : (inventory?.postscriptName || metadata.baseFont)), sourceText: span.text, replacementText: intent.replacementText,
     observedAdvancePt: span.advanceWidthPt, fontSizePt: provenance.fontSizePt,
     tolerancePt: EXISTING_TEXT_NATIVE_FIT_TOLERANCE_PT, measuredSourceWidthPt: advancePt,
     measuredReplacementWidthPt: end, observedToMetricScale: span.advanceWidthPt / advancePt,
