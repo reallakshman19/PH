@@ -56,19 +56,20 @@ export async function parseImportedFont(bytes: Uint8Array) {
   const info=inspectFontContainer(bytes);
   const kit=await loadArchivalFontkit();
   const outline=kit.create(bytes);
-  if (!outline.postscriptName || !outline.familyName || !outline.subfamilyName ||
+  const face=outline.postscriptName, family=outline.familyName, style=outline.subfamilyName;
+  if (!face || !family || !style ||
       !Number.isFinite(outline.unitsPerEm) || outline.unitsPerEm<=0)
     throw Error('Font face metadata is incomplete.');
-  return {info,kit,outline};
+  return {info,kit,outline,face,family,style};
 }
 
 export async function importLocalFont(fileName:string, bytes:Uint8Array, permissionConfirmed:boolean) {
   if (!permissionConfirmed) throw Error('Confirm permission to embed this font in editable PDFs.');
-  const {info,outline}=await parseImportedFont(bytes);
+  const {info,face,family,style}=await parseImportedFont(bytes);
   const digest=await crypto.subtle.digest('SHA-256',Uint8Array.from(bytes));
   const id=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-  const record:ImportedFontRecord={id,fileName,family:outline.familyName,face:outline.postscriptName,
-    style:outline.subfamilyName,format:info.format,embeddingFlags:info.embeddingFlags,bytes:Uint8Array.from(bytes)};
+  const record:ImportedFontRecord={id,fileName,family,face,
+    style,format:info.format,embeddingFlags:info.embeddingFlags,bytes:Uint8Array.from(bytes)};
   await (await database()).put('fonts',record);
   return record;
 }
