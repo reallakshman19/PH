@@ -211,6 +211,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
     recognizer==='verified-table'?'Verified table':recognizer==='native-table'?'Native PDF table':
     recognizer==='ocr-straight-rules'?'Printed grid + OCR':recognizer;
   const recoveredTable=result.kind==='table'?(result.nativeTable??result.recoveredTable):undefined;
+  const recoveredColumnStarts=recoveredTable?[...new Set(recoveredTable.rows.flatMap(row=>row.cells.map(cell=>cell.bbox.x)))].sort((a,b)=>a-b):[];
   const recoveredToPdf=recoveredTable&&result.kind==='table'&&result.viewportTransform
     ?invertAffineMatrix([...result.viewportTransform]):undefined;
   const pdfToPixel=recoveredTable&&result.pixelToPdf?invertAffineMatrix([...result.pixelToPdf]):undefined;
@@ -230,7 +231,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
     {(cropError||!canDisplayCrop)&&<p role="alert">{cropError||'The original crop preview is unavailable in this browser.'}</p>}
     {result.processing&&<p className="mb-2 text-slate-600 dark:text-slate-400" data-testid="source-ocr-processing">
       {OCR_AREA_CLEANUP_LABELS[result.processing.cleanup]} · {result.processing.width} × {result.processing.height} px · {recognizerLabel}
-      {result.processing.content==='table'&&<> · Cell cleanup: {result.processing.cellCleanup
+      {result.processing.content==='table'&&<> · Cell cleanup: {result.kind==='table'&&result.nativeTableDirect?'Not required (native)':result.processing.cellCleanup
         ? OCR_AREA_CLEANUP_LABELS[result.processing.cellCleanup] : 'standard verification cleanup'}</>}
     </p>}
     <div className="grid min-w-0 gap-3 @2xl:grid-cols-2">
@@ -293,7 +294,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
             <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
               {recoveredTable.rows.map((row,i)=><tr key={row.id}>
                 {row.cells.map(cell=><td key={cell.id} rowSpan={cell.rowSpan} colSpan={cell.colSpan} className="border align-top">
-                  <button type="button" aria-label={result.nativeTableDirect?`Row ${i+1}, column ${row.cells.indexOf(cell)+1}`:`Row ${i+1}: ${cell.text||'No reading'}`} className="w-full p-1 text-left"
+                  <button type="button" aria-label={result.nativeTableDirect?`Row ${i+1}, column ${recoveredColumnStarts.indexOf(cell.bbox.x)+1}`:`Row ${i+1}: ${cell.text||'No reading'}`} className="w-full p-1 text-left"
                     disabled={!recoveredToPdf||!pdfToPixel}
                     onClick={()=>{
                       if(recoveredToPdf&&pdfToPixel)setHighlight(projectRectWithAffineTransform(
