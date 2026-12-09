@@ -26,7 +26,7 @@ export function guidedRegionTableToWriter(region:OcrRegion,result:Extract<Guided
     converted.warnings.push(...(result.warnings??[]));
     return { ...converted, unresolvedIds };
   }
-  const fallback=result.nativeTable?{block:result.nativeTable,warnings:['Existing native PDF vector geometry reused.']}:result.recoveredTable?
+  const fallback=result.nativeTable?{block:result.nativeTable,warnings:['Existing native PDF vector geometry reused.',...(result.nativeTable.readingWarnings??[])]}:result.recoveredTable?
     {block:result.recoveredTable,warnings:['Straight printed grid with region OCR readings. Compare uncertain values with the source.']}:recoverOcrTableForInsertion({id:region.id,pageIndex:region.pageIndex,rect:region.bbox,
     words:result.fallbackWords??result.nativeWords,text:result.fallbackText,viewportTransform:result.viewportTransform});
   const imported=importOcrTable(fallback.block);

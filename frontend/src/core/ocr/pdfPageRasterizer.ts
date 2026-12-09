@@ -1,10 +1,12 @@
 import { readNativePageOperators, nativePageImagePaint } from '../document-source/nativePageOperators';
+import { readNativePageStructure } from '../document-source/nativePageStructure';
 import { readNativePageTextContent } from '../document-source/nativePageTextContent';
 import {
   AnnotationMode,
   getDocument,
   GlobalWorkerOptions,
   OPS,
+  type PDFPageProxy,
 } from 'pdfjs-dist';
 import { maskOutsidePaintedImages, readPaintedImageBoxes } from './ocrMixedRasterMask';
 import type {
@@ -75,6 +77,7 @@ export interface PdfRasterizerDocumentLike {
   numPages: number;
   getPage: (pageNumber: number) => Promise<PdfRasterizerPageLike>;
   destroy?: () => Promise<void>;
+  getData?: () => Promise<Uint8Array>;
 }
 
 export interface PdfRasterCanvasHandle {
@@ -253,6 +256,16 @@ export async function rasterizePdfPageForOcr(
       }else if(textContent&&operators&&!containsVisiblePageOperators(operators.fnArray)){
         isBlank=true;
         diagnostics.push({level:'info',code:'PAGE_KNOWN_BLANK',pageIndex:input.pageIndex,message:'PDF page has no text, vector, or image content.'});
+      }
+    }
+
+    if(nativePageResult?.pageType==='bornDigital'&&document.getData&&page.view?.length===4){
+      try{
+        const structured=await readNativePageStructure(page as unknown as PDFPageProxy,{getData:()=>document.getData!()},input.signal??new AbortController().signal);
+        if(structured)nativePageResult=structured;
+      }catch(cause){
+        throwIfAborted(input.signal,'read common native document structure');
+        diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex:input.pageIndex,message:'Native structure incomplete; original extracted text retained: '+String(cause)});
       }
     }
 

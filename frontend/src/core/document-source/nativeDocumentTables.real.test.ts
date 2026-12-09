@@ -2,12 +2,17 @@ import { describe,expect,it } from 'vitest';
 import { PDFDocument,StandardFonts,rgb } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
+import { readNativePageStructure } from './nativePageStructure';
 import { readNativeDocumentTables } from './nativeDocumentTables';
 import { importOcrTable } from '../ocr/ocrTableImport';
 import { createReviewedOcrTableWriterElement } from '../ocr/ocrWriterInsertion';
 import { createOcrRegion } from '../ocr/ocrRegionModel';
 import { tableRowsForCsv,formatTableCsv } from '../writer-v2/table-pro/tableCsv';
 import { tableDataToHtml,tableDataToTsv } from '../select-box-copy/tableReconstruction';
+import { readExistingTextPageContentStreams } from '../../adapters/pdf-text/PdfLibExistingTextContentStreams';
+import { readExistingTextScopedProgram } from '../existing-text/existingTextPageProgram';
+import { nativeTableRuns } from './nativeTableRuns';
+import { reconcileCrossCellGlyphs } from './nativeTableGlyphReconciliation';
 import { exportWriterDocx } from '../writer-v2/export/writerDocxExporter';
 import { partitionRuledComponents } from '../../../packages/table-pro/src/ruledComponents.js';
 
@@ -63,6 +68,40 @@ describe('shared disconnected native table query on real PDFs',()=>{
     for(const value of expected[i].flat().filter(Boolean))expect(xml).toContain('>'+value+'</w:t>');
    }
   }finally{await doc.destroy();}
+ });
+ it('full-page document structure consumes shared tables once and retains outside prose',async()=>{
+  const {doc,expected}=await sourcePdf();
+  try{
+   const page=await doc.getPage(1),structure=await readNativePageStructure(page,doc,signal());
+   expect(structure).toBeDefined();
+   const blocks=structure!.blocks;
+   const tables=blocks.filter(b=>b.type==='table');
+   expect(tables).toHaveLength(2);
+   expect(tables.map(t=>importOcrTable(t as import('../ocr/types').OcrTableBlock,{viewportTransform:structure!.viewportTransform}).data.rows.map(r=>r.cells.map(c=>c.text)))).toEqual(expected);
+   expect(blocks.filter(b=>b.type!=='table').map(b=>b.text).join(' ')).toContain('OUTSIDE TABLE');
+   const ids=blocks.flatMap(b=>b.wordIds??[]);
+   expect(new Set(ids).size).toBe(ids.length);
+   expect(new Set(structure!.words?.map(w=>w.id)).size).toBe(ids.length);
+  }finally{await doc.destroy();}
+ });
+ it('uses the real source editor glyph advances to reconcile a long native show',async()=>{
+  const pdf=await PDFDocument.create(),page=pdf.addPage([500,400]),font=await pdf.embedFont(StandardFonts.Helvetica);
+  const text='1                 Design Data';
+  page.drawText(text,{x:80,y:200,size:12,font});
+  const bytes=await pdf.save();
+  const source=await readExistingTextPageContentStreams(bytes,0);
+  const program=readExistingTextScopedProgram(source,undefined,true);
+  const show=program?.shows.find(s=>s.text===text);
+  expect(show?.glyphs?.length).toBe(text.length);
+  expect(show?.placement?.advancePt).toBeCloseTo(font.widthOfTextAtSize(text,12),2);
+  const run=nativeTableRuns([{str:text,transform:show!.renderMatrix,width:show!.placement!.advancePt!}],0)[0];
+  const result=reconcileCrossCellGlyphs([run],new Set([run.id]),show!.glyphs!);
+  expect(result.unresolved).toEqual([]);
+  expect(result.runs.map(r=>r.text).join('')).toBe(text.replace(/\s+/g,''));
+  expect(result.runs.every(r=>r.parentRunId===run.id)).toBe(true);
+  const missing=reconcileCrossCellGlyphs([run],new Set([run.id]),show!.glyphs!.slice(1));
+  expect(missing.unresolved).toEqual([run.id]);
+  expect(missing.runs[0]).toBe(run);
  });
  it('does not treat separate non-grid marks as a table',()=>{
   const lines=[{x1:0,y1:0,x2:100,y2:0},{x1:0,y1:20,x2:100,y2:20},{x1:120,y1:0,x2:120,y2:40}];

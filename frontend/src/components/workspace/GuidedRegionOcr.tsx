@@ -290,7 +290,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
           {!result.table&&!recoveredTable&&!!(result.fallbackWords??result.nativeWords).length&&<p>Available text: {(result.fallbackWords??result.nativeWords).map(word=>word.text).join(' ')}</p>}
           {recoveredTable&&<>
             <p role="status">{result.nativeTable
-              ? result.nativeTable.verificationStatus==='draft'?'Grid reconstructed from PDF lines; source clipping may affect text visibility. Check cells or compare with OCR.':'Grid reconstructed from PDF lines. Check the cells against the selected area.'
+              ? result.nativeTable.verificationStatus==='draft'?'Grid reconstructed from PDF lines; '+(result.nativeTable.readingWarnings?.join(' ')||'Review the native candidate.')+' Check cells or compare with OCR.':'Grid reconstructed from PDF lines. Check the cells against the selected area.'
               : 'Printed grid reconstructed with OCR readings. Check numeric values, units and unrecognized cells.'}</p>
             <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
               {recoveredTable.rows.map((row,i)=><tr key={row.id}>
