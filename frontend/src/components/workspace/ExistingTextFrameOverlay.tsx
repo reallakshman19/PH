@@ -1,3 +1,4 @@
+import { readNativeSelectionSpans } from './nativeTextSelection';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Move, Edit3, X, Loader2, MoveHorizontal } from 'lucide-react';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
@@ -19,6 +20,7 @@ export interface ExistingTextFrameOverlayProps {
   workingBytes: Uint8Array | null;
   documentKey: string | null;
   selectedSourceIndex: number | null;
+  nativeSpan?: ExistingTextSpan;
   textItem: {
     id: string;
     sourceIndex?: number;
@@ -53,6 +55,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
   workingBytes,
   documentKey,
   selectedSourceIndex,
+  nativeSpan,
   textItem,
   onDeselect,
   onOpenEditor,
@@ -67,7 +70,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
     viewportBasis: ViewportBasis;
   } | null>(null);
   const resolveKey = workingBytes && documentKey && selectedSourceIndex !== null
-    ? `${documentKey}|${pageNumber}|${pageId}|${selectedSourceIndex}`
+    ? JSON.stringify([documentKey, pageNumber, pageId, nativeSpan?.id ?? selectedSourceIndex])
     : null;
   const current = resolved && resolved.key === resolveKey ? resolved : null;
   const span = current?.span ?? null;
@@ -111,19 +114,19 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
         try {
           const page = await lease.doc.getPage(pageNumber);
           try {
-            const items = await PdfRendererAdapter.getPageExistingTextSourceItems(page);
-            if (!active) return;
             const [a, b, c, d] = page.getViewport({ scale: 1 }).transform;
             viewportBasis = [a, b, c, d];
-            const item = items.find((candidate) => candidate.sourceIndex === selectedSourceIndex);
-            if (item) matchedSpan = buildExistingTextSpan(
-              {
-                revisionId: documentKey,
-                pageId,
-                pageIndex: pageNumber - 1,
-              },
-              item,
-            );
+            const context = { revisionId: documentKey, pageId, pageIndex: pageNumber - 1 };
+            if (nativeSpan) {
+              const spans = await readNativeSelectionSpans(workingBytes, context);
+              if (!active) return;
+              matchedSpan = spans.find(candidate => candidate.id === nativeSpan.id) ?? null;
+            } else {
+              const items = await PdfRendererAdapter.getPageExistingTextSourceItems(page);
+              if (!active) return;
+              const item = items.find(candidate => candidate.sourceIndex === selectedSourceIndex);
+              if (item) matchedSpan = buildExistingTextSpan(context, item);
+            }
           } finally {
             page.cleanup();
           }
@@ -142,7 +145,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
     return () => {
       active = false;
     };
-  }, [workingBytes, documentKey, pageNumber, pageId, selectedSourceIndex, resolveKey]);
+  }, [workingBytes, documentKey, pageNumber, pageId, selectedSourceIndex, resolveKey, nativeSpan]);
 
   const currentFrame = useMemo<ExistingTextFrame | null>(() =>
     span && documentKey ? createFrameFromSpans([span], pageNumber - 1, pageId, documentKey) : null,
