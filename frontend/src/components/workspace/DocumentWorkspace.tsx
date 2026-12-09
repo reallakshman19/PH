@@ -129,6 +129,8 @@ import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridM
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
+import { sameWorkspacePageLayout, workspacePageSize } from './workspaceRevisionLayout';
+import type { PageGraph, PageNode } from '@/core/pages/types';
 import { EngineeringTakeoffPane, EngineeringWorkspacePane } from './EngineeringWorkspacePane';
 import { EngineeringSplit } from './EngineeringSplit';
 import { GuidedCanvasReview, GuidedCanvasResult, GuidedCropOverlay, type GuidedCrop, type GuidedCanvasOutput } from './GuidedPdfCanvas';
@@ -357,9 +359,14 @@ export const DocumentWorkspace: React.FC = () => {
   const [sourceOcrGeneration,setSourceOcrGeneration]=React.useState<number|null>(null);
   const [narrowPdfAt, setNarrowPdfAt] = React.useState<{ request: number; canvas: boolean } | null>(null);
   const showPdfOnNarrow = narrowPdfAt?.request === takeoffRequest && narrowPdfAt.canvas === is3DOpen;
-  const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy }) | null>(null);
+  const [loadedPdf, setLoadedPdf] = React.useState<(PdfRenderBasis & { doc: PDFDocumentProxy; layout: PageGraph<PageNode> | null }) | null>(null);
   const pdfDoc = loadedPdf?.documentKey === documentKey && loadedPdf.workingBytes === workingBytes
     && loadedPdf.sessionGeneration === sessionGeneration ? loadedPdf.doc : null;
+  // The previous renderer is never offered for editing a newer revision.
+  // Its canonical layout alone can keep the virtual scroll host mounted.
+  const keepRevisionLayout = loadedPdf?.sessionGeneration === sessionGeneration
+    && sameWorkspacePageLayout(loadedPdf.layout, pageGraph);
+  const displayPageCount = pdfDoc?.numPages ?? (keepRevisionLayout ? pageGraph?.pages.length ?? 0 : 0);
   const [guided, setGuided] = React.useState<{
     tool: PdfEnggTool; owner: DocumentMutationOwner; pdf: PDFDocumentProxy; crop?: GuidedCrop; output?: GuidedCanvasOutput;
   }>();
@@ -458,6 +465,7 @@ export const DocumentWorkspace: React.FC = () => {
     containerRef,
     listRef: vlistRef,
     pdf: !loading ? pdfDoc : null,
+    keepRevisionLayout,
     documentKey,
     generation: sessionGeneration,
     pageGraph,
@@ -937,7 +945,7 @@ export const DocumentWorkspace: React.FC = () => {
 
         const doc = lease.doc;
         const basis = { documentKey, workingBytes, sessionGeneration };
-        setLoadedPdf({ doc, ...basis });
+        setLoadedPdf({ doc, ...basis, layout: useSessionStore.getState().pageGraph });
         setSharedPdfDoc(doc, basis);
       } catch (err) {
         await releaseLease();
@@ -1498,7 +1506,7 @@ export const DocumentWorkspace: React.FC = () => {
     );
   }
 
-  if (loading) {
+  if (loading && !keepRevisionLayout) {
     return <div className="h-full flex items-center justify-center text-slate-500">Loading PDF…</div>;
   }
 
@@ -1506,7 +1514,7 @@ export const DocumentWorkspace: React.FC = () => {
     return <div className="h-full flex items-center justify-center text-red-600">Failed to load PDF: {loadError}</div>;
   }
 
-  if (!pdfDoc) return null;
+  if (!pdfDoc && !keepRevisionLayout) return null;
 
   const renderPage = (index: number) => {
     const pageNumber = index + 1;
@@ -1528,8 +1536,9 @@ export const DocumentWorkspace: React.FC = () => {
       <div key={pageNumber} style={viewState.viewMode === 'continuous'
         ? { width: 'max-content', minWidth: '100cqw', display: 'flex', justifyContent: 'center', padding: '16px 32px' }
         : { width: 'fit-content', margin: '16px auto', padding: '16px 32px' }}>
-        <PageSurfaceMemo
+        {pdfDoc ? <PageSurfaceMemo
           doc={pdfDoc}
+          layoutSize={workspacePageSize(pageNode, viewState.zoom / 100)}
           documentKey={documentKey}
           pageNumber={pageNumber}
           scale={viewState.zoom / 100}
@@ -1597,7 +1606,9 @@ export const DocumentWorkspace: React.FC = () => {
           onCommitManyAnnotations={(updates) => {
             updateManyAnnotations(updates);
           }}
-        />
+        /> : <div aria-hidden="true" data-revision-layout-placeholder={pageNumber}
+          className="relative bg-white dark:bg-slate-900 shadow-md mb-8"
+          style={workspacePageSize(pageNode, viewState.zoom / 100)} />}
       </div>
     );
   };
@@ -1611,7 +1622,7 @@ export const DocumentWorkspace: React.FC = () => {
   const renderTwoPage = () => {
     const pages: React.ReactNode[] = [];
     let i = 0;
-    while (i < pdfDoc.numPages) {
+    while (i < displayPageCount) {
       if (i === 0) {
         pages.push(
           <div key={`spread-${i}`} className="flex justify-center gap-8 mb-8 w-full">
@@ -1622,7 +1633,7 @@ export const DocumentWorkspace: React.FC = () => {
         i += 1;
       } else {
         const leftIndex = i;
-        const rightIndex = i + 1 < pdfDoc.numPages ? i + 1 : null;
+        const rightIndex = i + 1 < displayPageCount ? i + 1 : null;
         pages.push(
           <div key={`spread-${i}`} className="flex justify-center gap-8 mb-8 w-full max-w-[2000px]">
             <div className="flex-1 flex justify-end">{renderPage(leftIndex)}</div>
@@ -1777,7 +1788,7 @@ export const DocumentWorkspace: React.FC = () => {
               Drop PDF to insert into document
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Target: Page {viewState.currentPage} of {pdfDoc.numPages}
+              Target: Page {viewState.currentPage} of {displayPageCount}
             </p>
           </div>
         </div>
@@ -1851,7 +1862,7 @@ export const DocumentWorkspace: React.FC = () => {
           </div>
         )}
 
-        {drawingGuided && <section aria-label="Select PDF area" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
+        {drawingGuided && pdfDoc && <section aria-label="Select PDF area" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-white p-2 dark:border-slate-800 dark:bg-slate-950">
           <h2 ref={cropInstruction} tabIndex={-1} className="mr-auto text-sm font-semibold">
             {guidedTool==='mto'?'Read MTO: drag around the material table':guidedTool==='ocr'?'Region based OCR: drag around the content':guidedTool==='chart'?'Chart to Table: drag around the chart and axes':'1. Drag a rectangle on the PDF'}
           </h2>
@@ -1896,7 +1907,7 @@ export const DocumentWorkspace: React.FC = () => {
                 onScroll={viewport.onScroll}
                 onScrollEnd={viewport.onScrollEnd}
               >
-                {Array.from({ length: pdfDoc.numPages }, (_, index) => renderPage(index))}
+                {Array.from({ length: displayPageCount }, (_, index) => renderPage(index))}
               </Virtualizer>
             </div>
           ) : viewState.viewMode === 'single' ? (
@@ -1953,7 +1964,7 @@ export const DocumentWorkspace: React.FC = () => {
         />
       )}
 
-      {stagedInsert && (
+      {stagedInsert && pdfDoc && (
         <InsertPdfDialog
           isOpen={true}
           donorFileName={stagedInsert.donor.fileName}
@@ -2017,11 +2028,11 @@ export const DocumentWorkspace: React.FC = () => {
         title={guidedTool ? pdfEnggLabels[guidedTool] : pdfEnggLabels.canvas}
         collapsed={guidedPanelCollapsed}
         onToggle={()=>setGuidedPanelCollapsed(value=>!value)}>
-        {guidedState?.tool==='canvas' && guidedState.crop && !guidedState.output && <GuidedCanvasReview
+        {pdfDoc && guidedState?.tool==='canvas' && guidedState.crop && !guidedState.output && <GuidedCanvasReview
           pdf={pdfDoc} owner={guidedState.owner} crop={guidedState.crop}
           onCancel={cancelGuided} onRedraw={redrawGuided}
           onOpen={output=>setGuided(previous=>previous===guidedState ? { ...previous, output } : previous)}/>}
-        {workingGuided?.crop&&workingGuided.tool!=='canvas'&&<GuidedPdfRegionWork
+        {pdfDoc&&workingGuided?.crop&&workingGuided.tool!=='canvas'&&<GuidedPdfRegionWork
           tool={workingGuided.tool} pdf={pdfDoc} owner={workingGuided.owner} crop={workingGuided.crop}
           onBack={cancelGuided} onRedraw={redrawGuided} onHandoff={handOffGuided}/>}
       </GuidedEnggDock>}
@@ -2032,6 +2043,7 @@ export const DocumentWorkspace: React.FC = () => {
 
 interface PageSurfaceProps {
   doc: PDFDocumentProxy;
+  layoutSize?: { width: number; height: number };
   documentKey?: string | null;
   pageNumber: number;
   scale: number;
@@ -2086,6 +2098,7 @@ interface PageSurfaceProps {
 
 export const PageSurface: React.FC<PageSurfaceProps> = ({
   doc,
+  layoutSize,
   documentKey,
   pageNumber,
   scale,
@@ -2204,7 +2217,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   const isPlacementOnlyTool = annotationMode && (matrixIsCanvasPlacement(matrixTool) || activeTool === 'squiggly');
   const isInkTool = annotationMode && matrixIsInk(matrixTool);
 
-  const [size, setSize] = React.useState({ width: 800, height: 1000 });
+  const [size, setSize] = React.useState(() => layoutSize ?? { width: 800, height: 1000 });
   const pageIdentity = React.useMemo(
     () => ({ doc, pageNumber, documentKey: resolvedDocumentKey }),
     [doc, pageNumber, resolvedDocumentKey],
@@ -3705,7 +3718,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       ref={pageRef}
       data-page={pageNumber}
       className="relative bg-white dark:bg-slate-900 shadow-md mb-8 transition-shadow hover:ring-1 hover:ring-slate-300"
-      style={{ width: renderSize?.width || size.width, minHeight: renderSize?.height || size.height }}
+      style={{ width: layoutSize?.width ?? renderSize?.width ?? size.width, minHeight: layoutSize?.height ?? renderSize?.height ?? size.height }}
       onClick={onActivate}
     >
       <canvas ref={canvasRef} className="block" />
@@ -4465,6 +4478,7 @@ const PageSurfaceMemo = React.memo(
   PageSurface,
   (prev, next) =>
     prev.doc === next.doc &&
+    prev.layoutSize?.width === next.layoutSize?.width && prev.layoutSize?.height === next.layoutSize?.height &&
     prev.documentKey === next.documentKey &&
     prev.pageNumber === next.pageNumber &&
     prev.scale === next.scale &&

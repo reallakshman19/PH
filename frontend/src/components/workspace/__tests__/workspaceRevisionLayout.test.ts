@@ -1,0 +1,25 @@
+import { describe, expect, it } from 'vitest';
+import type { PageNode } from '@/core/pages/types';
+import { sameWorkspacePageLayout, workspacePageSize } from '../workspaceRevisionLayout';
+const page=(id:string,width=612,height=792,rotation:PageNode['rotation']=0):PageNode=>({pageId:id,documentKey:'doc',originalPageNumber:1,currentIndex:0,width,height,rotation});
+const graph=(...pages:PageNode[])=>({pages});
+describe('same-layout PDF revision continuity',()=>{
+  it('keeps identical layout across new immutable page descriptors',()=>{
+    expect(sameWorkspacePageLayout(graph(page('A'),page('B',800,1200,90)),graph(page('A'),page('B',800,1200,90)))).toBe(true);
+  });
+  it('never preserves a layout after physical page reorder or replacement',()=>{
+    expect(sameWorkspacePageLayout(graph(page('A'),page('B')),graph(page('B'),page('A')))).toBe(false);
+    expect(sameWorkspacePageLayout(graph(page('A')),graph(page('C')))).toBe(false);
+  });
+  it('detects page insertion, crop/size changes and rotation changes',()=>{
+    const before=graph(page('A'));
+    for(const after of [graph(page('A'),page('B')),graph(page('A',600)),graph(page('A',612,790)),graph(page('A',612,792,180))]) expect(sameWorkspacePageLayout(before,after)).toBe(false);
+  });
+  it('matches real PDF viewport dimensions for all supported rotations and zoom',()=>{
+    for(const rotation of [0,90,180,270] as const) expect(workspacePageSize(page('A',612,792,rotation),1.25)).toEqual(rotation===90||rotation===270?{width:990,height:765}:{width:765,height:990});
+  });
+  it('does not invent geometry for missing or nonfinite dimensions',()=>{
+    expect(workspacePageSize(null,1)).toBeUndefined();expect(workspacePageSize(page('A',NaN),1)).toBeUndefined();expect(workspacePageSize(page('A'),0)).toBeUndefined();
+    expect(sameWorkspacePageLayout(null,graph(page('A')))).toBe(false);expect(sameWorkspacePageLayout(graph(),graph())).toBe(false);
+  });
+});
