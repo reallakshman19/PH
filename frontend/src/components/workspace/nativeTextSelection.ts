@@ -1,0 +1,81 @@
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import { useEffect, useState } from 'react';
+import { pdfLib } from '@/core/pdf/lazyPdfLib';
+import { readExistingTextPageContentStreamsFromDocument } from '@/adapters/pdf-text/PdfLibExistingTextContentStreams';
+import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
+import { buildExistingTextSpan } from '@/core/existing-text/model';
+import { sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
+import type { ExistingTextSpan, ExistingTextPageContext } from '@/core/existing-text/types';
+import type { TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
+
+export interface NativeTextHitItem extends TextLayerItem {
+  nativeSpan: ExistingTextSpan;
+}
+
+type Parsed = { lib: Awaited<ReturnType<typeof pdfLib>>; document: import('pdf-lib').PDFDocument };
+const documents = new WeakMap<Uint8Array, Promise<Parsed>>();
+
+function parsedDocument(bytes: Uint8Array): Promise<Parsed> {
+  const cached = documents.get(bytes);
+  if (cached) return cached;
+  const pending = pdfLib().then(async lib => ({
+    lib, document: await lib.PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: false }),
+  }));
+  documents.set(bytes, pending);
+  void pending.catch(() => { if (documents.get(bytes) === pending) documents.delete(bytes); });
+  return pending;
+}
+
+export async function readNativeSelectionSpans(bytes: Uint8Array, context: ExistingTextPageContext) {
+  const { lib, document } = await parsedDocument(bytes);
+  const content = readExistingTextPageContentStreamsFromDocument(document, context.pageIndex, lib);
+  return listNativeTextSourceItems(content, context).map(item => buildExistingTextSpan(context, item));
+}
+
+/** Viewport geometry is only for pointer picking; ownership is the source locator. */
+export function projectNativeTextHitItems(page: PDFPageProxy, scale: number, spans: readonly ExistingTextSpan[]): NativeTextHitItem[] {
+  const viewport = page.getViewport({ scale });
+  return spans.flatMap(span => {
+    const basis = sourceTextLayoutBasis(span.transform);
+    if (!basis) return [];
+    const { origin, baseline, up, sourceFontSizePt } = basis;
+    const width = span.advanceWidthPt;
+    // Same em/descender envelope used by the ordinary PDF text layer.
+    const corners = [0, width].flatMap(along => [-sourceFontSizePt * 0.2, sourceFontSizePt].map(across =>
+      viewport.convertToViewportPoint(origin.x + along * baseline.x + across * up.x,
+        origin.y + along * baseline.y + across * up.y)));
+    const x = Math.min(...corners.map(p => p[0])), y = Math.min(...corners.map(p => p[1]));
+    const w = Math.max(...corners.map(p => p[0])) - x, h = Math.max(...corners.map(p => p[1])) - y;
+    if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return [];
+    return [{ id: span.id, sourceIndex: span.sourceIndex, text: span.text, nativeSpan: span,
+      x, y, width: w, height: h, fontSize: sourceFontSizePt * viewport.scale }];
+  });
+}
+
+/** Last painted run wins for coincident source hit boxes. No text comparison. */
+export function pickNativeTextHit(items: readonly NativeTextHitItem[], x: number, y: number) {
+  return [...items].reverse().find(item => x >= item.x && x <= item.x + item.width &&
+    y >= item.y && y <= item.y + item.height);
+}
+
+export function useNativeTextHitItems(doc: PDFDocumentProxy, bytes: Uint8Array | null, revisionId: string,
+  pageId: string | null, pageNumber: number, scale: number, enabled: boolean): readonly NativeTextHitItem[] {
+  const [result, setResult] = useState<{ doc: PDFDocumentProxy; bytes: Uint8Array; revisionId: string;
+    pageId: string; pageNumber: number; scale: number; items: NativeTextHitItem[] } | null>(null);
+  useEffect(() => {
+    if (!enabled || !bytes || !pageId || !revisionId) return;
+    let active = true;
+    void Promise.all([doc.getPage(pageNumber), readNativeSelectionSpans(bytes, { revisionId, pageId, pageIndex: pageNumber - 1 })])
+      .then(([page, spans]) => {
+        if (active) setResult({ doc, bytes, revisionId, pageId, pageNumber, scale,
+          items: projectNativeTextHitItems(page, scale, spans) });
+      }).catch(() => {
+        // Existing displayed-text editing remains available for unreadable source programs.
+        if (active) setResult(null);
+      });
+    return () => { active = false; };
+  }, [doc, bytes, revisionId, pageId, pageNumber, scale, enabled]);
+  return enabled && result && result.doc === doc && result.bytes === bytes &&
+    result.revisionId === revisionId && result.pageId === pageId && result.pageNumber === pageNumber &&
+    result.scale === scale ? result.items : [];
+}
