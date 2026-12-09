@@ -57,7 +57,10 @@ describe('native page fill ownership', () => {
       expect((await readNativePageFills(result, sibling)).map(descriptor)).toEqual(before.map(descriptor));
       const reopened = await lib.PDFDocument.load(result);
       expect(reopened.getPageCount()).toBe(2);
-      expect(reopened.getPage(0).node.get(lib.PDFName.of('Annots'))).toBeUndefined();
+      const original = await lib.PDFDocument.load(bytes);
+      const count = (doc: lib.PDFDocument) => doc.getPage(0).node.lookupMaybe(lib.PDFName.of('Annots'), lib.PDFArray)?.size() ?? 0;
+      expect(count(original)).toBe(0);
+      expect(count(reopened)).toBe(count(original));
     });
   }
 
