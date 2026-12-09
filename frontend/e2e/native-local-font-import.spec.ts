@@ -1,0 +1,95 @@
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { PDFDocument, PDFDict, PDFName, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+
+test.use({serviceWorkers:'block',viewport:{width:1440,height:1050}});
+const styles=['Regular','Bold','Italic','BoldItalic'] as const;
+const characters=Array.from('Zs4éøΩβ−€Å');
+const labels=Array.from({length:25},(_,i)=>'ABC'+String.fromCharCode(65+Math.floor(i/5))+String.fromCharCode(65+i%5));
+const y=(i:number)=>750-i*27;
+function fontPath(style:string){return 'src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-'+style+'.ttf';}
+async function decodedPage(bytes:Uint8Array,index:number){
+  const pdf=await PDFDocument.load(bytes), page=pdf.getPage(index);
+  const contents=page.node.lookup(PDFName.of('Contents'));
+  const entries=contents instanceof PDFArray?contents.asArray():[page.node.get(PDFName.of('Contents'))!];
+  return entries.map(ref=>Array.from(decodePDFRawStream(pdf.context.lookup(ref,PDFRawStream)).decode()));
+}
+for(const style of styles){
+  test('local '+style+' font persists and recovers 25 absent glyph edits',async({page})=>{
+    test.setTimeout(360_000);
+    const full=await readFile(fontPath(style));
+    const outline=fontkit.create(full);
+    const pdf=await PDFDocument.create();
+    pdf.registerFontkit(fontkit);
+    const font=await pdf.embedFont(full,{subset:true,customName:outline.postscriptName});
+    const first=pdf.addPage([612,792]),second=pdf.addPage([612,792]);
+    labels.forEach((text,i)=>first.drawText(text,{font,x:72,y:y(i),size:12}));
+    second.drawText('UNAFFECTED CONTROL',{font,x:72,y:700,size:12});
+    const bytes=await pdf.save(), before=await decodedPage(bytes,1);
+    await stubNativeFilePickers(page);
+    const open=async(input:Uint8Array)=>{
+      await page.goto('./');
+      const chooser=page.waitForEvent('filechooser');
+      await page.getByRole('button',{name:'Browse Files',exact:true}).click();
+      await (await chooser).setFiles({name:'local-font-source.pdf',mimeType:'application/pdf',buffer:Buffer.from(input)});
+    };
+    await open(bytes);
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByRole('link',{name:'PDF fonts'}).click();
+    await page.getByLabel('Choose local font files').setInputFiles(fontPath(style));
+    await page.getByRole('checkbox',{name:'I have permission to embed these fonts in editable PDFs.'}).check();
+    await page.getByRole('button',{name:'Import fonts',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Remove '+outline.postscriptName})).toBeVisible();
+    await page.getByRole('button',{name:'Close settings'}).click();
+    // Fresh page reload, not just an in-memory font cache.
+    await open(bytes);
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByRole('link',{name:'PDF fonts'}).click();
+    await expect(page.getByRole('button',{name:'Remove '+outline.postscriptName})).toBeVisible();
+    await page.getByRole('button',{name:'Close settings'}).click();
+    await page.getByTitle('PDF text',{exact:true}).click();
+    const select=page.getByTestId('existing-text-span-select');
+    const field=page.getByTestId('existing-text-replacement-input');
+    const apply=page.getByTestId('existing-text-apply-btn');
+    const expected=labels.map((label,i)=>label+characters[i%characters.length]);
+    for(const [i,label] of labels.entries()){
+      const option=select.locator('option').filter({hasText:new RegExp('^'+label+'(?:\\s|$)')});
+      await expect(option).toHaveCount(1);
+      await select.selectOption((await option.getAttribute('value'))!);
+      await field.fill(expected[i]);
+      await expect(page.getByText(/Missing glyphs recovered from your matching local font/).first()).toBeVisible();
+      await apply.click();
+      await expect(page.getByText('Text replaced natively',{exact:true}).last()).toBeVisible();
+      await expect(select.locator('option').filter({hasText:new RegExp('^'+expected[i].replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&'))}).first()).toBeAttached();
+    }
+    await page.getByRole('tab',{name:'File',exact:true}).click();
+    const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
+    const final=new Uint8Array(await readFile((await download.path())!));
+    const read=await getDocument({data:final.slice()}).promise;
+    try{
+      const items=(await (await read.getPage(1)).getTextContent()).items;
+      for(let i=0;i<labels.length;i++){
+        const row=items.filter(item=>'str' in item && Math.abs(item.transform[5]-y(i))<0.01);
+        expect(row.map(item=>'str' in item?item.str:'').join('')).toBe(expected[i]);
+      }
+    }finally{await read.destroy();}
+    expect(await decodedPage(final,1)).toEqual(before);
+    const saved=await PDFDocument.load(final);
+    const fonts=saved.getPage(0).node.Resources()!.lookup(PDFName.of('Font'),PDFDict);
+    const aliases=fonts.keys().filter(key=>key.decodeText().startsWith('PDFHubEdit'));
+    expect(aliases.length).toBeGreaterThan(0);
+    for(const alias of aliases)expect(fonts.lookup(alias,PDFDict).get(PDFName.of('Subtype'))?.toString()).toBe('/Type0');
+    // Removal must not invalidate the already saved PDF.
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByRole('link',{name:'PDF fonts'}).click();
+    await page.getByRole('button',{name:'Remove '+outline.postscriptName}).click();
+    await expect(page.getByRole('button',{name:'Remove '+outline.postscriptName})).toHaveCount(0);
+    await page.getByRole('button',{name:'Close settings'}).click();
+    await open(final);
+    await page.getByTitle('PDF text',{exact:true}).click();
+    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:expected[0]}).first()).toBeAttached();
+  });
+}
