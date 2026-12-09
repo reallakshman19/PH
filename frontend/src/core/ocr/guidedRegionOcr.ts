@@ -1,5 +1,6 @@
 import { nativeTableFromScene, ruledTableFromGeometry } from './nativeTableFromGeometry';
 import { readNativeSourceScene } from '@/core/document-source/nativeSourceScene';
+import { hasVisibleNativeText } from '@/core/document-source/nativeTextVisibility';
 import type { SourceScene } from '@/core/cad-geometry/sourceScene';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
@@ -42,6 +43,7 @@ export type GuidedRegionOcrResult = { sourceImage:Uint8Array; nativeWords:OcrWor
   kind:'table'; table:VerifiedTableDraft|null; nativeByCell:ReadonlyMap<string,string>;
   fallbackWords?:OcrWord[]; fallbackText?:string; viewportTransform?:OcrAffineTransform;
   nativeTable?:OcrTableBlock;
+  nativeTableDirect?:boolean;
   recoveredTable?:OcrTableBlock;
 });
 
@@ -97,13 +99,13 @@ export async function reviewGuidedOcrRegion(input:{
   // candidates. The worker and paint parser are shared with CAD; never
   // reinterpret the PDF separately for every table text candidate.
   let sceneJob:Promise<SourceScene>|undefined;
-  const nativeTableFor=async(words:readonly OcrWord[],transform:OcrAffineTransform)=>{
+  const nativeTableFor=async(words:readonly OcrWord[],transform:OcrAffineTransform,preferNative=false)=>{
     if(!operators||!words.length)return undefined;
     sceneJob??=readNativeSourceScene(page,projectRectWithAffineTransform(bbox,transform),undefined,signal,
       {page,policy:'no-annotations',operators});
     const scene=await sceneJob;
     check();
-    return nativeTableFromScene({scene,transform,words,pageIndex});
+    return nativeTableFromScene({scene,transform,words,pageIndex,preferNative});
   };
   const nativeOnly=nativeWords.length>0&&operators&&!containsRasterImage(operators.fnArray)&&profile==='clean-text'
     &&(region.imageCleanup===undefined||region.imageCleanup==='none');
@@ -133,8 +135,19 @@ export async function reviewGuidedOcrRegion(input:{
     ...(cellCleanup ? {cellCleanup} : {}),
   });
   if (tablePlan) {
-    // The existing curved/ruled-table recognizer remains the first choice.
-    // If its grid is unavailable, reuse the ordinary region OCR pipeline below.
+    // Preserve explicit image cleanup/comparison and force-OCR choices. A
+    // complete, visible native grid needs no OCR recognition; the crop above
+    // is only its source preview. Mixed/ambiguous sources retain existing OCR.
+    const transform=extractScaleOneViewportTransform(viewport);
+    const hasPageRaster=operators?containsRasterImage(operators.fnArray):true;
+    if(operators&&transform&&!hasPageRaster&&!forceRaster&&!input.comparePaddle&&!tablePlan.cellPreprocessing
+      &&(region.imageCleanup===undefined||region.imageCleanup==='none')&&hasVisibleNativeText(operators)
+      &&nativeWords.length&&nativeWords.every(word=>!/[\uFFFD\uE000-\uF8FF]/u.test(word.text))){
+      const direct=await readAvailable('Native table reading incomplete',()=>nativeTableFor(nativeWords,transform,true));
+      if(direct)return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,
+        nativeTable:direct,nativeTableDirect:true,viewportTransform:transform,processing:receipt('native-table','none')};
+    }
+    // Existing curved/ruled OCR and ordinary region fallback remain intact.
     let table:VerifiedTableDraft|null=null;
     try { table=await readVerifiedTable(pageInput,signal,{
       comparePaddle:input.comparePaddle,
@@ -152,8 +165,6 @@ export async function reviewGuidedOcrRegion(input:{
     let fallbackWords:OcrWord[]|undefined,fallbackText:string|undefined;
     let nativeTable:OcrTableBlock|undefined,recoveredTable:OcrTableBlock|undefined;
     let rules:Awaited<ReturnType<typeof readStraightTableRules>>=null;
-    const transform=extractScaleOneViewportTransform(viewport);
-    const hasPageRaster=operators?containsRasterImage(operators.fnArray):true;
     let fallbackEngine=nativeWords.length?'native-pdf':engineId;
     if(!table){
       fallbackWords=nativeWords;

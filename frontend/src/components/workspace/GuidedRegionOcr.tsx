@@ -293,13 +293,13 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
             <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
               {recoveredTable.rows.map((row,i)=><tr key={row.id}>
                 {row.cells.map(cell=><td key={cell.id} rowSpan={cell.rowSpan} colSpan={cell.colSpan} className="border align-top">
-                  <button type="button" aria-label={`Row ${i+1}: ${cell.text||'No reading'}`} className="w-full p-1 text-left"
+                  <button type="button" aria-label={result.nativeTableDirect?`Row ${i+1}, column ${row.cells.indexOf(cell)+1}`:`Row ${i+1}: ${cell.text||'No reading'}`} className="w-full p-1 text-left"
                     disabled={!recoveredToPdf||!pdfToPixel}
                     onClick={()=>{
                       if(recoveredToPdf&&pdfToPixel)setHighlight(projectRectWithAffineTransform(
                         projectRectWithAffineTransform(cell.bbox,recoveredToPdf),pdfToPixel));
                     }}>
-                    {cell.text||'No reading'}
+                    {result.nativeTableDirect&&cell.text&&<strong>PDF: </strong>}{cell.text||'No reading'}
                     {cell.text&&cell.confidence<.8&&<span className="block text-amber-700 dark:text-amber-300">Review</span>}
                   </button>
                 </td>)}

@@ -26,9 +26,9 @@ export function nativeTableFromGeometry(input:{
 
 /** Production region recognition consumes the same painted scene as CAD.
  * Retain the synchronous operator adapter for explicit-buffer callers/tests. */
-export function nativeTableFromScene(input:{scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number}):OcrTableBlock|undefined{
+export function nativeTableFromScene(input:{scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number;preferNative?:boolean}):OcrTableBlock|undefined{
   const {scene,transform,words,pageIndex}=input;
-  return ruledTableFromGeometry({region:scene.region,lines:nativeRulingSegments(scene.paths,scene.region),transform,words,pageIndex,source:'native-pdf'});
+  return ruledTableFromGeometry({region:scene.region,lines:nativeRulingSegments(scene.paths,scene.region),transform,words,pageIndex,source:'native-pdf',preferNative:input.preferNative});
 }
 
 /** Same Table Pro cell ownership/import for native paths and a photographed
@@ -36,9 +36,10 @@ export function nativeTableFromScene(input:{scene:SourceScene;transform:OcrAffin
  * ordinary ink can be mistaken for a line. All available tokens must survive. */
 export function ruledTableFromGeometry(input:{
   region:PdfRect; lines:SourceLine[]; transform:OcrAffineTransform; words:readonly OcrWord[]; pageIndex:number;
-  source:'native-pdf'|'ocr-straight-rules'; tolerance?:number;
+  source:'native-pdf'|'ocr-straight-rules'; tolerance?:number; preferNative?:boolean;
 }):OcrTableBlock|undefined{
-  const {region,lines,tolerance}=input;
+  const {region,lines}=input;
+  const tolerance=input.tolerance??(input.preferNative?Math.max(.25,Math.min(2,Math.min(region.width,region.height)*.003)):undefined);
   const raster=input.source==='ocr-straight-rules';
   if(lines.length<4||!input.words.length||(raster&&(input.words.length<4||!tolerance||!isBoundedStraightRuleGrid(lines,tolerance))))return;
   const result=reconstructTable({region,lines,tolerance,mode:'ruled',tokens:input.words.map(word=>({
@@ -49,6 +50,9 @@ export function ruledTableFromGeometry(input:{
   if(x.length<3||y.length<3)return;
   if(raster&&(!tolerance||result.warnings.some(w=>w.includes('ambiguous merge group'))
     ||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
+  // Choose the native reading first only for a coherent, unambiguous grid.
+  // Otherwise the existing OCR/review path remains available, not disabled.
+  if(input.preferNative&&(!tolerance||result.warnings.length||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
   const confidenceByCell=new Map<string,number>();
   for(const {cellId,tokenIndex} of result.assignments){
     confidenceByCell.set(cellId,Math.min(confidenceByCell.get(cellId)??1,input.words[tokenIndex].confidence));
