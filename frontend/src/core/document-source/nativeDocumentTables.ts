@@ -1,4 +1,4 @@
-import type { PDFPageProxy } from 'pdfjs-dist';
+import type { PDFDocumentProxy,PDFPageProxy } from 'pdfjs-dist';
 import type { PdfRect,OcrTableBlock } from '../ocr/types';
 import { getCachedNativeEvidence,rememberNativeEvidence } from './nativeEvidenceCache';
 import { nativeEvidenceExecution } from './nativeEvidenceExecution';
@@ -7,13 +7,15 @@ import { readNativePageOperators,nativePageImagePaint } from './nativePageOperat
 import { classifyNativeTextPaint } from './nativeTextVisibility';
 import { readNativeSourceScene } from './nativeSourceScene';
 import { nativeTableRuns } from './nativeTableRuns';
-import { nativeTablesFromScene } from '../ocr/nativeTableFromGeometry';
+import { inspectNativeTableStructure,type NativeTableStructureRequest } from './nativeTableStructure';
+import { runNativeEvidenceWorker } from './nativeEvidenceWorker';
+import { raceWithAbort } from '../cancellation/operationCancellation';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 
 /** Shared document table query. Same immutable page, measured raw runs,
  * source-scene worker and Table Pro topology across consumers. Non-native
  * sources keep their established OCR/text fallback. No raster allocation. */
-export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRect,signal:AbortSignal):Promise<OcrTableBlock[]>{
+export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRect,signal:AbortSignal,document?:Pick<PDFDocumentProxy,'getData'>):Promise<OcrTableBlock[]>{
  const transform=extractScaleOneViewportTransform(page.getViewport({scale:1}));
  if(!transform)return [];
  const key='native-tables:'+JSON.stringify(transform);
@@ -33,12 +35,19 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
   const scene=await readNativeSourceScene(page,undefined,undefined,signal,{page,policy:'no-annotations',operators});
   tables=getCachedNativeEvidence<OcrTableBlock[]>(page,key)??await nativeEvidenceExecution.read(page,key,'interactive',async work=>{
    work.throwIfAborted();
-   const found=nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1});
-   const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const})):found;
+   const run=(request:NativeTableStructureRequest)=>runNativeEvidenceWorker(()=>new Worker(new URL('./nativeTableStructure.worker.ts',import.meta.url),{type:'module'}),request,work,()=>inspectNativeTableStructure(request));
+   const request={scene,transform,words,pageIndex:page.pageNumber-1};
+   let structure=await run(request);
+   if(structure.unresolved.length&&document){
+    try{const sourceBytes=await raceWithAbort(document.getData(),work,'read original bytes for ambiguous native glyph placement');structure=await run({...request,sourceBytes});}
+    catch(error){work.throwIfAborted();void error;}
+   }
+   const found=structure.tables;
+   const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const,readingWarnings:[...(table.readingWarnings??[]),'Source clipping may affect native text visibility.']})):found;
    const cells=result.flatMap(table=>table.rows.flatMap(row=>row.cells));
    const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.runs??[]).reduce((n,run)=>n+run.text.length+16,0)+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);
    work.throwIfAborted();
-   if(!page.destroyed)rememberNativeEvidence(page,key,result,{items:cells.length,chars,estimatedBytes:cells.length*256+chars*2});
+   if(!page.destroyed&&(!structure.unresolved.length||document))rememberNativeEvidence(page,key,result,{items:cells.length,chars,estimatedBytes:cells.length*256+chars*2});
    return result;
   },signal);
  }

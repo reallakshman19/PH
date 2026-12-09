@@ -4,7 +4,7 @@ import type { SourceScene } from '../cad-geometry/sourceScene';
 import { nativeRulingSegments } from './tables/nativeRulingProjection';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import { reconstructTable, type SourceLine } from '../../../packages/table-pro/src/reconstruction.js';
-import { partitionRuledComponents } from '../../../packages/table-pro/src/ruledComponents.js';
+import { partitionRuledComponents,type RuledComponent } from '../../../packages/table-pro/src/ruledComponents.js';
 import { composeMeasuredCell,type MeasuredCellRun } from '../../../packages/table-pro/src/nativeCellContent.js';
 import type { NativeTableRun } from '../document-source/nativeTableRuns';
 import { occupancy } from '../../../packages/table-pro/src/core.js';
@@ -36,10 +36,15 @@ export function nativeTableFromScene(input:{scene:SourceScene;transform:OcrAffin
 
 /** Discover disconnected physical grids independently. Selection limits
  * returned entities, not the identity or topology of a complete table. */
-export function nativeTablesFromScene(input:{scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number;selection?:PdfRect}):OcrTableBlock[]{
+export interface NativeTableStructureInput {scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number;selection?:PdfRect;components?:RuledComponent[];preserveDraft?:boolean}
+export function nativeTableComponents(scene:SourceScene){
+ const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
+ return {tolerance,components:partitionRuledComponents(nativeRulingSegments(scene.paths,scene.region),tolerance)};
+}
+export function nativeTablesFromScene(input:NativeTableStructureInput):OcrTableBlock[]{
  const {scene,transform,words,pageIndex}=input;
  const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
- const components=partitionRuledComponents(nativeRulingSegments(scene.paths,scene.region),tolerance);
+ const components=input.components??nativeTableComponents(scene).components;
  const within=(outer:PdfRect,inner:PdfRect)=>inner.x>=outer.x-tolerance&&inner.y>=outer.y-tolerance
   &&inner.x+inner.width<=outer.x+outer.width+tolerance&&inner.y+inner.height<=outer.y+outer.height+tolerance;
  const projected=words.map(word=>({word,box:projectRectWithAffineTransform(word.bbox,transform)}));
@@ -52,7 +57,7 @@ export function nativeTablesFromScene(input:{scene:SourceScene;transform:OcrAffi
    return x>=region.x&&x<=region.x+region.width&&y>=region.y&&y<=region.y+region.height;
   });
   if(!selected.length||selected.some(({word,box})=>!within(region,box)||/[\uFFFD\uE000-\uF8FF]/u.test(word.text)))continue;
-  const table=ruledTableFromGeometry({region,lines,transform,words:selected.map(v=>v.word),pageIndex,source:'native-pdf',tolerance,preferNative:true});
+  const table=ruledTableFromGeometry({region,lines,transform,words:selected.map(v=>v.word),pageIndex,source:'native-pdf',tolerance,preferNative:true,preserveDraft:input.preserveDraft});
   if(table)tables.push(table);
  }
  // Do not assign the same run to multiple overlapping candidate grids.
@@ -66,7 +71,7 @@ export function nativeTablesFromScene(input:{scene:SourceScene;transform:OcrAffi
  * ordinary ink can be mistaken for a line. All available tokens must survive. */
 export function ruledTableFromGeometry(input:{
   region:PdfRect; lines:SourceLine[]; transform:OcrAffineTransform; words:readonly OcrWord[]; pageIndex:number;
-  source:'native-pdf'|'ocr-straight-rules'; tolerance?:number; preferNative?:boolean;
+  source:'native-pdf'|'ocr-straight-rules'; tolerance?:number; preferNative?:boolean; preserveDraft?:boolean;
 }):OcrTableBlock|undefined{
   const {region,lines}=input;
   const tolerance=input.tolerance??(input.preferNative?Math.max(.25,Math.min(2,Math.min(region.width,region.height)*.003)):undefined);
@@ -82,7 +87,7 @@ export function ruledTableFromGeometry(input:{
     ||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
   // Choose the native reading first only for a coherent, unambiguous grid.
   // Otherwise the existing OCR/review path remains available, not disabled.
-  if(input.preferNative&&(!tolerance||result.warnings.length||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
+  if(input.preferNative&&(!tolerance||(!input.preserveDraft&&result.warnings.length)||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
   const confidenceByCell=new Map<string,number>();
   const sourceRunsByCell=new Map<string,string[]>();
   const measuredByCell=new Map<string,MeasuredCellRun[]>();
@@ -111,5 +116,6 @@ export function ruledTableFromGeometry(input:{
       bbox:{x:x[c],y:y[r],width:x[b.c1+1]-x[c],height:y[b.r1+1]-y[r]}}];
   })}));
   return {id:stableId,type:'table',pageIndex:input.pageIndex,rect:{x:x[0],y:y[0],width:x.at(-1)!-x[0],height:y.at(-1)!-y[0]},bbox:{x:x[0],y:y[0],width:x.at(-1)!-x[0],height:y.at(-1)!-y[0]},rows,
-    wordIds:input.words.map(w=>w.id),source:input.source,verificationStatus:raster?'draft':undefined};
+    wordIds:[...new Set(input.words.map(w=>(w as Partial<NativeTableRun>).parentRunId??w.id))],source:input.source,
+    ...(result.warnings.length?{readingWarnings:result.warnings}:{}),verificationStatus:raster||result.warnings.length?'draft':undefined};
 }

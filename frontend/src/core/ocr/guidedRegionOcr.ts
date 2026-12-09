@@ -145,7 +145,7 @@ export async function reviewGuidedOcrRegion(input:{
     if(operators&&transform&&!hasPageRaster&&!forceRaster&&!input.comparePaddle&&!tablePlan.cellPreprocessing
       &&(region.imageCleanup===undefined||region.imageCleanup==='none')&&classifyNativeTextPaint(operators)!=='unsupported'
       &&nativeWords.length&&nativeWords.every(word=>!/[\uFFFD\uE000-\uF8FF]/u.test(word.text))){
-      const tables=await readAvailable('Native table reading incomplete',()=>readNativeDocumentTables(page,bbox,signal));
+      const tables=await readAvailable('Native table reading incomplete',()=>readNativeDocumentTables(page,bbox,signal,document));
       if(tables?.some(t=>t.verificationStatus==='draft'))warnings.push('Native text has source clipping; verify readings against the crop or compare with OCR.');
       if(tables?.length)return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,
         nativeTable:tables[0],nativeTables:tables,nativeTableDirect:true,viewportTransform:transform,processing:receipt('native-table','none')};

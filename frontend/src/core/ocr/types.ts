@@ -153,6 +153,7 @@ export interface OcrBlock extends OcrBaseBlock {
 export interface OcrTableBlock extends OcrBaseBlock {
   type: 'table';
   rows: OcrTableRow[];
+  readingWarnings?: string[];
 }
 
 export interface OcrTableRow {

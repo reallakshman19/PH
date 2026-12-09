@@ -2,7 +2,7 @@ import { parsePdfContentStreams } from '@/core/pdf-content-stream';
 import { walkExistingTextPageSpaceShows, type ExistingTextFormInvocation, type ExistingTextFormState } from './pageSpaceTextWalker';
 import type { ExistingTextContentStreamReadResult } from './provenanceTypes';
 
-export function readExistingTextScopedProgram(content: ExistingTextContentStreamReadResult, initialState?: ExistingTextFormState) {
+export function readExistingTextScopedProgram(content: ExistingTextContentStreamReadResult, initialState?: ExistingTextFormState, includeGlyphs=false) {
   if (!content.complete || content.streams.length === 0) return null;
 
   // Retain physical offsets for writes, but follow one lexical sequence for
@@ -22,7 +22,7 @@ export function readExistingTextScopedProgram(content: ExistingTextContentStream
   if (!ast.complete) return null;
   const invocations: ExistingTextFormInvocation[] = [];
   const shows = walkExistingTextPageSpaceShows(ast, new Map(), content.fontDecoders, true, {
-    initialState, onInvoke: invocation => invocations.push(invocation),
+    initialState, includeGlyphs, onInvoke: invocation => invocations.push(invocation),
   });
   return { operations: ast.operations, offsets, shows, invocations };
 }

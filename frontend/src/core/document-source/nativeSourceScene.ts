@@ -1,34 +1,16 @@
 import { OPS, type PDFPageProxy } from 'pdfjs-dist';
-import { nativeEvidenceExecution, getNativeExecutionSettings, type NativeEvidencePriority } from './nativeEvidenceExecution';
+import { nativeEvidenceExecution, type NativeEvidencePriority } from './nativeEvidenceExecution';
 import { readNativePageOperators } from './nativePageOperators';
 import type { NativeOperatorPolicy } from './nativePageOperators';
 import { buildSourceScene, projectSourceScene, type SceneRect, type SourceScene, type SourceSceneInput } from '../cad-geometry/sourceScene';
 import { getCachedNativeEvidence, rememberNativeEvidence } from './nativeEvidenceCache';
+import { runNativeEvidenceWorker } from './nativeEvidenceWorker';
 import { nativeSceneWeight } from './nativeSceneWeight';
 import type { AffineMatrix2D } from '../cad-geometry/types';
 
-function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceScene> {
-  if (typeof Worker === 'undefined') return Promise.resolve(buildSourceScene(input));
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const worker = new Worker(new URL('../cad-geometry/sourceScene.worker.ts', import.meta.url), { type: 'module' });
-    const finish = (fn: () => void) => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      worker.terminate();
-      fn();
-    };
-    const abort = () => finish(() => reject(signal.reason));
-    const timer = setTimeout(() => finish(() => reject(new Error('CAD path preview timed out. Try a smaller document.'))), getNativeExecutionSettings().timeoutMs);
-    signal.addEventListener('abort', abort, { once: true });
-    worker.onmessage = ({ data }: MessageEvent<{ scene?: SourceScene; error?: string }>) =>
-      finish(() => data.scene ? resolve(data.scene) : reject(new Error(data.error ?? 'CAD path extraction failed.')));
-    worker.onerror = () => finish(() => reject(new Error('CAD preview worker could not run.')));
-    try { worker.postMessage(input); }
-    catch (error) { finish(() => reject(error)); }
-  });
+function extract(input:SourceSceneInput,signal:AbortSignal):Promise<SourceScene>{
+ return runNativeEvidenceWorker(()=>new Worker(new URL('../cad-geometry/sourceScene.worker.ts',import.meta.url),{type:'module'}),input,signal,()=>buildSourceScene(input));
 }
-
 
 type SceneOperatorEvidence = { readonly page:PDFPageProxy; readonly policy:NativeOperatorPolicy; readonly operators:Awaited<ReturnType<PDFPageProxy['getOperatorList']>> };
 
