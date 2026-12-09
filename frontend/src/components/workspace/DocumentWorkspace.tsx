@@ -4005,13 +4005,17 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
               nativeSpan={selectedNativeSpan}
               textItem={selectedTextItem}
               onDeselect={() => onDeselectExistingText?.()}
-              onOpenEditor={(mode) => {
-                const targetItem = selectedTextItem;
-                if (!existingTextPageId || !targetItem) return;
+              onOpenEditor={(mode, event) => {
+                const targetItem = selectedTextItem && event?.altKey
+                  ? selectionTarget(selectedTextItem, event) : selectedTextItem;
+                if (!existingTextPageId || !targetItem || typeof targetItem.sourceIndex !== 'number') return;
+                if (targetItem.id !== selectedTextItem?.id) {
+                  onSelectExistingText(pageNumber, existingTextPageId, targetItem.sourceIndex, targetItem.nativeSpan);
+                }
                 setInlineEditingTarget({
                   pageNumber,
                   pageId: existingTextPageId,
-                  sourceIndex: selectedExistingTextSourceIndex,
+                  sourceIndex: targetItem.sourceIndex,
                   revisionId: resolvedDocumentKey,
                   nativeSpan: targetItem.nativeSpan,
                   initialText: targetItem.text,
