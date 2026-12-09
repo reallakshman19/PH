@@ -1,4 +1,4 @@
-import { readNativeSelectionSpans, reconcileNativeInspectorSpans } from '@/components/workspace/nativeTextSelection';
+import { readNativeSelectionSpans, reconcileNativeInspectorSpans, primaryNativeSpans } from '@/components/workspace/nativeTextSelection';
 import React from 'react';
 import {
   AlertTriangle,
@@ -601,7 +601,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
                     {classificationLabel(
                       span,
                     )}
-                    {span.nativeSource ? ` · source #${span.nativeSource.operatorIndex}` : ' · displayed row'}
+                    {span.nativeRow ? ` · ${span.nativeRow.length} source runs` : span.nativeSource ? ` · source #${span.nativeSource.operatorIndex}` : ' · displayed row'}
                   </option>
                 ),
               )}
@@ -834,7 +834,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
       )}
 
       {selectedSpan && workingBytes && (
-        <ExistingTextRegionReflowPanel key={selectedSpan.id} span={selectedSpan} pageSpans={inspection.spans.filter(span => Boolean(span.nativeSource) === Boolean(selectedSpan.nativeSource))}
+        <ExistingTextRegionReflowPanel key={selectedSpan.id} span={selectedSpan} pageSpans={selectedSpan.nativeRow ? primaryNativeSpans(inspection.spans.filter(span => !!span.nativeSource)) : inspection.spans.filter(span => Boolean(span.nativeSource) === Boolean(selectedSpan.nativeSource) && !span.nativeRow)}
           pdfBytes={workingBytes} draft={replacementText} disabled={replacing} />
       )}
 
