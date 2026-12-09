@@ -1,3 +1,4 @@
+import type { PdfFontMetadata } from '@/core/pdf-fonts';
 import type { Font, Glyph } from '@pdf-lib/fontkit';
 import { loadArchivalFontkit } from '@/core/pdfa/lazyFontkit';
 import { existingTextCodeWidth, type ExistingTextFontDecoder } from '@/core/existing-text/fontDecoding';
@@ -84,6 +85,8 @@ function usableGlyph(glyph: Glyph, text: string) {
 /** Read actual mapped glyphs for one physical font dictionary. Never assume
  * the family name, ToUnicode, /W or a nonzero GID alone proves availability.
  * Unknown encoding classes stay on their existing supported edit paths. */
+const inventories = new WeakMap<Dict, WeakMap<ExistingTextFontDecoder, Promise<NativeFontInventory | undefined>>>();
+
 export async function inventoryNativeFont(page: Page, resourceName: string,
   decoder: ExistingTextFontDecoder | undefined, lib: Lib): Promise<NativeFontInventory | undefined> {
   if (!decoder || decoder.codeBytes !== 2) return;
@@ -91,6 +94,14 @@ export async function inventoryNativeFont(page: Page, resourceName: string,
   const fonts = page.node.Resources()?.lookupMaybe(key('Font'), lib.PDFDict);
   const dict = fonts?.lookupMaybe(key(resourceName.replace(/^\//, '')), lib.PDFDict);
   if (!dict) return;
+  let byDecoder = inventories.get(dict);
+  if (!byDecoder) { byDecoder = new WeakMap(); inventories.set(dict, byDecoder); }
+  let pending = byDecoder.get(decoder);
+  if (!pending) { pending = buildInventory(dict, decoder, lib); byDecoder.set(decoder, pending); }
+  return pending;
+}
+
+async function buildInventory(dict: Dict, decoder: ExistingTextFontDecoder, lib: Lib): Promise<NativeFontInventory | undefined> {
   const program = await readIdentityTrueTypeProgram(dict, lib);
   if (!program) return;
   const { font } = program;
@@ -127,4 +138,23 @@ export function mergeVerifiedSourceGlyphs(
     if (inventory.glyphs.get(Number.parseInt(glyph.hex, 16))?.text === text) result.set(text, glyph);
   }
   return result;
+}
+
+/** Narrow only the write/measurement map, never the reader's ToUnicode
+ * decoding map. Preserve original PDF advances and the embedded face name. */
+export async function verifiedNativeFontMetadata(page: Page, metadata: PdfFontMetadata,
+  decoder: ExistingTextFontDecoder | undefined, lib: Lib): Promise<PdfFontMetadata> {
+  if (!metadata.cMap) return metadata;
+  const inventory = await inventoryNativeFont(page, metadata.resourceName, decoder, lib);
+  if (!inventory) return metadata;
+  const cidToUnicode = new Map<number, string>();
+  const unicodeToCid = new Map<string, number>();
+  for (const [code, glyph] of inventory.glyphs) {
+    cidToUnicode.set(code, glyph.text);
+    // Maintain the original inverse choice where it is still usable.
+    if (!unicodeToCid.has(glyph.text) || metadata.cMap.unicodeToCid.get(glyph.text) === code)
+      unicodeToCid.set(glyph.text, code);
+  }
+  return { ...metadata, cMap: { ...metadata.cMap, cidToUnicode, unicodeToCid,
+    hasLigatures: [...unicodeToCid.keys()].some(text => text.length > 1) } };
 }
