@@ -119,8 +119,14 @@ async function buildInventory(dict: Dict, decoder: ExistingTextFontDecoder, lib:
       glyphs.set(code, { code, gid, text, hex: code.toString(16).padStart(4, '0'), width });
     } catch { unavailableCodes.push(code); }
   }
-  return { postscriptName: font.postscriptName ?? '', familyName: font.familyName ?? '',
-    subfamilyName: font.subfamilyName ?? '', glyphs, unavailableCodes };
+  // Some valid embedded subsets omit the optional name table altogether.
+  // Fontkit's name accessors can throw in that case. Glyph availability is
+  // independent of those names and the caller retains PDF descriptor identity.
+  const name = (key: 'postscriptName' | 'familyName' | 'subfamilyName') => {
+    try { return font[key] ?? ''; } catch { return ''; }
+  };
+  return { postscriptName: name('postscriptName'), familyName: name('familyName'),
+    subfamilyName: name('subfamilyName'), glyphs, unavailableCodes };
 }
 
 /** Keep the exact observed encoding for identical Unicode when possible.
