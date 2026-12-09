@@ -1,4 +1,5 @@
 import { extractVectorsFromOperatorList } from './pdfOperatorVectorExtractor';
+import { buildSourceSceneIndex, querySourceSceneIndex, type SourceSceneIndex } from './sourceSceneIndex';
 import type { AffineMatrix2D, CadHarvestedPath, CadOperatorListInput } from './types';
 
 export interface SceneRect { x: number; y: number; width: number; height: number }
@@ -25,6 +26,7 @@ export interface SourceScene {
   imageOps: number;
   clipOps: number;
   layers: string[];
+  spatialIndex?: SourceSceneIndex;
 }
 
 export function sceneIntersects(a: SceneRect, b: SceneRect): boolean {
@@ -47,14 +49,15 @@ function sceneRegion(width:number,height:number,selection?:SceneRect):SceneRect 
 export function projectSourceScene(source:SourceScene,selection?:SceneRect,regionPolicy?:'contained'):SourceScene {
   const region=sceneRegion(source.width,source.height,selection);
   const paths:SourceScenePath[]=[];
-  let outside=source.outside,crossing=0;
-  for(const path of source.paths){
+  const indices=source.spatialIndex?querySourceSceneIndex(source.spatialIndex,source.paths,region):undefined;
+  let outside=source.outside+(indices?source.paths.length-indices.length:0),crossing=0;
+  for(const path of indices?indices.map(i=>source.paths[i]):source.paths){
     const {bounds}=path;
     if(!sceneIntersects(region,bounds)){outside++;continue;}
     if(regionPolicy==='contained'&&!(bounds.x>=region.x&&bounds.y>=region.y&&bounds.x+bounds.width<=region.x+region.width&&bounds.y+bounds.height<=region.y+region.height)){crossing++;continue;}
     paths.push(path);
   }
-  return {...source,region,paths,outside,...(regionPolicy==='contained'?{crossing}:{}),
+  return {pageNumber:source.pageNumber,width:source.width,height:source.height,imageOps:source.imageOps,clipOps:source.clipOps,region,paths,outside,...(regionPolicy==='contained'?{crossing}:{}),
     layers:[...new Set(paths.flatMap(p=>p.layerName?[p.layerName]:[]))].sort()};
 }
 
@@ -94,5 +97,6 @@ export function buildSourceScene(input: SourceSceneInput): SourceScene {
   }
   const full:SourceScene={pageNumber,width,height,region,paths,outside,imageOps:result.imageXObjectCount,
     clipOps,layers:[...new Set(paths.flatMap(p=>p.layerName?[p.layerName]:[]))].sort()};
+  full.spatialIndex=buildSourceSceneIndex(paths);
   return input.region||input.regionPolicy?projectSourceScene(full,input.region,input.regionPolicy):full;
 }

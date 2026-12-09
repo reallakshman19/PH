@@ -54,7 +54,8 @@ describe('real PDF common native paint evidence',()=>{
       const page=await doc.getPage(1),signal=new AbortController().signal;
       const viewport=page.getViewport({scale:1}),transform=viewport.transform as unknown as OcrAffineTransform;
       const [a,b]=await Promise.all([readNativeSourceScene(page,tableRegion,undefined,signal),readNativeSourceScene(page,tableRegion,undefined,signal)]);
-      expect(a).toBe(b);
+      expect(a.paths).toEqual(b.paths);
+      expect(a.paths.every((path,i)=>path===b.paths[i])).toBe(true);
       const full=await readNativeSourceScene(page,undefined,undefined,signal);
       expect(a.paths.every(path=>full.paths.includes(path))).toBe(true);
       expect(a.paths.filter(path=>path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')).toHaveLength(3);

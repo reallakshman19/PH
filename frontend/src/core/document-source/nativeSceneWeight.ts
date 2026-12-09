@@ -22,5 +22,5 @@ export function nativeSceneWeight(scene:SourceScene):NativeEvidenceWeight {
       for(const sub of clip.subpaths)subpath(sub);
     }
   }
-  return {items,chars,estimatedBytes:estimatedBytes+chars*2};
+  return {items,chars,estimatedBytes:estimatedBytes+chars*2+(scene.spatialIndex?.nodes.byteLength??0)+(scene.spatialIndex?.order.byteLength??0)};
 }

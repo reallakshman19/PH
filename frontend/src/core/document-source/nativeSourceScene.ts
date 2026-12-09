@@ -1,5 +1,5 @@
 import { OPS, type PDFPageProxy } from 'pdfjs-dist';
-import { readNativePageResource } from './nativePageRead';
+import { nativeEvidenceExecution, getNativeExecutionSettings, type NativeEvidencePriority } from './nativeEvidenceExecution';
 import { readNativePageOperators } from './nativePageOperators';
 import type { NativeOperatorPolicy } from './nativePageOperators';
 import { buildSourceScene, projectSourceScene, type SceneRect, type SourceScene, type SourceSceneInput } from '../cad-geometry/sourceScene';
@@ -19,7 +19,7 @@ function extract(input: SourceSceneInput, signal: AbortSignal): Promise<SourceSc
       fn();
     };
     const abort = () => finish(() => reject(signal.reason));
-    const timer = setTimeout(() => finish(() => reject(new Error('CAD path preview timed out. Try a smaller document.'))), 30000);
+    const timer = setTimeout(() => finish(() => reject(new Error('CAD path preview timed out. Try a smaller document.'))), getNativeExecutionSettings().timeoutMs);
     signal.addEventListener('abort', abort, { once: true });
     worker.onmessage = ({ data }: MessageEvent<{ scene?: SourceScene; error?: string }>) =>
       finish(() => data.scene ? resolve(data.scene) : reject(new Error(data.error ?? 'CAD path extraction failed.')));
@@ -39,29 +39,23 @@ type SceneOperatorEvidence = { readonly page:PDFPageProxy; readonly policy:Nativ
  */
 export function readNativeSourceScene(
   page: PDFPageProxy, region: SceneRect | undefined, regionPolicy: 'contained' | undefined,
-  signal: AbortSignal, evidence?:SceneOperatorEvidence,
+  signal: AbortSignal, evidence?:SceneOperatorEvidence, priority:NativeEvidencePriority='interactive',
 ): Promise<SourceScene> {
   signal.throwIfAborted();
   if(page.destroyed)throw new Error('PDF page was destroyed.');
   const viewport = page.getViewport({ scale: 1 });
   const pageKey='scene-page:'+JSON.stringify([viewport.width,viewport.height,viewport.transform]);
-  const regionKey='scene-region:'+JSON.stringify([pageKey,region?[region.x,region.y,region.width,region.height]:null,regionPolicy??null]);
-  return readNativePageResource(page,regionKey,async()=>{
-    const cached=getCachedNativeEvidence<SourceScene>(page,pageKey);
-    const full=cached??await readNativePageResource(page,pageKey,async()=>{
-      const work=new AbortController();
-      try{
-        const ops=evidence?.page===page&&evidence.policy==='no-annotations'
-          ?evidence.operators:await readNativePageOperators(page,'no-annotations',work.signal);
-        const scene=await extract({
-          operatorList:{fnArray:ops.fnArray,argsArray:ops.argsArray,ops:{...OPS}},
-          pageNumber:page.pageNumber,width:viewport.width,height:viewport.height,
-          viewportTransform:viewport.transform as AffineMatrix2D,
-        },work.signal);
-        if(!page.destroyed)rememberNativeEvidence(page,pageKey,scene,nativeSceneWeight(scene));
-        return scene;
-      }finally{work.abort();}
-    });
-    return region||regionPolicy?projectSourceScene(full,region,regionPolicy):full;
+  const cached=getCachedNativeEvidence<SourceScene>(page,pageKey);
+  const full=cached?Promise.resolve(cached):nativeEvidenceExecution.read(page,pageKey,priority,async work=>{
+    const ops=evidence?.page===page&&evidence.policy==='no-annotations'
+      ?evidence.operators:await readNativePageOperators(page,'no-annotations',work);
+    work.throwIfAborted();
+    const scene=await extract({operatorList:{fnArray:ops.fnArray,argsArray:ops.argsArray,ops:{...OPS}},
+      pageNumber:page.pageNumber,width:viewport.width,height:viewport.height,
+      viewportTransform:viewport.transform as AffineMatrix2D},work);
+    work.throwIfAborted();
+    if(!page.destroyed)rememberNativeEvidence(page,pageKey,scene,nativeSceneWeight(scene));
+    return scene;
   },signal);
+  return full.then(scene=>{signal.throwIfAborted();return region||regionPolicy?projectSourceScene(scene,region,regionPolicy):scene;});
 }
