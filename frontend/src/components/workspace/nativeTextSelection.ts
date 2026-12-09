@@ -12,14 +12,14 @@ export interface NativeTextHitItem extends TextLayerItem {
   nativeSpan: ExistingTextSpan;
 }
 
-type Parsed = { lib: Awaited<ReturnType<typeof pdfLib>>; document: import('pdf-lib').PDFDocument };
+type Parsed = { lib: Awaited<ReturnType<typeof pdfLib>>; document: import('pdf-lib').PDFDocument; pages: Map<string, ExistingTextSpan[]> };
 const documents = new WeakMap<Uint8Array, Promise<Parsed>>();
 
 function parsedDocument(bytes: Uint8Array): Promise<Parsed> {
   const cached = documents.get(bytes);
   if (cached) return cached;
   const pending = pdfLib().then(async lib => ({
-    lib, document: await lib.PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: false }),
+    lib, document: await lib.PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: false }), pages: new Map<string, ExistingTextSpan[]>(),
   }));
   documents.set(bytes, pending);
   void pending.catch(() => { if (documents.get(bytes) === pending) documents.delete(bytes); });
@@ -27,9 +27,14 @@ function parsedDocument(bytes: Uint8Array): Promise<Parsed> {
 }
 
 export async function readNativeSelectionSpans(bytes: Uint8Array, context: ExistingTextPageContext) {
-  const { lib, document } = await parsedDocument(bytes);
+  const { lib, document, pages } = await parsedDocument(bytes);
+  const key = JSON.stringify([context.revisionId, context.pageId, context.pageIndex]);
+  const cached = pages.get(key);
+  if (cached) return cached;
   const content = readExistingTextPageContentStreamsFromDocument(document, context.pageIndex, lib);
-  return listNativeTextSourceItems(content, context).map(item => buildExistingTextSpan(context, item));
+  const spans = listNativeTextSourceItems(content, context).map(item => buildExistingTextSpan(context, item));
+  pages.set(key, spans);
+  return spans;
 }
 
 /** Viewport geometry is only for pointer picking; ownership is the source locator. */
