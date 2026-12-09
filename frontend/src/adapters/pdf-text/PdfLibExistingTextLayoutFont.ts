@@ -1,5 +1,6 @@
 import { freeTextFace, isEmbeddedEditorFont } from '@/core/annotations/freeTextTypography';
 import { bundledFontStyle, findBundledRecoveryFace } from '@/core/pdf-fonts/bundledFontCatalog';
+import { lookupBundledFamily } from '@/core/pdf-fonts/fontCatalogMetadata';
 import { getPreferredBundledFont } from '@/core/pdf-fonts/localFontLibrary';
 import { embedEditorPdfFont } from '@/core/pdf-fonts/editorPdfFont';
 import { standardFontForBaseFont } from './PdfLibExistingTextFont';
@@ -30,13 +31,13 @@ export async function embedExistingTextLayoutFont(document: Doc, lib: Lib, baseF
 export async function findBundledTextFont(document: Doc, baseFont: string, characters: readonly string[], family?: string, sourceFamily?: string) {
   const face = freeTextFace(family ?? baseFont.replace(/-(?:BoldOblique|BoldItalic|Bold|Oblique|Italic)$/, ''));
   const bold=baseFont.includes('Bold'), italic=/Italic|Oblique/.test(baseFont);
-  const category=face==='mono'||face==='plexMono'?'mono':face==='serif'||face==='plexSerif'?'serif':'sans';
+  const category=lookupBundledFamily(family??sourceFamily??baseFont)?.category ?? (face==='mono'||face==='plexMono'?'mono':face==='serif'||face==='plexSerif'?'serif':'sans');
   const explicit=family&&isEmbeddedEditorFont(face);
   if(explicit){
     try{
       const existing=await embedEditorPdfFont(document,face,bold,italic);
       if(existing.outline&&characters.every(c=>existing.outline!.hasGlyphForCodePoint(c.codePointAt(0)!)))
-        return {...existing,outline:existing.outline, family:undefined,style:bundledFontStyle(bold,italic)};
+        return {...existing,outline:existing.outline, family:lookupBundledFamily(family),style:bundledFontStyle(bold,italic)};
     }catch{/* use the shared resolver */}
   }
   return findBundledRecoveryFace(document,sourceFamily??family??baseFont,category,
