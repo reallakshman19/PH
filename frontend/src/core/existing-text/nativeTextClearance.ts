@@ -45,6 +45,7 @@ interface Graphics {
   unknownState: boolean;
   solidFill: boolean;
   whiteFill: boolean;
+  fillRgb?: readonly [number, number, number];
 }
 
 type Point = readonly [number, number];
@@ -55,6 +56,17 @@ interface Path {
   otherSubpaths: boolean;
   segments: number;
   linear?: { vertices: Point[]; closed: boolean };
+}
+
+/** A physical fill occurrence from the shared raw graphics-state interpreter.
+ * The path start/paint indexes refer to the original decoded page program. */
+export interface NativeRectPaintOccurrence {
+  pathStartIndex: number;
+  paintIndex: number;
+  bounds: PageRect;
+  visibleBounds: PageRect;
+  matrix: PdfContentTransform;
+  fillRgb: readonly [number, number, number];
 }
 
 interface Paint {
@@ -219,14 +231,16 @@ function readPaint(
   verifiedTextInk?: ReadonlyMap<number, PageRect | null>,
   regionSources?: ReadonlySet<number>,
   preciseGlyphInk?: ReadonlyMap<number, readonly PageRect[]>,
+  collectRectPaint?: (paint: NativeRectPaintOccurrence) => void,
 ) {
   let graphics: Graphics = { matrix: [1, 0, 0, 1, 0, 0], clips: [], bounds: pageBox,
-    width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true, whiteFill: false };
+    width: 1, cap: 0, miter: 10, renderingMode: 0, unknownState: false, solidFill: true, whiteFill: false, fillRgb: [0, 0, 0] };
   let atTarget: Graphics | undefined;
   const sourceStates = new Map<number, Graphics>();
   const stack: Graphics[] = [];
   const paint: Paint[] = [];
   let path = emptyPath();
+  let pathStartIndex: number | undefined;
   let pendingClip: 'W' | 'W*' | undefined;
   let pendingTextClip = false;
 
@@ -278,10 +292,24 @@ function readPaint(
           const background = rectangle &&
             !graphics.unknownState && graphics.solidFill ? graphics : undefined;
           mark(bounds, index, 'Drawing paint', background);
+          if (collectRectPaint && rectangle && graphics.fillRgb && !graphics.unknownState &&
+              !pendingClip && pathStartIndex !== undefined &&
+              // Do not wrap a path containing state changes, text, clipping
+              // or another source object. Only its construction and paint.
+              operations.slice(pathStartIndex, index).every(op => ['m','l','h','re'].includes(op.operator))) {
+            const visibleBounds = intersection(bounds, graphics.bounds);
+            // Existing rectangular clip interpreter proves the visible hit area.
+            if (validRect(visibleBounds) && graphics.clips.every(clip =>
+                clip.rectangles !== undefined && clipRightEdge(clip, visibleBounds)! >= visibleBounds.right)) {
+              collectRectPaint({ pathStartIndex, paintIndex: index, bounds, visibleBounds,
+                matrix: [...graphics.matrix], fillRgb: graphics.fillRgb });
+            }
+          }
         }
       }
       if (pendingClip) clipPath();
       path = emptyPath();
+      pathStartIndex = undefined;
       pendingClip = undefined;
       continue;
     }
@@ -306,6 +334,7 @@ function readPaint(
       }
       case 're': {
         if (numbers?.length !== 4) return null;
+        pathStartIndex ??= index;
         path.linear = undefined;
         const [x, y, width, height] = numbers;
         const [a, b, c, d, e, f] = graphics.matrix;
@@ -330,6 +359,7 @@ function readPaint(
       case 'h': {
         const operandCount = operator === 'h' ? 0 : operator === 'c' ? 6 : ['v', 'y'].includes(operator) ? 4 : 2;
         if (numbers?.length !== operandCount) return null;
+        pathStartIndex ??= index;
         const [a, b, c, d, e, f] = graphics.matrix;
         const [x, y] = numbers;
         const point: Point = [a * x + c * y + e, b * x + d * y + f];
@@ -384,6 +414,10 @@ function readPaint(
       case 'rg':
       case 'k':
         graphics = { ...graphics, solidFill: true,
+          fillRgb: numbers?.every(n => n >= 0 && n <= 1) ?
+            operator === 'g' && numbers.length === 1 ? [numbers[0], numbers[0], numbers[0]] :
+            operator === 'rg' && numbers.length === 3 ? [numbers[0], numbers[1], numbers[2]] :
+            undefined : undefined,
           whiteFill: operator === 'g' ? numbers?.length === 1 && numbers[0] === 1
             : operator === 'rg' ? numbers?.length === 3 && numbers.every(n => n === 1)
             : numbers?.length === 4 && numbers.every(n => n === 0) };
@@ -392,7 +426,7 @@ function readPaint(
       case 'CS':
       case 'sc':
       case 'scn':
-        graphics = { ...graphics, solidFill: false, whiteFill: false };
+        graphics = { ...graphics, solidFill: false, whiteFill: false, fillRgb: undefined };
         break;
       case 'BT':
         pendingTextClip = false;
@@ -667,4 +701,16 @@ export function prepareExistingTextReflowClearance(input: {
       return kind === undefined ? undefined : { issue: `${kind} touches the proposed text.`, blockingBottom };
     },
   };
+}
+
+/** Reuse the same page-space paint, CTM and clipping interpretation as
+ * native text clearance. No PDF.js text/geometry reverse match. */
+export function collectNativeRectPaint(content: ExistingTextContentStreamReadResult, pageBox: PageRect): NativeRectPaintOccurrence[] {
+  const program = getExistingTextPageProgram(content);
+  if (!program) return [];
+  const found: NativeRectPaintOccurrence[] = [];
+  const shows = new Map(program.shows.flatMap(show => show.placement ? [[show.placement.operationIndex, show] as const] : []));
+  const parsed = readPaint(program.operations, shows, new Map(), pageBox, 0,
+    undefined, undefined, undefined, undefined, paint => found.push(paint));
+  return parsed ? found : [];
 }
