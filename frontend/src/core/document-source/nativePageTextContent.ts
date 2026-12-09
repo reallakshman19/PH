@@ -6,7 +6,8 @@ import { readNativePageResource } from './nativePageRead';
  * substitute for its normalized source index, or vice versa. */
 export type NativeTextPolicy = 'normalized' | 'raw';
 type TextContent = { items: readonly unknown[]; styles?: object };
-type PageIdentity = object & { readonly destroyed?: boolean };
+type PageIdentity = object;
+const destroyed = (page: PageIdentity) => 'destroyed' in page && page.destroyed === true;
 type Entry = { content: TextContent; items: number; chars: number };
 
 // Preserve the existing renderer cache's aggregate retention budget. Entries
@@ -64,7 +65,7 @@ export async function readNativePageTextContent<T extends TextContent>(
   signal: AbortSignal | undefined, operation: string,
 ): Promise<T> {
   throwIfAborted(signal, operation);
-  if (page.destroyed) throw new Error('PDF page was destroyed.');
+  if (destroyed(page)) throw new Error('PDF page was destroyed.');
   const token = tokenFor(page, policy);
   const cached = recent.get(token);
   if (cached) {
@@ -74,7 +75,7 @@ export async function readNativePageTextContent<T extends TextContent>(
   }
   return readNativePageResource(page, 'text:' + policy, async () => {
     const content = await read();
-    if (!page.destroyed) remember(token, content);
+    if (!destroyed(page)) remember(token, content);
     return content;
   }, signal);
 }
