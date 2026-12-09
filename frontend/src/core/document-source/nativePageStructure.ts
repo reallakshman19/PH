@@ -1,9 +1,10 @@
 import type { PDFPageProxy,PDFDocumentProxy } from 'pdfjs-dist';
-import type { OcrPageResult,OcrTableBlock,OcrAnyBlock,OcrWord } from '../ocr/types';
+import type { OcrPageResult,OcrTableBlock,OcrWord } from '../ocr/types';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readNativeDocumentTables } from './nativeDocumentTables';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
+import { buildNativeProseLayout } from './nativeProseLayout';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 import { invertAffineMatrix } from '../cad-geometry/matrix';
 import { sortPageBlocksInReadingOrder } from '../ocr/layout/readingOrderSorter';
@@ -29,24 +30,25 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
   id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf',blockId:owned.get(w.id),
  }));
  const items=content.items.flatMap((item,index)=>'str' in item&&!owned.has('native-run-'+pageIndex+'-'+index)?[item]:[]);
- const prose=convertTextContentToOcrPageResult({pageIndex,width:viewport.width,height:viewport.height,viewportTransform:transform,items});
- // Keep physical lines independently addressable for the existing XY-cut
- // sorter. Semantic heading/paragraph classification is a later layout step.
- const lines=(prose.lines??[]).map(line=>({...line,blockId:line.id+':block'}));
- const lineBlocks:OcrAnyBlock[]=lines.map(line=>({
-  id:line.blockId,type:'paragraph',pageIndex,rect:line.bbox,bbox:line.bbox,text:line.text,source:'native-pdf',
-  confidence:line.confidence,lineIds:[line.id],wordIds:line.wordIds,
- }));
+ const measured=nativeTableRuns(content.items,pageIndex).filter(w=>!owned.has(w.id));
+ // Unsupported nonempty source text remains on the established extraction
+ // path, rather than silently disappearing from the new structure.
+ const complete=measured.length===items.filter(item=>item.str.trim()).length;
  const tableBlocks:OcrTableBlock[]=tables.map(table=>({
   ...table,rect:projectRectWithAffineTransform(table.rect,inverse),
   bbox:projectRectWithAffineTransform(table.bbox??table.rect,inverse),
   rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,inverse)}))})),
  }));
- const blocks=[...lineBlocks,...tableBlocks];
+ const fallback=complete?undefined:convertTextContentToOcrPageResult({pageIndex,width:viewport.width,height:viewport.height,viewportTransform:transform,items});
+ const prose=complete?buildNativeProseLayout(measured,tableBlocks,transform,pageIndex):{
+  blocks:[...(fallback?.blocks??[]),...tableBlocks],lines:fallback?.lines??[],words:fallback?.words??[],
+ };
+ const blocks=prose.blocks;
  const diagnostics=tables.flatMap(table=>(table.readingWarnings??[]).map(message=>({
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
- return sortPageBlocksInReadingOrder({...prose,status:blocks.length?'success':prose.status,
-  words:[...(prose.words??[]).map(w=>({...w,blockId:w.lineId?w.lineId+':block':w.blockId})),...tableWords],
-  lines,blocks,diagnostics:[...(prose.diagnostics??[]),...diagnostics]});
+ const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
+  geometryProvenance:'pdf-user-space-v2',pageType:'bornDigital',status:blocks.length?'success':'skipped',
+  words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};
+ return complete?{...result,structureReadingOrder:true}:sortPageBlocksInReadingOrder(result);
 }

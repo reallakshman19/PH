@@ -109,6 +109,7 @@ export function convertOcrDocumentToWriterElements(
 
         elements.push({
           id: baseId,
+          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
           documentFingerprint: fingerprint,
           ...(page.pageId ? {pageId:page.pageId}:{}),
           pageIndex,
@@ -150,7 +151,9 @@ export function convertOcrDocumentToWriterElements(
 
         elements.push({
           id: baseId,
+          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
           documentFingerprint: fingerprint,
+          ...(page.pageId?{pageId:page.pageId}:{}),
           pageIndex,
           type: 'richTextBox',
           rect: {
@@ -160,6 +163,7 @@ export function convertOcrDocumentToWriterElements(
             height: Math.max(10, rect.height ?? 20),
           },
           plainText,
+          ...(block.type==='heading'?{editorStateJson:headingEditorState(plainText,block.headingLevel??2)}:{}),
           review: {
             status: 'open',
             priority: 'medium',
@@ -170,7 +174,7 @@ export function convertOcrDocumentToWriterElements(
           style: {
             zIndex: 10,
             fontFamily: 'Aptos',
-            fontSize: 11,
+            fontSize: block.nativeFontSizePt??11,
  
           },
           createdAt: timestamp,
@@ -194,3 +198,12 @@ export function convertOcrDocumentToWriterElements(
   };
 }
 
+
+/** Ordinary Lexical heading node, shared with Writer's existing renderer. */
+function headingEditorState(text:string,level:number){
+ return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[
+  {type:'heading',version:1,tag:'h'+level,format:'',indent:0,direction:null,children:[
+   {type:'text',version:1,text,format:0,detail:0,mode:'normal',style:''}
+  ]}
+ ]}});
+}

@@ -17,6 +17,8 @@ export interface WriterDocxExporterInput {
   assets?: WriterAssetRecordV2[];
   title?: string;
   documentMeta?: WriterDocumentMetaV2 | null;
+  /** Explicit physical page scope for a reconstructed source document. */
+  sourcePageCount?:number;
 }
 
 export interface WriterDocxExporterResult {
@@ -33,7 +35,7 @@ export async function exportWriterDocx(
   input: WriterDocxExporterInput,
 ): Promise<WriterDocxExporterResult> {
   const blockResult = writerElementsToPortableBlocks(input.elements,
-    input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined);
+    input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined,input.sourcePageCount);
 
   const documentResult = await buildWriterDocxDocument({
     blocks: blockResult.blocks,

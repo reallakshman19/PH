@@ -1,3 +1,4 @@
+import { tableRowsForCsv } from '../../writer-v2/table-pro/tableCsv';
 import { importOcrTable } from '../ocrTableImport';
 import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { OcrCorrection } from '../ocrCorrections';
@@ -180,6 +181,9 @@ export function exportOcrToJson(
           id: b.id ?? `block-${entry.sourcePageIndex}-${bIdx}`,
           readingOrderIndex: bIdx,
           type: b.type,
+          ...(b.headingLevel?{headingLevel:b.headingLevel}:{}),
+          ...(b.nativeFontSizePt?{nativeFontSizePt:b.nativeFontSizePt}:{}),
+          ...(b.wordIds?{wordIds:b.wordIds}:{}),
           text: b.text ?? '',
           confidence: b.confidence ?? 1.0,
           bbox: {
@@ -280,7 +284,7 @@ export function exportOcrToPlainText(
       const blocks = page.blocks ?? [];
       for (const block of blocks) {
         if (block.type === 'table') {
-          const textTable = formatTableBlockToPlainText(block as OcrTableBlock, alignColumns);
+          const textTable = formatTableBlockToPlainText(block as OcrTableBlock, alignColumns,page.viewportTransform);
           if (textTable) {
             parts.push(textTable);
           }
@@ -308,12 +312,12 @@ export function exportOcrToPlainText(
 /**
  * Formats a table block into aligned plain text with space gutters.
  */
-function formatTableBlockToPlainText(table: OcrTableBlock, align: boolean): string {
+function formatTableBlockToPlainText(table: OcrTableBlock, align: boolean,transform?:import('../types').OcrAffineTransform): string {
   if (!table.rows || table.rows.length === 0) return '';
 
-  const matrix = table.rows.map((row) =>
-    (row.cells ?? []).map((c) => (c.text ?? '').trim()),
-  );
+  let matrix:string[][];
+  try{matrix=tableRowsForCsv(importOcrTable(table,{viewportTransform:transform}).data).map(row=>row.map(cell=>cell??''));}
+  catch{matrix=table.rows.map(row=>(row.cells??[]).map(c=>c.text??''));}
 
   const colCount = Math.max(...matrix.map((r) => r.length));
   if (colCount === 0) return '';

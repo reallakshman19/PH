@@ -143,6 +143,9 @@ export interface OcrBaseBlock {
   latex?: string;
   latexVerified?: boolean;
   verificationStatus?: 'unverified' | 'draft' | 'confirmed';
+  /** Measured native typography; semantic classification remains editable. */
+  nativeFontSizePt?:number;
+  headingLevel?:1|2|3|4|5|6;
   source?: string;
 }
 
@@ -187,6 +190,8 @@ export type OcrAffineTransform = readonly [
 
 export interface OcrPageResult {
   status: OcrPageStatus;
+  /** Source ownership and order already established by common page structure. */
+  structureReadingOrder?:boolean;
   /** Bounding boxes are in fixed unrotated source PDF user space. */
   geometryProvenance?: 'pdf-user-space-v2';
   /** Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]` mapping PDF user space to top-origin display space. */
