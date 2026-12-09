@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
 test.use({ viewport: { width: 1440, height: 1050 }, serviceWorkers: 'block' });
 
@@ -11,6 +12,7 @@ test('alternating real source-owned selections cannot retain the first inline dr
   for (const [index, text] of texts.entries()) {
     sheet.drawText(text, { x: 90, y: 690 - index * 100, size: 14, font });
   }
+  await stubNativeFilePickers(page);
   await page.goto('./');
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Browse Files', exact: true }).click();
@@ -45,6 +47,7 @@ test('mixed-size native heading is selected as one row and its physical run rema
   sheet.drawText(second, { x: secondX, y, size: 9, font });
   sheet.drawText(' ', { x: thirdX, y, size: 14, font });
   sheet.drawText('OTHER', { x: 300, y, size: 14, font });
+  await stubNativeFilePickers(page);
   await page.goto('./');
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Browse Files', exact: true }).click();
