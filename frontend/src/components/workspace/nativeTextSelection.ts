@@ -2,8 +2,8 @@ import { listNativeTextRowItems } from '@/core/existing-text/nativeTextRows';
 import { nativeTextSpanId } from '@/core/existing-text/nativeTextSourceCatalog';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { useEffect, useState } from 'react';
-import { pdfLib } from '@/core/pdf/lazyPdfLib';
-import { readExistingTextPageContentStreamsFromDocument } from '@/adapters/pdf-text/PdfLibExistingTextContentStreams';
+import { readNativePageSource } from '@/adapters/pdf-text/nativePageSourceCache';
+import type { ExistingTextContentStreamReadResult } from '@/core/existing-text/provenanceTypes';
 import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
 import { sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
@@ -15,26 +15,15 @@ export interface NativeTextHitItem extends TextLayerItem {
   nativeSpan: ExistingTextSpan;
 }
 
-type Parsed = { lib: Awaited<ReturnType<typeof pdfLib>>; document: import('pdf-lib').PDFDocument; pages: Map<string, ExistingTextSpan[]> };
-const documents = new WeakMap<Uint8Array, Promise<Parsed>>();
-
-function parsedDocument(bytes: Uint8Array): Promise<Parsed> {
-  const cached = documents.get(bytes);
-  if (cached) return cached;
-  const pending = pdfLib().then(async lib => ({
-    lib, document: await lib.PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: false }), pages: new Map<string, ExistingTextSpan[]>(),
-  }));
-  documents.set(bytes, pending);
-  void pending.catch(() => { if (documents.get(bytes) === pending) documents.delete(bytes); });
-  return pending;
-}
+const spanCache = new WeakMap<ExistingTextContentStreamReadResult, Map<string, ExistingTextSpan[]>>();
 
 export async function readNativeSelectionSpans(bytes: Uint8Array, context: ExistingTextPageContext) {
-  const { lib, document, pages } = await parsedDocument(bytes);
+  const { content } = await readNativePageSource(bytes, context.pageIndex);
+  let pages = spanCache.get(content);
+  if (!pages) { pages = new Map(); spanCache.set(content, pages); }
   const key = JSON.stringify([context.revisionId, context.pageId, context.pageIndex]);
   const cached = pages.get(key);
   if (cached) return cached;
-  const content = readExistingTextPageContentStreamsFromDocument(document, context.pageIndex, lib);
   const runs = listNativeTextSourceItems(content, context);
   const rows = listNativeTextRowItems(content, context).filter(item => item.nativeRow);
   const spans = [...runs, ...rows].map(item => buildExistingTextSpan(context, item));
