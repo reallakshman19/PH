@@ -5,6 +5,7 @@ import { readExistingTextPageContentStreamsFromDocument } from '@/adapters/pdf-t
 import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
 import { sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
+import { normalizeExistingTextForMatch } from '@/core/existing-text/fontDecoding';
 import type { ExistingTextSpan, ExistingTextPageContext } from '@/core/existing-text/types';
 import type { TextLayerItem } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 
@@ -83,4 +84,35 @@ export function useNativeTextHitItems(doc: PDFDocumentProxy, bytes: Uint8Array |
   return enabled && result && result.doc === doc && result.bytes === bytes &&
     result.revisionId === revisionId && result.pageId === pageId && result.pageNumber === pageNumber &&
     result.scale === scale ? result.items : [];
+}
+
+/** Presentation only: avoid listing a displayed duplicate of an already
+ * source-owned run. This never assigns an operator to a displayed span.
+ * Multi-show displayed rows remain available until the source-row migration. */
+export function reconcileNativeInspectorSpans(
+  displayed: readonly ExistingTextSpan[], native: readonly ExistingTextSpan[], selectedNativeId?: string,
+): ExistingTextSpan[] {
+  const included = new Set<string>();
+  const result: ExistingTextSpan[] = [];
+  const append = (span: ExistingTextSpan) => {
+    if (!included.has(span.id)) { included.add(span.id); result.push(span); }
+  };
+  const byText = new Map<string, ExistingTextSpan[]>();
+  for (const span of native) {
+    const key = normalizeExistingTextForMatch(span.text);
+    const matches = byText.get(key);
+    if (matches) matches.push(span);
+    else byText.set(key, [span]);
+  }
+  for (const span of displayed) {
+    // This is only dropdown de-duplication, not source matching for mutation.
+    const samePresentation = (byText.get(normalizeExistingTextForMatch(span.text)) ?? []).filter(candidate =>
+      candidate.transform.every((v, i) => Math.abs(v - span.transform[i]) <= 0.05));
+    if (samePresentation.length) samePresentation.forEach(append);
+    else append(span);
+  }
+  if (displayed.length === 0) native.forEach(append);
+  const selected = native.find(span => span.id === selectedNativeId);
+  if (selected) append(selected);
+  return result;
 }
