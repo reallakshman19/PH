@@ -2,7 +2,7 @@ import type { PDFPageProxy } from 'pdfjs-dist';
 import type { PdfRect,OcrTableBlock } from '../ocr/types';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readNativePageOperators,nativePageImagePaint } from './nativePageOperators';
-import { hasVisibleNativeText } from './nativeTextVisibility';
+import { classifyNativeTextPaint } from './nativeTextVisibility';
 import { readNativeSourceScene } from './nativeSourceScene';
 import { nativeTableRuns } from './nativeTableRuns';
 import { nativeTablesFromScene } from '../ocr/nativeTableFromGeometry';
@@ -18,9 +18,11 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read table text'),
   readNativePageOperators(page,'no-annotations',signal),
  ]);
- if(nativePageImagePaint(operators.fnArray).hasRasterImage||!hasVisibleNativeText(operators))return [];
+ const paint=classifyNativeTextPaint(operators);
+ if(nativePageImagePaint(operators.fnArray).hasRasterImage||paint==='unsupported')return [];
  const words=nativeTableRuns(text.items,page.pageNumber-1);
  if(!words.length)return [];
  const scene=await readNativeSourceScene(page,undefined,undefined,signal,{page,policy:'no-annotations',operators});
- return nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1,selection:projectRectWithAffineTransform(selection,transform)});
+ const tables=nativeTablesFromScene({scene,transform,words,pageIndex:page.pageNumber-1,selection:projectRectWithAffineTransform(selection,transform)});
+ return paint==='clipped'?tables.map(table=>({...table,verificationStatus:'draft' as const})):tables;
 }

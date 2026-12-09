@@ -26,6 +26,7 @@ export interface SelectBoxTextRow {
 
 export interface SelectBoxTableResult {
   sourceId?:string;
+  sourceWarning?:string;
   confidence: number;
   tableData: WriterTableData;
   html: string;

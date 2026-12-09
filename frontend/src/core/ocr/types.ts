@@ -162,6 +162,8 @@ export interface OcrTableRow {
 
 export interface OcrTableCell {
   id: string;
+  /** Measured native run identities; scoped to the immutable page revision. */
+  sourceRunIds?: string[];
   text: string;
   confidence: number;
   bbox: PdfRect;

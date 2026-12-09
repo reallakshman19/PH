@@ -105,6 +105,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
         <div>
           <strong>Select Box Copy</strong>
           <div style={{ color: '#64748b' }}>{summary.message}</div>
+          {result.table?.sourceWarning&&<div role="status">{result.table.sourceWarning}</div>}
         </div>
         <ConfidenceBadge
           confidence={summary.tableConfidence}

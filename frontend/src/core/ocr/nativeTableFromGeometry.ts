@@ -82,17 +82,20 @@ export function ruledTableFromGeometry(input:{
   // Otherwise the existing OCR/review path remains available, not disabled.
   if(input.preferNative&&(!tolerance||result.warnings.length||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
   const confidenceByCell=new Map<string,number>();
+  const sourceRunsByCell=new Map<string,string[]>();
   for(const {cellId,tokenIndex} of result.assignments){
     confidenceByCell.set(cellId,Math.min(confidenceByCell.get(cellId)??1,input.words[tokenIndex].confidence));
+    const ids=sourceRunsByCell.get(cellId)??[];ids.push(input.words[tokenIndex].id);sourceRunsByCell.set(cellId,ids);
   }
   const stableId=(raster?'ocr-straight-rules-table-':'native-table-')+input.pageIndex+':'+[x[0],y[0],x.at(-1)!,y.at(-1)!].map(n=>n.toFixed(3)).join(':');
   const rows=result.table.rows.map((row,r)=>({id:stableId+':r'+r,cells:result.table.columns.flatMap((_,c)=>{
     const id=grid[r][c]!,b=bounds.get(id)!;
     if(b.r0!==r||b.c0!==c)return [];
     return [{id:stableId+':r'+r+':c'+c,text:result.table.cells[id].text,confidence:confidenceByCell.get(id)??1,
+      ...(input.source==='native-pdf'?{sourceRunIds:sourceRunsByCell.get(id)??[]}:{}),
       rowSpan:b.r1-b.r0+1,colSpan:b.c1-b.c0+1,
       bbox:{x:x[c],y:y[r],width:x[b.c1+1]-x[c],height:y[b.r1+1]-y[r]}}];
   })}));
-  return {id:stableId,type:'table',pageIndex:input.pageIndex,rect:region,bbox:region,rows,
+  return {id:stableId,type:'table',pageIndex:input.pageIndex,rect:{x:x[0],y:y[0],width:x.at(-1)!-x[0],height:y.at(-1)!-y[0]},bbox:{x:x[0],y:y[0],width:x.at(-1)!-x[0],height:y.at(-1)!-y[0]},rows,
     wordIds:input.words.map(w=>w.id),source:input.source,verificationStatus:raster?'draft':undefined};
 }

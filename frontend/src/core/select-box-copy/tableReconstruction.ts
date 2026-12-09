@@ -63,17 +63,14 @@ export function reconstructTableFromRows(
   };
 }
 
-export function tableDataToHtml(tableData: WriterTableData): string {
-  const rows = tableData.rows.map((row, rowIndex) => {
-    const tag = tableData.hasHeaderRow && rowIndex === 0 ? 'th' : 'td';
-
-    return `<tr>${row.cells
-       .filter(cell=>!cell.mergedInto)
-      .map(cell=>`<${tag}${cell.rowSpan&&cell.rowSpan>1?' rowspan="'+cell.rowSpan+'"':''}${cell.colSpan&&cell.colSpan>1?' colspan="'+cell.colSpan+'"':''}>${escapeHtml(cell.text)}</${tag}>`)
-      .join('')}</tr>`;
-  });
-
-  return `<table>${rows.join('')}</table>`;
+export function tableDataToHtml(tableData:WriterTableData):string{
+ const header=tableData.hasHeaderRow!==false?'<thead><tr>'+tableData.columns.map(c=>'<th>'+escapeHtml(c.label??c.id)+'</th>').join('')+'</tr></thead>':'';
+ const rows=tableData.rows.map(row=>'<tr>'+row.cells.filter(cell=>!cell.mergedInto).map(cell=>{
+  const rs=cell.rowSpan&&cell.rowSpan>1?' rowspan="'+cell.rowSpan+'"':'';
+  const cs=cell.colSpan&&cell.colSpan>1?' colspan="'+cell.colSpan+'"':'';
+  return '<td'+rs+cs+'>'+escapeHtml(cell.text).replaceAll('\n','<br>')+'</td>';
+ }).join('')+'</tr>').join('');
+ return '<table>'+header+'<tbody>'+rows+'</tbody></table>';
 }
 
 export function tableDataToTsv(tableData: WriterTableData): string {

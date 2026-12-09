@@ -126,7 +126,7 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
         if(sourceCurrent())leave(()=>onOpenInOcrPane(result,profile==='equation'?latex:undefined,capturedSettings.current));
       }}>Review this area in OCR</button>}
       {!busy&&result?.kind==='table'&&<button type="button" className={button} disabled={isInserting} onClick={()=>void insertTable()}>{isInserting?'Inserting…':'Insert Table'}</button>}
-      {!busy&&result?.kind==='table'&&result.table&&result.table.comparisonStatus!=='complete'&&(
+      {!busy&&result?.kind==='table'&&(result.nativeTableDirect||result.table&&result.table.comparisonStatus!=='complete')&&(
         <button type="button" className={button} onClick={()=>void run(true)}>Compare table cells with PaddleOCR</button>
       )}
       {busy&&<button type="button" className={button} onClick={()=>{
@@ -290,7 +290,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
           {!result.table&&!recoveredTable&&!!(result.fallbackWords??result.nativeWords).length&&<p>Available text: {(result.fallbackWords??result.nativeWords).map(word=>word.text).join(' ')}</p>}
           {recoveredTable&&<>
             <p role="status">{result.nativeTable
-              ? 'Grid reconstructed from PDF lines. Check the cells against the selected area.'
+              ? result.nativeTable.verificationStatus==='draft'?'Grid reconstructed from PDF lines; source clipping may affect text visibility. Check cells or compare with OCR.':'Grid reconstructed from PDF lines. Check the cells against the selected area.'
               : 'Printed grid reconstructed with OCR readings. Check numeric values, units and unrecognized cells.'}</p>
             <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
               {recoveredTable.rows.map((row,i)=><tr key={row.id}>

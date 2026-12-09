@@ -1,7 +1,7 @@
 import { readNativeDocumentTables } from '@/core/document-source/nativeDocumentTables';
 import { nativeTableFromScene, ruledTableFromGeometry } from './nativeTableFromGeometry';
 import { readNativeSourceScene } from '@/core/document-source/nativeSourceScene';
-import { hasVisibleNativeText } from '@/core/document-source/nativeTextVisibility';
+import { classifyNativeTextPaint } from '@/core/document-source/nativeTextVisibility';
 import type { SourceScene } from '@/core/cad-geometry/sourceScene';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
@@ -143,9 +143,10 @@ export async function reviewGuidedOcrRegion(input:{
     const transform=extractScaleOneViewportTransform(viewport);
     const hasPageRaster=operators?containsRasterImage(operators.fnArray):true;
     if(operators&&transform&&!hasPageRaster&&!forceRaster&&!input.comparePaddle&&!tablePlan.cellPreprocessing
-      &&(region.imageCleanup===undefined||region.imageCleanup==='none')&&hasVisibleNativeText(operators)
+      &&(region.imageCleanup===undefined||region.imageCleanup==='none')&&classifyNativeTextPaint(operators)!=='unsupported'
       &&nativeWords.length&&nativeWords.every(word=>!/[\uFFFD\uE000-\uF8FF]/u.test(word.text))){
       const tables=await readAvailable('Native table reading incomplete',()=>readNativeDocumentTables(page,bbox,signal));
+      if(tables?.some(t=>t.verificationStatus==='draft'))warnings.push('Native text has source clipping; verify readings against the crop or compare with OCR.');
       if(tables?.length)return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,
         nativeTable:tables[0],nativeTables:tables,nativeTableDirect:true,viewportTransform:transform,processing:receipt('native-table','none')};
     }
