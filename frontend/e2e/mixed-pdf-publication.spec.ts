@@ -33,7 +33,11 @@ async function download(page:Page,click:()=>Promise<void>){
 function decodedControl(doc:PDFDocument){
   const page=doc.getPage(1),contents=page.node.lookup(PDFName.of('Contents'));
   const refs=contents instanceof PDFArray?contents.asArray():[page.node.get(PDFName.of('Contents'))!];
-  return refs.map(ref=>Array.from(decodePDFRawStream(doc.context.lookup(ref,PDFRawStream)).decode()));
+  return refs.map(ref=>{
+    const stream=doc.context.lookup(ref);
+    if(!(stream instanceof PDFRawStream))throw Error('Expected decoded control stream');
+    return Array.from(decodePDFRawStream(stream).decode());
+  });
 }
 async function setWriter(page:Page,text:string,existing=false){
   await tab(page,'Write');

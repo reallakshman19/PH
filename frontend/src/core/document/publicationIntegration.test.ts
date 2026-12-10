@@ -25,7 +25,11 @@ async function fixture(rotation:number) {
 function controlBytes(doc:lib.PDFDocument) {
   const page=doc.getPage(1),contents=page.node.lookup(lib.PDFName.of('Contents'));
   const refs=contents instanceof lib.PDFArray?contents.asArray():[page.node.get(lib.PDFName.of('Contents'))!];
-  return refs.map(ref=>Array.from(lib.decodePDFRawStream(doc.context.lookup(ref,lib.PDFRawStream)).decode()));
+  return refs.map(ref=>{
+    const stream=doc.context.lookup(ref);
+    if(!(stream instanceof lib.PDFRawStream))throw Error('Expected decoded control stream');
+    return Array.from(lib.decodePDFRawStream(stream).decode());
+  });
 }
 function comment(cycle:number):PdfAnnotation {
   return {id:'cycle-'+cycle,type:'comment',pageNumber:1,
