@@ -6,9 +6,11 @@ export function compactNativeTextRuns(runs:readonly NativeOcrTextRun[]):NativeOc
   if(!run.text)continue;
   const size=run.fontSizePt;
   const fontSizePt=typeof size==='number'&&Number.isFinite(size)&&size>=1&&size<=144?size:undefined;
+  const fontFamily=typeof run.fontFamily==='string'&&/^[\p{L}\p{N} ._-]{1,100}$/u.test(run.fontFamily)?run.fontFamily:undefined;
+  const bold=typeof run.bold==='boolean'?run.bold:undefined,italic=typeof run.italic==='boolean'?run.italic:undefined;
   const last=out.at(-1);
-  if(last&&last.fontSizePt===fontSizePt)last.text+=run.text;
-  else out.push({text:run.text,...(fontSizePt!==undefined?{fontSizePt}:{})});
+  if(last&&last.fontSizePt===fontSizePt&&last.fontFamily===fontFamily&&last.bold===bold&&last.italic===italic)last.text+=run.text;
+  else out.push({text:run.text,...(fontSizePt!==undefined?{fontSizePt}:{}),...(fontFamily?{fontFamily}:{}),...(bold!==undefined?{bold}:{}),...(italic!==undefined?{italic}:{})});
  }
  return out;
 }
@@ -32,7 +34,7 @@ export function editNativeTextRuns(original:string,runs:readonly NativeOcrTextRu
  // inherits its preceding run (or the following run at the start of text).
  const replaced=start<original.length-end;
  const adjacent=(replaced?slice(start,start+1)[0]:undefined)??slice(Math.max(0,start-1),start)[0]??slice(start,start+1)[0];
- return compactNativeTextRuns([...slice(0,start),{text:text.slice(start,text.length-end),fontSizePt:adjacent?.fontSizePt},...slice(original.length-end,original.length)]);
+ return compactNativeTextRuns([...slice(0,start),{...adjacent,text:text.slice(start,text.length-end)},...slice(original.length-end,original.length)]);
 }
 export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},plainText:string,heading:boolean):string|undefined{
  const valid=block.nativeTextRuns?.length&&block.nativeTextRuns.map(r=>r.text).join('')===plainText;
@@ -41,7 +43,8 @@ export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},pl
  const bulletItems=block.type==='list'?explicitBulletItems(plainText):undefined;
  if(!heading&&!valid&&!rtl&&!bulletItems)return undefined;
  const runs=compactNativeTextRuns(valid?block.nativeTextRuns!:[{text:plainText,fontSizePt:block.nativeFontSizePt}]);
- const textNode=(r:NativeOcrTextRun)=>({type:'text',version:1,text:r.text,format:0,detail:0,mode:'normal',style:r.fontSizePt===undefined?'':'font-size:'+r.fontSizePt+'pt'});
+ const textNode=(r:NativeOcrTextRun)=>({type:'text',version:1,text:r.text,format:(r.bold?1:0)|(r.italic?2:0),detail:0,mode:'normal',
+  style:[r.fontSizePt===undefined?'':'font-size:'+r.fontSizePt+'pt',r.fontFamily?'font-family:'+r.fontFamily:'',r.bold!==undefined?'font-weight:'+(r.bold?'bold':'normal'):'',r.italic!==undefined?'font-style:'+(r.italic?'italic':'normal'):''].filter(Boolean).join(';')});
  // Preserve measured inline runs inside a native bullet list. Only an
  // explicitly classified, uniformly marked list qualifies.
  if(bulletItems){

@@ -47,8 +47,8 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   const runs:NativeOcrTextRun[]=[];let previous:Positioned|undefined;
   for(const p of group){
    if(previous&&(previous.word.nativeRun.trailingSpace||p.word.nativeRun.leadingSpace||
-      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:' ',fontSizePt:previous.word.nativeRun.height});
-   runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height});previous=p;
+      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:' ',fontSizePt:previous.word.nativeRun.height,...previous.word.nativeRun.typography});
+   runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height,...p.word.nativeRun.typography});previous=p;
   }
   const text=runs.map(r=>r.text).join('');
   const bbox=group.map(p=>p.word.bbox).reduce(union);

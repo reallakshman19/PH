@@ -1,3 +1,4 @@
+import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection } from './ocrCorrectionOwnership';
 import { editNativeTextRuns } from './nativeOcrTextRuns';
 import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 import { editRuns } from '../../../packages/table-pro/src/content.js';
@@ -286,16 +287,25 @@ export function applyOcrCorrectionsToDocument(
   document: OcrDocumentResult,
   corrections: OcrCorrection[],
 ): OcrDocumentResult {
-  const correctionsByTarget = createCorrectionLookup(corrections.filter(c=>c.documentFingerprint===document.documentFingerprint));
+  const relevant=corrections.filter(c=>c.documentFingerprint===document.documentFingerprint);
+  const correctionsByTarget = createCorrectionLookup(relevant);
+  const correctedPageIndexes=new Set(relevant.map(c=>c.pageIndex));
   const applied = new Map<string,OcrCorrection>();
 
   const pages = document.pages.map((page, arrayIndex) => {
     const pageIndex = resolveOcrSourcePageIndex(page,arrayIndex);
+    // Unaffected pages are immutable input evidence. Keep their word/line
+    // and valid table collections rather than allocating duplicate maps and
+    // cell wrappers merely to discover there are no relevant corrections.
+    if(!correctedPageIndexes.has(pageIndex)){
+      const needsLegacyTableNormalization=page.blocks.some(block=>block.type==='table'&&(!block.rows||block.rows.some(row=>!row.cells)));
+      if(!needsLegacyTableNormalization)return {...page,words:page.words??[],lines:page.lines??[],diagnostics:page.diagnostics??[]};
+    }
     const pageApplied=new Map<string,OcrCorrection>();
     const stale:OcrDiagnostic[]=[];
     const matching=(targetId:string,type:OcrCorrectionTargetType,text:string)=>{
       const c=getMatchingTargetCorrection(correctionsByTarget,document.documentFingerprint,pageIndex,targetId,type,page.pageId);
-      if(c&&c.originalText!==text&&c.correctedText!==text){stale.push({level:'warning',code:'INVALID_OCR_RESULT',pageIndex,targetId,correctionId:c.id,message:'Saved correction no longer matches the source reading; original reading retained for review.'});return undefined;}
+      if(c&&!readingMatchesCorrection(c,text)){stale.push({level:'warning',code:'INVALID_OCR_RESULT',pageIndex,targetId,correctionId:c.id,message:'Saved correction no longer matches the source reading; original reading retained for review.'});return undefined;}
       if(c){pageApplied.set(c.id,c);applied.set(c.id,c);}return c;
     };
     const rawWords = page.words ?? [];
@@ -508,19 +518,6 @@ export function applyOcrCorrectionsToDocument(
   };
 }
 
-function getMatchingTargetCorrection(
-  correctionsByTarget: Map<string, OcrCorrection>,
-  documentFingerprint: string,
-  pageIndex: number,
-  targetId: string,
-  expectedTargetType: OcrCorrectionTargetType,
-  pageId?:PageId,
-): OcrCorrection | undefined {
-  const key={documentFingerprint,pageIndex,targetId,targetType:expectedTargetType};
-  return (pageId?correctionsByTarget.get(targetKey({...key,pageId})):undefined)
-    ??correctionsByTarget.get(targetKey(key));
-}
-
 function normalizeInlineWs(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
@@ -530,27 +527,6 @@ function replaceTokenOnce(haystack: string, needle: string, replacement: string)
   const idx = haystack.indexOf(needle);
   if (idx === -1) return haystack;
   return `${haystack.slice(0, idx)}${replacement}${haystack.slice(idx + needle.length)}`;
-}
-
-function createCorrectionLookup(
-  corrections: OcrCorrection[],
-): Map<string, OcrCorrection> {
-  return new Map(
-    corrections.map((correction) => [
-      targetKey(correction),
-      correction,
-    ]),
-  );
-}
-
-function targetKey(input: {
-  documentFingerprint: string;
-  pageIndex: number;
-  targetId: string;
-  targetType: OcrCorrectionTargetType;
-  pageId?:PageId;
-}): string {
-  return JSON.stringify([input.documentFingerprint,input.pageIndex,input.targetId,input.targetType,input.pageId??null]);
 }
 
 function isSameCorrectionTarget(

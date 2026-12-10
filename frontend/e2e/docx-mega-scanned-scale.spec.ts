@@ -3,6 +3,7 @@ import {PDFDocument} from 'pdf-lib';
 import JSZip from 'jszip';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
+import {chromiumMemoryEvidence} from './fixtures/chromiumMemoryEvidence';
 import {stubNativeFilePickers} from './fixtures/stubNativeFilePickers';
 
 /** Real generated raster PDFs. Deliberately no native text, model fixtures,
@@ -12,7 +13,7 @@ const dense=process.env.DOCX_SCAN_DENSE==='1';
 const sourceRows=(i:number)=>Array.from({length:12},(_,r)=>['TAG '+(100000+i*12+r),'LOAD '+(120+r),'TEMP '+(200+r),'kPa']);
 const sourceText=(i:number)=>sourceRows(i).map(r=>r.join(' ')).join(' ');
 const words=(text:string)=>text.trim().split(/\s+/u).filter(Boolean).sort();
-for(const count of dense?[10,158,500]:[158,500])test((dense?'dense ':'')+'scanned engineering document '+count+' pages',async({page},info)=>{
+for(const count of dense?[10,158,500]:[158,500])test((dense?'dense ':'')+'scanned engineering document '+count+' pages',async({page,browser},info)=>{
  test.setTimeout(25*60_000);
  await stubNativeFilePickers(page);await page.goto('./');
  const pdf=await PDFDocument.create();
@@ -44,9 +45,12 @@ for(const count of dense?[10,158,500]:[158,500])test((dense?'dense ':'')+'scanne
  await page.getByRole('button',{name:'OCR',exact:true}).click();
  const cdp=await page.context().newCDPSession(page),samples:{elapsedMs:number;usedSize:number;totalSize:number}[]=[];
  const start=Date.now();let sampling=false;
+ const processMemory=await chromiumMemoryEvidence(browser,start).catch(()=>undefined);
+ await processMemory?.sample();
  const sample=async()=>{if(sampling)return;sampling=true;try{const heap=await cdp.send('Runtime.getHeapUsage');samples.push({elapsedMs:Date.now()-start,usedSize:heap.usedSize,totalSize:heap.totalSize});}finally{sampling=false;}};
  await sample();
  const timer=setInterval(()=>{void sample().catch(()=>undefined);},5000);
+ const processTimer=setInterval(()=>{void processMemory?.sample();},15000);
  try{
   await page.getByTestId('run-ocr-button').click();
   await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.',{timeout:20*60_000});
@@ -60,10 +64,12 @@ for(const count of dense?[10,158,500]:[158,500])test((dense?'dense ':'')+'scanne
   const archive=await JSZip.loadAsync(await readFile(await project.path()));
   const raw=await archive.file('ocr/result.json')!.async('string'),result=JSON.parse(raw);
   await writeFile(info.outputPath('ocr-result.json'),raw);
-  await sample();
-  const measurement={pages:count,dense,expectedEngineeringRows:dense?count*12:count,recognitionMs,publicationMs,totalMs:Date.now()-start,sourceBytes:bytes.length,docxBytes:docx.length,rendererHeapSamples:samples,peakSampledRendererHeap:Math.max(...samples.map(s=>s.usedSize))};
+  await sample();await processMemory?.sample();
+  const processSamples=processMemory?.samples??[];
+  const peak=(key:'aggregatePssBytes'|'aggregateRssBytes')=>{const values=processSamples.flatMap(s=>s[key]===undefined?[]:[s[key]!]);return values.length?Math.max(...values):undefined;};
+  const measurement={pages:count,dense,expectedEngineeringRows:dense?count*12:count,recognitionMs,publicationMs,totalMs:Date.now()-start,sourceBytes:bytes.length,docxBytes:docx.length,rendererHeapSamples:samples,peakSampledRendererHeap:Math.max(...samples.map(s=>s.usedSize)),processSamples,peakChromiumPssBytes:peak('aggregatePssBytes'),peakChromiumRssBytes:peak('aggregateRssBytes'),peakWorkerTargets:processSamples.length?Math.max(...processSamples.map(s=>s.workerTargets)):undefined};
   await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2));
-  process.stdout.write('DOCX_SCANNED_SCALE '+JSON.stringify({...measurement,rendererHeapSamples:samples.length})+'\n');
+  process.stdout.write('DOCX_SCANNED_SCALE '+JSON.stringify({...measurement,rendererHeapSamples:samples.length,processSamples:processSamples.length})+'\n');
   expect(result.pages).toHaveLength(count);
   const byPage=new Map<number,{words:{text:string;source?:string}[]}>(result.pages.map((p:{pageIndex:number;words:{text:string;source?:string}[]})=>[p.pageIndex,p]));
   for(const [i,marker] of markers.entries()){
@@ -82,5 +88,5 @@ for(const count of dense?[10,158,500]:[158,500])test((dense?'dense ':'')+'scanne
    }
   }else expect(xml.match(/LOAD \d{4}/g)).toEqual(markers);
   expect(xml.match(/<w:br\s+w:type="page"\s*\/>/g)).toHaveLength(count-1);
- }finally{clearInterval(timer);await cdp.detach().catch(()=>undefined);}
+ }finally{clearInterval(timer);clearInterval(processTimer);await processMemory?.close();await cdp.detach().catch(()=>undefined);}
 });

@@ -128,7 +128,7 @@ export interface OcrLine {
   rect?: PdfRect;
 }
 
-export interface NativeOcrTextRun {text:string; fontSizePt?:number}
+export interface NativeOcrTextRun {text:string; fontSizePt?:number; fontFamily?:string; bold?:boolean; italic?:boolean}
 
 export interface OcrBaseBlock {
   id: string;

@@ -291,6 +291,7 @@ function cloneBytes(
 
 export interface PdfNativeTextItem {
   str?: string;
+  fontName?: string;
   transform?: number[];
   width?: number;
   height?: number;

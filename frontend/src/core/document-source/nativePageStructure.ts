@@ -3,6 +3,7 @@ import type { OcrPageResult,OcrTableBlock,OcrWord,PdfRect } from '../ocr/types';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readCachedNativePageStructure,retainNativePageStructure } from './nativePageStructureCache';
 import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumentTables';
+import { readNativeFontTypography } from './nativeStandard14Typography';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
 import { recoverCaptionedBorderlessTables } from './nativeCaptionedBorderlessTables';
@@ -32,7 +33,12 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  signal.throwIfAborted();
  const owned=new Map<string,string>();
  for(const table of tables)for(const id of table.wordIds??[])owned.set(id,table.id);
- const sourceRuns=nativeTableRuns(content.items,pageIndex);
+ const fontEvidence=new Map<string,ReturnType<typeof readNativeFontTypography>>();
+ const sourceRuns=nativeTableRuns(content.items,pageIndex,name=>{
+  if(!name)return undefined;
+  if(!fontEvidence.has(name))fontEvidence.set(name,readNativeFontTypography(page,name));
+  return fontEvidence.get(name);
+ });
  const tableWords:OcrWord[]=sourceRuns.filter(w=>owned.has(w.id)).map(w=>({
   id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf',blockId:owned.get(w.id),
  }));
