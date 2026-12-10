@@ -17,3 +17,9 @@ export function workspacePageSize(page: PageNode | null | undefined, scale: numb
   const rotated = page.rotation === 90 || page.rotation === 270;
   return { width: (rotated ? page.height : page.width) * scale, height: (rotated ? page.width : page.height) * scale };
 }
+
+/** Page 1 is a cover; subsequent pages are paired 2–3, 4–5, etc. */
+export function sameWorkspaceSpread(a: number, b: number): boolean {
+  return Number.isSafeInteger(a) && Number.isSafeInteger(b) && a > 0 && b > 0
+    && Math.floor(a / 2) === Math.floor(b / 2);
+}

@@ -1609,7 +1609,7 @@ export const DocumentWorkspace: React.FC = () => {
         /> : <div aria-hidden="true" data-revision-layout-placeholder={pageNumber}
           className="relative bg-white dark:bg-slate-900 shadow-md mb-8"
           style={workspacePageSize(pageNode, viewState.zoom / 100)}>
-            <PageThumbnailPlaceholder pageNumber={pageNumber} documentKey={loadedPdf?.documentKey}
+            <PageThumbnailPlaceholder pageNumber={pageNumber} documentKey={documentKey}
               {...workspacePageSize(pageNode, viewState.zoom / 100)} isRapidScrolling={false} />
           </div>}
       </div>
@@ -3725,7 +3725,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       style={{ width: layoutSize?.width ?? renderSize?.width ?? size.width, minHeight: layoutSize?.height ?? renderSize?.height ?? size.height }}
       onClick={onActivate}
     >
-      <canvas ref={canvasRef} className="block" />
+      <canvas ref={canvasRef} className="block" style={layoutSize ? {width:layoutSize.width,height:layoutSize.height} : undefined} />
       {viewportReady && guidedSelecting && onGuidedCrop && viewportBasis?.widthPt && viewportBasis.heightPt &&
         <GuidedCropOverlay pageNumber={pageNumber} width={viewportBasis.widthPt} height={viewportBasis.heightPt} onCrop={onGuidedCrop}/>}
       {guidedReviewing && <div aria-hidden="true" className="absolute inset-0 z-[109]"

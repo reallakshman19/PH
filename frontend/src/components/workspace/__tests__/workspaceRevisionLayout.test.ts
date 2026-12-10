@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PageNode } from '@/core/pages/types';
-import { sameWorkspacePageLayout, workspacePageSize } from '../workspaceRevisionLayout';
+import { sameWorkspacePageLayout, workspacePageSize, sameWorkspaceSpread } from '../workspaceRevisionLayout';
 const page=(id:string,width=612,height=792,rotation:PageNode['rotation']=0):PageNode=>({pageId:id,documentKey:'doc',originalPageNumber:1,currentIndex:0,width,height,rotation});
 const graph=(...pages:PageNode[])=>({pages});
 describe('same-layout PDF revision continuity',()=>{
@@ -21,5 +21,19 @@ describe('same-layout PDF revision continuity',()=>{
   it('does not invent geometry for missing or nonfinite dimensions',()=>{
     expect(workspacePageSize(null,1)).toBeUndefined();expect(workspacePageSize(page('A',NaN),1)).toBeUndefined();expect(workspacePageSize(page('A'),0)).toBeUndefined();
     expect(sameWorkspacePageLayout(null,graph(page('A')))).toBe(false);expect(sameWorkspacePageLayout(graph(),graph())).toBe(false);
+  });
+});
+
+describe('two-page spread continuity',()=>{
+  it('treats both physical pages of the same spread as one scroll surface',()=>{
+    for(let first=2;first<=100;first+=2){
+      expect(sameWorkspaceSpread(first,first+1)).toBe(true);
+      expect(sameWorkspaceSpread(first+1,first)).toBe(true);
+      expect(sameWorkspaceSpread(first-1,first)).toBe(false);
+    }
+  });
+  it('does not retain cover, invalid or distinct spread positions',()=>{
+    expect(sameWorkspaceSpread(1,1)).toBe(true);
+    for(const [a,b] of [[1,2],[2,4],[0,1],[-1,-1],[1.5,1.5],[NaN,NaN]])expect(sameWorkspaceSpread(a,b)).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import type { PageGraph, PageNode } from '@/core/pages/types';
 import { useScrollVelocityStore } from '@/core/renderer/scrollVelocityStore';
 import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
 import type { ViewState } from '@/core/session/types';
-import { sameWorkspacePageLayout } from './workspaceRevisionLayout';
+import { sameWorkspacePageLayout, sameWorkspaceSpread } from './workspaceRevisionLayout';
 import { retainedViewportOffsets, clampViewportOffset } from './workspaceViewportAnchor';
 
 interface Viewport {
@@ -70,7 +70,15 @@ export function useWorkspaceViewport({
       && previous.generation === generation && previous.mode === viewMode;
     const samePage = previous?.page?.pageId === page?.pageId
       && (page !== undefined || previous?.pageNumber === currentPage);
-    if (sameViewport && samePage && previous.pageNumber === currentPage) {
+    const sameSpread = viewMode === 'two-page' && stableLayout && previous
+      && sameWorkspaceSpread(previous.pageNumber, currentPage);
+    if (sameViewport && ((samePage && previous.pageNumber === currentPage) || sameSpread)) {
+      // Activating the other page of the visible spread is selection, not navigation.
+      if (sameSpread) {
+        previous.pageNumber = currentPage;
+        previous.offset = root.scrollTop;
+        previous.horizontalOffset = root.scrollLeft;
+      }
       previous.documentKey = documentKey;
       previous.doc = pdf;
       previous.layout = pageGraph;

@@ -47,6 +47,7 @@ export function usePageRenderer({
     doc: PDFDocumentProxy;
     documentKey: string | null | undefined;
     pageNumber: number;
+    scale: number;
   } | null>(null);
 
   useLayoutEffect(() => {
@@ -108,7 +109,7 @@ export function usePageRenderer({
                 await token.completed;
                 if (!signal.aborted) {
                   CanvasDisposalManager.updateCanvas(canvasId);
-                  setPaintedIdentity({ doc, documentKey, pageNumber });
+                  setPaintedIdentity({ doc, documentKey, pageNumber, scale });
                 }
               } finally {
                 if (tokenRef.current === token) tokenRef.current = null;
@@ -176,7 +177,8 @@ export function usePageRenderer({
   const hasPaintedCurrentPage =
     paintedIdentity?.doc === doc
     && paintedIdentity.documentKey === documentKey
-    && paintedIdentity.pageNumber === pageNumber;
+    && paintedIdentity.pageNumber === pageNumber
+    && paintedIdentity.scale === scale;
 
   const isPlaceholderActive = !hasPaintedCurrentPage;
 

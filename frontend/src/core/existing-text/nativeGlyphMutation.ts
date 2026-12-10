@@ -21,7 +21,7 @@ export type GlyphMutation =
   | { kind: 'replace'; replacement: readonly GlyphPiece[] };
 const finite = (values: readonly number[]) => values.every(Number.isFinite);
 function validState(s: GlyphTextState) {
-  return (s.codeBytes === 1 || s.codeBytes === 2) && /^\/[^\s()<>\[\]{}\/%]+$/.test(s.fontToken) &&
+  return (s.codeBytes === 1 || s.codeBytes === 2) && /^\/[^\s()<>[\]{}/%]+$/.test(s.fontToken) &&
     finite([s.fontSize,s.horizontalScale,s.charSpacing,s.wordSpacing,s.rise]) && s.fontSize > 0 && s.horizontalScale > 0;
 }
 function validGlyph(p: GlyphPiece, s: GlyphTextState) {
