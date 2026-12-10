@@ -1,3 +1,4 @@
+import { associateDocxFigureCaptions } from './ocrDocxFigureCaptions';
 import { resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
 import type { OcrDocumentResult,OcrAnyBlock } from '../types';
 import type { PageGraph } from '../../pages/types';
@@ -75,16 +76,19 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
    }
    if(markers.length){
     const blocks=sortOcrBlocksInReadingOrder([...page.blocks,...markers],{viewportTransform:page.viewportTransform,geometryProvenance:page.geometryProvenance});
-    pages[index]={...page,blocks,structureReadingOrder:true};
-    for(const [order,block] of blocks.entries()){
-     const image=byMarker.get(block.id);
-     if(image)images.push({...image,docxOrder:order});
+    const captions=associateDocxFigureCaptions(page,blocks,new Set(byMarker.keys()));
+    const consumed=new Set([...captions.values()].map(c=>c.id));
+    const retained=blocks.filter(block=>!consumed.has(block.id));
+    pages[index]={...page,blocks:retained,structureReadingOrder:true};
+    for(const [order,block] of retained.entries()){
+     const image=byMarker.get(block.id),caption=captions.get(block.id);
+     if(image)images.push({...image,docxOrder:order,...(caption?.text?{imageCaption:caption.text}:{})});
     }
    }
   }
  }catch(cause){
   throwIfAborted(options.signal,'export source image crops');warnings.push('Source image extraction incomplete: '+String(cause));
  }finally{await document?.destroy?.().catch(()=>undefined);}
- if(images.length)warnings.push('Included '+images.length+' rendered source image placement(s). OCR text remains editable; graphical crops may include nearby overlaid text. Original PDF image objects and semantic captions are not reconstructed.');
+ if(images.length)warnings.push('Included '+images.length+' rendered source image placement(s). OCR text remains editable; graphical crops may include nearby overlaid text. Original PDF image objects are not reconstructed; only unambiguous, explicitly classified figure captions are attached.');
  return {result:{...result,pages},images,assets:[...assets.values()],warnings};
 }

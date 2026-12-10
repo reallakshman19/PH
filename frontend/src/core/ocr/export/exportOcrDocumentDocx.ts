@@ -38,7 +38,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
    const message='Page '+entry.pageNumber+': text without source coordinates (review placement).';
    warnings.push(message);
    elements.push({id:'source-unlocated-'+entry.sourcePageIndex,documentFingerprint:result.documentFingerprint,pageIndex:index,
-    type:'richTextBox',rect:{x:0,y:0,width:1,height:1},plainText:message+'\\n'+unlocated.join('\\n'),style:{zIndex:0},createdAt:timestamp,updatedAt:timestamp,locked:false,hidden:false});
+    type:'richTextBox',rect:{x:0,y:0,width:1,height:1},plainText:message+'\n'+unlocated.join('\n'),style:{zIndex:0},createdAt:timestamp,updatedAt:timestamp,locked:false,hidden:false});
   }
   const marker=formatCoverageMarker(entry);
   if(!marker||entry.outcome?.status==='blank'||entry.page?.isBlankPage)continue;

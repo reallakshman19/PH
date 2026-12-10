@@ -24,7 +24,7 @@ export function OcrDocxDownloadButton({result,title,disabled,partial,onStatus,so
    if(controller.signal.aborted)return;
    if(!output.bytes.length){onStatus('Word export produced no file. '+output.diagnostics.map(d=>d.message).join(' '));return;}
    downloadBlob(new Blob([output.bytes.slice()],{type:output.mimeType}),name+(partial||output.fatal?'-partial':'')+'.docx');
-   onStatus((output.fatal?'Downloaded partial Word document (':'Downloaded Word document (')'+output.sourcePageCount+' source pages). '+[...output.warnings,...output.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' '));
+   onStatus((output.fatal?'Downloaded partial Word document (':'Downloaded Word document (')+output.sourcePageCount+' source pages). '+[...output.warnings,...output.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' '));
   }catch(error){if(!controller.signal.aborted)onStatus('Word export failed: '+String(error));}
   finally{if(active.current===controller){active.current=null;setBusy(false);}}
  };

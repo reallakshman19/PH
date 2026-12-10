@@ -1,3 +1,4 @@
+import {associateDocxFigureCaptions} from '../export/ocrDocxFigureCaptions';
 import {describe,it,expect} from 'vitest';
 import JSZip from 'jszip';
 import {exportOcrDocumentDocx} from '../export/exportOcrDocumentDocx';
@@ -49,6 +50,16 @@ describe('DOCX integrated publication packages',()=>{
   const out=await exportOcrDocumentDocx(doc([p]));const content=await xml(out.bytes);
   expect(content.match(/<m:oMath[ >]/g)).toHaveLength(1);expect(content).toContain('F = m × a');expect(content).toContain('x^2');
   expect(out.warnings.join(' ')).toContain('retained as editable source text');
+ });
+ it('retains figure caption ownership only with measured adjacent source evidence',()=>{
+  const p={...page(0,'unused'),viewportTransform:[1,0,0,-1,0,792] as const};
+  const figure={id:'figure',type:'figure' as const,rect:{x:20,y:100,width:200,height:80}};
+  const caption={id:'caption',type:'caption' as const,text:'Figure 1. Source view',rect:{x:30,y:85,width:100,height:10}};
+  expect(associateDocxFigureCaptions(p,[figure,caption],new Set(['figure'])).get('figure')).toEqual(caption);
+  const competing={...figure,id:'second',rect:{x:30,y:100,width:100,height:80}};
+  expect(associateDocxFigureCaptions(p,[competing,figure,caption],new Set(['figure','second'])).size).toBe(0);
+  expect(associateDocxFigureCaptions(p,[figure,{...caption,text:'Table 1. Source data'}],new Set(['figure'])).size).toBe(0);
+  expect(associateDocxFigureCaptions(p,[figure,{...caption,rect:{...caption.rect,y:30}}],new Set(['figure'])).size).toBe(0);
  });
  it('G2 cancels a document before publication and permits a new independent export',async()=>{
   const controller=new AbortController(),source=doc([page(0,'First'),page(1,'Second')]);
