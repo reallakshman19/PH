@@ -7,13 +7,16 @@
 | PR | [258](https://github.com/reallakshman19/PH/pull/258) draft OPEN |
 | Branch | feat/shared-document-layout-intelligence |
 | Base | 3898f162ed672b738d8d99855c3e693608f0ee1a |
-| Production head before report/test commit | 971ea23e46940c16140bc489350e7b3eb54e94ac |
-| Current stage | 3 — L02–L04 integrated implementation and validation |
+| Production head before report/test commit | d6a35028f6aa6e60480d032e98aef8d81275e3ad |
+| Current stage | 4 — private benchmark replay and demonstrated defect correction |
 | Last completed | Stage 2 source RCA and paired-row implementation |
-| Engineering status | IMPLEMENTED in candidate; independent rendered validation pending |
-| Exact next action | Inspect exact-head CI and run owner benchmark against candidate, fix actual failures; no merge. |
+| Engineering status | Prior candidate partly VALIDATED; newly corrected candidate IMPLEMENTED, execution pending |
+| Exact next action | Execute corrected-head CI and replay private 16-page PDF through compiled build; no merge. |
 ### Handover in 60 seconds
 L01 compile failure in old candidate traced to undefined pageIndex in pairedRowStructure and corrected. The prior numeric-caption path is retained for numeric matrices. L02 adds negative raster evidence reconciliation and unique image placement owners. DOCX image-text consumption is explicitly configurable and disabled by default; original OCR remains editable. L03 propagates measured native cell fills, borders, font/size and geometric alignment through existing table import. L04 reuses existing writer and DOCX renderer for page geometry, repeated header/footer fields, measured block indents/gaps and fixed-width native tables. Full Word visual parity is not implied: flow and font substitution still matter. Owner page 4 contained stored but effectively clipped text in independent renderers; never automatically expose intentionally hidden content. Highest risks are actual PDF.js run segmentation and false geometry association; execute prior five falsifiers, new actual-PDF tests and compiled browser clipping test. Restricted owner document not committed.
+### Stage 4 actual benchmark evidence — 2026-12-10
+Prior compiled artifact 38513d5a3c7a3663c0ade8007219812bd490ab4a (GitHub artifact 16441180314) executed all 16 owner pages locally using exact bundled PDF.js/native reconstruction with real Skia canvas. Managed Chromium policy denied localhost, so this was computational replay, not UI proof. Page 4: 16 uniform-region stored runs omitted, visible heading/footer retained; 2 image footprints measured on cover; 8 reconstructed source tables. Independent source table extraction confirms all 27 page-9 signed values retain row/column association. Exact bundled DOCX exporter produced two native-only outputs; Node image crop backend unavailable (@napi-rs/canvas), therefore images missing from these comparison outputs. LibreOffice rendered auto-flow 19 A4 pages and layout 20 Letter pages; 15 source pages gained native header/footer fields. Cover form and isolated delimiter legend were not recovered. Do not claim actual fidelity closure.
+Stage 4 changes: full-width physical rule cuts isolate image-free form bands; master-cell perimeter evidence supports sparse inner rules in merged forms; aligned explicit delimiter lanes preserve key/value ownership; measured paragraph lane and line pitch remove tight ink-envelope wrapping; source table paragraphs remove extra Word spacing and bound padding from measured row height. Five new executable falsifiers added. No restricted source bytes or exact source content committed.
 ## 1. Mission and Engineering Intent
 Preserve source relationships, geometry, editable values and source appearance across OCR, native tables, Writer and Word without replacing the existing OCR, Table Pro or serializer. No keyword-specific glossary path, no artificial product gates. Negative uniform paint is not positive glyph recognition. Source clipping may be intentional; the original PDF is not altered. Preserve default editable text unless the owner selects image-only text in layout mode.
 ## 2. Mission Status
@@ -26,8 +29,8 @@ Preserve source relationships, geometry, editable values and source appearance a
 | L03 source table appearance | P0 | IMPLEMENTED | 3 | nativeTableAppearance; table import and writer cell style |
 | L04 layout-aware Word | P0 | IMPLEMENTED | 3 | sourceDocxPageSetup; runningFurniture; sourceBlockLayout; existing serializer |
 | New critical/general falsifier tests | P0 | IMPLEMENTED | 3 | actual PDF/OOXML tests, browser clipping journey, prior paired-row tests |
-| Exact-head CI and owner benchmark | P0 | NOT_STARTED | 3 | candidate needs execution, no claim of pass |
-| Full complex form and rendered fidelity closure | P0 | INVESTIGATING | 4 | owner benchmark and independently rendered comparison pending |
+| Prior exact-head CI and owner benchmark | P0 | VALIDATED (partial) | 4 | 4/6 workflows completed successfully; actual 16-page computational replay; pagination and image-crop deficits |
+| Mixed-form bands, isolated delimiters and layout flow | P0 | IMPLEMENTED | 4 | corrected against observed owner replay; fresh CI pending |
 ## 3. Engineering Item Register
 | ID | Type | Priority | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
@@ -40,7 +43,11 @@ Preserve source relationships, geometry, editable values and source appearance a
 | ISS-007 | defect | P0 | IMPLEMENTED | Previous undefined pageIndex compile failure | Yes |
 | RISK-001 | risk | P0 | INVESTIGATING | False association of independent prose columns | Yes |
 | RISK-002 | risk | P0 | INVESTIGATING | Nonuniform render is not proof of glyph identity; clipped source may be intentional | Yes |
-| RISK-003 | risk | P0 | INVESTIGATING | Complex forms and independent Word layout/repagination | Yes |
+| RISK-003 | risk | P0 | INVESTIGATING | Complex forms and independent Word layout/repagination; actual 20 pages vs 16 | Yes |
+| ISS-008 | defect | P0 | IMPLEMENTED | Whole ruled form dropped for unrelated image band | Yes |
+| ISS-009 | defect | P0 | IMPLEMENTED | Standalone separator lane splits key/value relationships | Yes |
+| ISS-010 | defect | P0 | IMPLEMENTED | Tight ink widths and generic cell paragraph spacing expand source layout | Yes |
+| RISK-004 | risk | P1 | INVESTIGATING | Exact browser owner replay unavailable under managed local Chromium policy; Node image crop backend missing | Yes |
 | DEC-001 | decision | P0 | ACCEPTED | Reuse shared native query, OCR, Table Pro and Writer | Yes |
 | DEC-002 | decision | P0 | ACCEPTED | Image-owned OCR remains editable unless explicit option selected | Yes |
 ## 4. Next three production batches

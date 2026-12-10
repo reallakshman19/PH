@@ -19,7 +19,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   if(block.type==='paragraph'||block.type==='heading'){
    const width=Math.max(1,Math.min(usable-left,r.laneRight===undefined?usable-left:Math.max(r.width,r.laneRight-r.x)));
    const linePoints=r.linePitch??block.typography?.linePoints;
-   return {...block,typography:{firstLine:undefined,line:undefined,linePoints:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:Math.max(0,usable-left-width),before:gap,after:0,linePoints}};
+   return {...block,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:Math.max(0,usable-left-width),before:gap,after:0,linePoints}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
