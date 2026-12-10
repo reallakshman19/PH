@@ -124,8 +124,10 @@ for (const width of [1080,1440]) {
       };
       // Observe both axes and the physical page slot for the entire edit.
       // Setup gestures and browser scroll-into-view are outside measurement.
-      const measure=async(button:ReturnType<typeof page.getByRole>, verify:()=>Promise<void>)=>{
+      const measure=async(button:ReturnType<typeof page.getByRole>, count:number, verify?:()=>Promise<void>)=>{
         await button.scrollIntoViewIfNeeded();
+        const priorRevision=await toggle.getAttribute('data-revision-id');
+        expect(priorRevision).toBeTruthy();
         const trace=await viewport.evaluateHandle(host=>{
           const slot=host.querySelector('[data-workspace-page-slot="2"]');
           if(!slot)throw Error('Page slot missing');
@@ -144,7 +146,8 @@ for (const width of [1080,1440]) {
         });
         try{
           await button.click();
-          await verify();
+          await expect(toggle).not.toHaveAttribute('data-revision-id',priorRevision!);
+          await expect(toggle).toHaveText('Page fills ('+count+')');
           await expect(surface.locator('canvas')).toBeVisible();
           const result=await trace.evaluate(s=>{
             s.running=false;cancelAnimationFrame(s.raf);
@@ -159,11 +162,12 @@ for (const width of [1080,1440]) {
           await trace.evaluate(s=>{s.running=false;cancelAnimationFrame(s.raf);}).catch(()=>undefined);
           await trace.dispose();
         }
+        await verify?.();
       };
       await expect(toggle).toHaveText('Page fills (2)');
       await select();
       await surface.getByLabel('Fill color').fill('#00ff00');
-      await measure(surface.getByRole('button',{name:'Apply color',exact:true}),async()=>{
+      await measure(surface.getByRole('button',{name:'Apply color',exact:true}),2,async()=>{
         await expect(toggle).toHaveText('Page fills (2)');
         if(await toggle.getAttribute('aria-pressed')!=='true')await toggle.click();
         await expect(hits.first()).toHaveAttribute('data-fill-color','#00ff00');
@@ -172,15 +176,13 @@ for (const width of [1080,1440]) {
       const originalLeft=await hits.first().evaluate(el=>parseFloat((el as HTMLElement).style.left));
       await surface.getByLabel('Move X in PDF points').fill('12');
       await surface.getByLabel('Move Y in PDF points').fill('0');
-      await measure(surface.getByRole('button',{name:'Move',exact:true}),async()=>{
+      await measure(surface.getByRole('button',{name:'Move',exact:true}),2,async()=>{
         await expect(toggle).toHaveText('Page fills (2)');
         if(await toggle.getAttribute('aria-pressed')!=='true')await toggle.click();
         await expect.poll(()=>hits.first().evaluate(el=>parseFloat((el as HTMLElement).style.left))).toBeGreaterThan(originalLeft+1);
       });
       await select();
-      await measure(surface.getByRole('button',{name:'Remove fill',exact:true}),async()=>{
-        await expect(toggle).toHaveText('Page fills (1)');
-      });
+      await measure(surface.getByRole('button',{name:'Remove fill',exact:true}),1);
       await page.getByTitle('Undo',{exact:true}).click();
       await expect(toggle).toHaveText('Page fills (2)');
       await page.getByTitle('Redo',{exact:true}).click();

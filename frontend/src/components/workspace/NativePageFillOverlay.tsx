@@ -95,7 +95,7 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
   return <>
     <div className="absolute right-1 top-1 z-[45] flex flex-col items-end gap-1"
       onPointerDown={stop} onMouseDown={stop} onClick={stop} onDoubleClick={stop}>
-      <button type="button" data-testid="native-page-fills-toggle" aria-pressed={mode}
+      <button type="button" data-testid="native-page-fills-toggle" data-revision-id={revisionId} aria-pressed={mode}
         className="rounded border bg-white px-2 py-1 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white"
         onClick={() => { setMode(!mode); setSelected(null); onSelect(); }}>
         Page fills ({hits.length})
