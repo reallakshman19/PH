@@ -181,7 +181,8 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
             fontSize: 11,
             padding: '4px 10px 4px 8px',
             borderRadius: 6,
-            pointerEvents: 'auto',
+            // Informational chrome must not intercept table/canvas selection.
+            pointerEvents: 'none',
             userSelect: 'none',
             boxShadow: '0 1px 4px rgba(0,0,0,0.25)',
           }}
@@ -197,6 +198,7 @@ export const WriterOverlayLayer: React.FC<WriterOverlayLayerProps> = ({
               background: 'none',
               border: 'none',
               color: '#94a3b8',
+              pointerEvents: 'auto',
               cursor: 'pointer',
               padding: '0 0 0 4px',
               fontSize: 13,

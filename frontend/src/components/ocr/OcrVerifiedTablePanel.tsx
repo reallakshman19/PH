@@ -199,7 +199,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
   };
 
   return (
-    <section className="space-y-2 rounded border border-slate-200 p-3 text-xs dark:border-slate-800" aria-label="Verified table">
+    <section className="document-review-surface space-y-2 rounded border border-slate-200 p-3 text-xs dark:border-slate-800" aria-label="Verified table">
       <h4 className="font-semibold">Verified table</h4>
       <p>Grid: original pixels. Cells: {plan.cellPreprocessing?.mode
         ? OCR_AREA_CLEANUP_LABELS[plan.cellPreprocessing.mode] : 'standard verification cleanup'}.</p>
@@ -275,7 +275,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
                 <p>Correct the selected source crop in original raster pixels. Output grid dimensions and prior readings remain unchanged.</p>
                 <div className="grid grid-cols-2 gap-1">
                   {(['x','y','width','height'] as const).map(key=><label key={key}>{key}
-                    <input type="number" aria-label={'Source crop '+key} className="w-full rounded border p-1"
+                    <input type="number" aria-label={'Source crop '+key} className="document-review-field w-full rounded border p-1"
                       disabled={running} value={activeCrop[key]} min={key==='width'?3:key==='height'?4:0}
                       onChange={event=>{const value=event.currentTarget.valueAsNumber;if(Number.isFinite(value)){
                         setCorrectedCrop({id:cell.id,rect:{...activeCrop,[key]:value}});setRereadResult(null);
@@ -319,7 +319,7 @@ function TableReview({ region, pdfBytes, plan, isCurrent }: {
               <label className="block">
                 Cell value
                 <textarea
-                  className="mt-1 w-full rounded border border-slate-300 bg-white p-2 dark:border-slate-700 dark:bg-slate-950"
+                  className="document-review-field mt-1 w-full rounded border p-2"
                   rows={2}
                   value={cellValue}
                   onChange={(event) => update(cell.id, event.currentTarget.value)}

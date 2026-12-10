@@ -495,7 +495,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
 
   return (
     <div
-      className="p-4 space-y-4"
+      className="document-review-surface p-4 space-y-4"
       data-testid="existing-text-inspector"
     >
       <div className="space-y-1">
@@ -548,12 +548,12 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
       {inspection.spans.length > 0 && (
         <>
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <span className="document-review-muted text-[11px] font-semibold uppercase tracking-wide">
               Text span
             </span>
             <select
               data-testid="existing-text-span-select"
-              className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="document-review-field w-full rounded-md border px-2 py-2 text-xs"
               value={
                 selectedSpanId
                 ?? ''
@@ -611,7 +611,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
           {selectedSpan && (
             <div className="rounded-md border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <span className="document-review-muted text-[11px] font-semibold uppercase tracking-wide">
                   Source
                 </span>
                 <span
@@ -654,12 +654,12 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
           )}
 
           <label className="block space-y-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <span className="document-review-muted text-[11px] font-semibold uppercase tracking-wide">
               Replacement
             </span>
             <textarea
               data-testid="existing-text-replacement-input"
-              className="min-h-20 w-full resize-y rounded-md border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="document-review-field min-h-20 w-full resize-y rounded-md border px-2 py-2 text-xs"
               value={replacementText}
               onChange={(event) => {
                 setReplacementText(
@@ -675,9 +675,9 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
           </label>
 
           <label className="block space-y-1 text-xs">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Replacement font</span>
+            <span className="document-review-muted text-[11px] font-semibold uppercase tracking-wide">Replacement font</span>
             <select
-              className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="document-review-field w-full rounded-md border px-2 py-2"
               value={replacementFont ?? ''}
               disabled={!selectedSpan || replacing}
               onChange={(event) => {

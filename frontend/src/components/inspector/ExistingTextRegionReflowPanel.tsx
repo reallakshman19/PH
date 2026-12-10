@@ -98,10 +98,10 @@ export function ExistingTextRegionReflowPanel({ span, pageSpans, pdfBytes, draft
             </label>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <label>Width (pt)<input className="w-full border px-1" type="number" min="12" max="1200" value={width} disabled={locked} onChange={e => { setWidth(e.target.value); clear(); }} /></label>
-            <label>Height (pt)<input className="w-full border px-1" type="number" min="12" max="1200" value={height} disabled={locked} onChange={e => { setHeight(e.target.value); clear(); }} /></label>
+            <label>Width (pt)<input className="document-review-field w-full border px-1" type="number" min="12" max="1200" value={width} disabled={locked} onChange={e => { setWidth(e.target.value); clear(); }} /></label>
+            <label>Height (pt)<input className="document-review-field w-full border px-1" type="number" min="12" max="1200" value={height} disabled={locked} onChange={e => { setHeight(e.target.value); clear(); }} /></label>
           </div>
-          <label className="block">Reflow text<textarea className="block w-full border px-1" rows={3} value={text}
+          <label className="block">Reflow text<textarea className="document-review-field block w-full border px-1" rows={3} value={text}
             maxLength={4000} disabled={locked} onChange={e => { setText(e.target.value); clear(); }} /></label>
           <Button size="sm" onClick={() => void apply()} disabled={locked || checking || !text.trim()}>Apply reflow</Button>
           <Button size="sm" variant="secondary" onClick={() => void preview()} disabled={locked || checking || !text.trim()}>Preview reflow</Button>

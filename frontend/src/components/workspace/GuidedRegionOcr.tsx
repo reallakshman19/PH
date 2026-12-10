@@ -22,7 +22,7 @@ import type { PdfRect } from '@/core/ocr/types';
 export const guidedOcrLabels:Record<SourceRegionOcrProfile,string>={
   'clean-text':'Text', 'low-contrast':'Text · Low contrast', 'ruled-table':'Ruled table', equation:'Equation',
 };
-const button='rounded border px-2 py-1 disabled:opacity-50';
+const button='document-review-button rounded border px-2 py-1 disabled:opacity-50';
 
 export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult,initialLatex,initialSettings,onOpenInOcrPane,onRedraw,onChangeReading,allowTextCorrection=false,backLabel='Back to Source Regions'}:{
   document:PDFDocumentProxy;page:PDFPageProxy;region:SourceRegion;owner:DocumentMutationOwner;onBack:()=>void;
@@ -110,7 +110,7 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
     action();
   };
 
-  return <section aria-label="Source region OCR review" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-3 text-xs">
+  return <section aria-label="Source region OCR review" className="document-review-surface @container flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-3 text-xs">
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <button className={button} type="button" onClick={()=>leave(onBack)}>{backLabel}</button>
       <h4 ref={heading} tabIndex={-1} className="font-semibold">{region.name} · {guidedOcrLabels[profile]}</h4>
@@ -134,7 +134,7 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
         active.current?.abort();active.current=null;setBusy(false);setNotice('Region OCR cancelled.');
       }}>Cancel OCR</button>}
     </div>
-    {!busy&&result?.kind==='table'&&result.nativeTables&&result.nativeTables.length>1&&<label>Detected tables ({result.nativeTables.length}) <select aria-label="Detected table" value={result.nativeTable?.id} onChange={e=>{const table=result.nativeTables?.find(t=>t.id===e.target.value);if(table)setResult({...result,nativeTable:table});}}>{result.nativeTables.map((t,i)=><option key={t.id} value={t.id}>Table {i+1} — {t.rows.length} rows</option>)}</select></label>}
+    {!busy&&result?.kind==='table'&&result.nativeTables&&result.nativeTables.length>1&&<label>Detected tables ({result.nativeTables.length}) <select className="document-review-field rounded border p-1" aria-label="Detected table" value={result.nativeTable?.id} onChange={e=>{const table=result.nativeTables?.find(t=>t.id===e.target.value);if(table)setResult({...result,nativeTable:table});}}>{result.nativeTables.map((t,i)=><option key={t.id} value={t.id}>Table {i+1} — {t.rows.length} rows</option>)}</select></label>}
     {!busy&&result?.kind==='table'&&<TableCsvActions key={result.nativeTable?.id??region.id} name={region.name+'-p'+region.pageNumber+(result.nativeTables&&result.nativeTables.length>1?'-table-'+(result.nativeTables.findIndex(t=>t.id===result.nativeTable?.id)+1):'')}
       getSnapshot={() => {
         const fingerprint=owner.session.documentKey;
@@ -260,7 +260,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
           {allowTextCorrection&&!!previewText&&!isEquation&&<details className="my-2 rounded border p-2">
             <summary className="cursor-pointer font-semibold">Edit a copy of the text</summary>
             <label className="mt-2 block">Reviewed text
-              <textarea className="mt-1 block w-full rounded border p-2 dark:bg-slate-900" rows={6}
+              <textarea className="document-review-field mt-1 block w-full rounded border p-2" rows={6}
                 value={reviewedText??previewText} onChange={event=>{setReview({result,text:event.target.value});setCopyNotice('');}} />
             </label>
             <p className="mt-1">This draft is temporary. Copy it before leaving; the original reading is unchanged.</p>
