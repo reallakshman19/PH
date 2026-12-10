@@ -384,7 +384,7 @@ export const SelectBoxCopyLayer: React.FC<SelectBoxCopyLayerProps> = ({
         <div
           style={{
             position: 'absolute',
-            left: normalizedDraftRect.x,
+            left: Math.max(0, Math.min(normalizedDraftRect.x, getViewportSize(viewport).width - Math.min(760, Math.max(0, window.innerWidth - 24)))),
             top: Math.max(0, normalizedDraftRect.y - 46),
             pointerEvents: 'auto',
           }}
@@ -407,13 +407,13 @@ export const SelectBoxCopyLayer: React.FC<SelectBoxCopyLayerProps> = ({
 
       {busy ? (
         <div
+          className="document-review-surface"
           style={{
             position: 'absolute',
             right: 12,
             top: 12,
             padding: '4px 8px',
-            background: '#0f172a',
-            color: '#ffffff',
+            border: '1px solid var(--writer-border-strong)',
             borderRadius: 6,
             fontSize: 12,
           }}

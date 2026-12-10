@@ -127,3 +127,46 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+
+/* Engineering review UI: paired theme surfaces and controls. Opt in at
+ * UI boundaries only; never apply to authored PDF/canvas/figure artwork. */
+.document-review-surface {
+  background-color: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  color-scheme: light;
+}
+.dark .document-review-surface,
+.dark .document-review-field,
+.dark .document-review-button { color-scheme: dark; }
+.document-review-field,
+.document-review-field option {
+  background-color: var(--writer-surface);
+  color: var(--writer-text);
+  border-color: var(--writer-border-strong);
+}
+.document-review-field { color-scheme: light; }
+.document-review-muted { color: var(--writer-text-muted); }
+.document-review-button {
+  color: var(--writer-text);
+  background-color: var(--writer-surface-subtle);
+  border-color: var(--writer-border-strong);
+  color-scheme: light;
+}
+.document-review-button:not(:disabled):hover { background-color: var(--writer-surface-muted); }
+.document-review-button:disabled { opacity: .55; cursor: not-allowed; }
+.document-review-field:focus-visible,
+.document-review-button:focus-visible,
+.document-review-surface input[type="radio"]:focus-visible,
+.document-review-surface input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--writer-accent-border);
+  outline-offset: 1px;
+}
+.document-review-surface input[type="radio"],
+.document-review-surface input[type="checkbox"] { accent-color: hsl(var(--primary)); }
+.document-review-status { background-color: var(--writer-surface-muted); color: var(--writer-text-secondary); }
+.document-review-status[data-tone="success"] { background-color: #dcfce7; color: #166534; }
+.document-review-status[data-tone="warning"] { background-color: #fef3c7; color: #92400e; }
+.document-review-status[data-tone="danger"] { background-color: #fee2e2; color: #991b1b; }
+.dark .document-review-status[data-tone="success"] { background-color: #14532d; color: #dcfce7; }
+.dark .document-review-status[data-tone="warning"] { background-color: #78350f; color: #fef3c7; }
+.dark .document-review-status[data-tone="danger"] { background-color: #7f1d1d; color: #fee2e2; }

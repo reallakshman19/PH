@@ -84,18 +84,20 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
   return (
     <div
       data-select-box-copy-ux-panel="true"
+      className="document-review-surface"
       aria-label="Select Box Copy result inspector"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       style={{
         display: 'grid',
         gap: 8,
-        minWidth: 460,
-        maxWidth: 760,
+        width: 'min(760px, calc(100vw - 24px))',
+        minWidth: 0,
+        maxHeight: 'min(80vh, 640px)',
+        overflow: 'auto',
         padding: 8,
         borderRadius: 8,
-        background: '#ffffff',
-        border: '1px solid #cbd5e1',
+        border: '1px solid var(--writer-border-strong)',
         boxShadow: '0 12px 32px rgba(15, 23, 42, 0.22)',
         pointerEvents: 'auto',
         fontSize: 12,
@@ -104,7 +106,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
         <div>
           <strong>Select Box Copy</strong>
-          <div style={{ color: '#64748b' }}>{summary.message}</div>
+          <div className="document-review-muted">{summary.message}</div>
           {result.table?.sourceWarning&&<div role="status">{result.table.sourceWarning}</div>}
         </div>
         <ConfidenceBadge
@@ -113,14 +115,14 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
         />
       </div>
 
-      {sourceResult.tables&&sourceResult.tables.length>1&&<label>Detected tables ({sourceResult.tables.length}) <select aria-label="Detected table" value={selected} onChange={e=>{setChoice({source:sourceResult,index:Number(e.target.value)});setDraftState(null);}}>{sourceResult.tables.map((t,i)=><option key={t.sourceId??i} value={i}>Table {i+1} — {t.tableData.rows.length} × {t.tableData.columns.length}</option>)}</select></label>}
+      {sourceResult.tables&&sourceResult.tables.length>1&&<label>Detected tables ({sourceResult.tables.length}) <select className="document-review-field" aria-label="Detected table" value={selected} onChange={e=>{setChoice({source:sourceResult,index:Number(e.target.value)});setDraftState(null);}}>{sourceResult.tables.map((t,i)=><option key={t.sourceId??i} value={i}>Table {i+1} — {t.tableData.rows.length} × {t.tableData.columns.length}</option>)}</select></label>}
       <div
         data-select-box-copy-inspector="true"
         style={{
           display: 'flex',
           flexWrap: 'wrap',
           gap: 6,
-          color: '#334155',
+          color: 'var(--writer-text-secondary)',
         }}
       >
         <Metric label="Items" value={summary.itemCount} />
@@ -141,7 +143,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
               display: 'flex',
               gap: 4,
               alignItems: 'center',
-              color: mode === 'table' && result.partialTextItems ? '#94a3b8' : '#0f172a',
+              opacity: (mode === 'table' && result.partialTextItems) || (mode === 'text' && !canText) ? 0.55 : 1,
             }}
           >
             <input
@@ -166,14 +168,15 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
       {effectiveResult.plainText.trim() ? (
         <pre
           data-select-box-copy-text-preview="true"
+          className="document-review-field"
           style={{
             maxHeight: 90,
             margin: 0,
             padding: 8,
             overflow: 'auto',
             whiteSpace: 'pre-wrap',
-            background: '#f8fafc',
-            border: '1px solid #e2e8f0',
+            background: 'var(--writer-surface-subtle)',
+            border: '1px solid var(--writer-border-strong)',
             borderRadius: 6,
           }}
         >
@@ -182,12 +185,11 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
       ) : (
         <div
           data-select-box-copy-empty-text="true"
+          className="document-review-status" data-tone="warning"
           style={{
             padding: 8,
             borderRadius: 6,
-            background: '#fff7ed',
-            color: '#9a3412',
-            border: '1px solid #fed7aa',
+            border: '1px solid currentColor',
           }}
         >
           No native text was found. Use image mode for exact visual copy, OCR Area for recognition, or table mode for an editable blank.
@@ -199,7 +201,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
           <button
             type="button"
             onClick={() => setShowPreview((value) => !value)}
-            style={secondaryButton}
+            className="document-review-button" style={secondaryButton}
           >
             {showPreview ? 'Hide Table Preview' : 'Show Table Preview'}
           </button>
@@ -265,24 +267,11 @@ function ConfidenceBadge({
   return (
     <span
       data-select-box-copy-confidence-badge="true"
+      className="document-review-status" data-tone={label === 'high' ? 'success' : label === 'medium' ? 'warning' : label === 'low' ? 'danger' : 'neutral'}
       style={{
         alignSelf: 'start',
         padding: '3px 8px',
         borderRadius: 999,
-        background: label === 'high'
-          ? '#dcfce7'
-          : label === 'medium'
-            ? '#fef9c3'
-            : label === 'low'
-              ? '#fee2e2'
-              : '#e2e8f0',
-        color: label === 'high'
-          ? '#166534'
-          : label === 'medium'
-            ? '#854d0e'
-            : label === 'low'
-              ? '#991b1b'
-              : '#334155',
         fontWeight: 600,
       }}
     >
@@ -302,7 +291,7 @@ function Metric({
     <span style={{
       padding: '2px 6px',
       borderRadius: 999,
-      background: '#f1f5f9',
+      background: 'var(--writer-surface-muted)',
     }}>
       {label}: {value}
     </span>
@@ -323,19 +312,20 @@ function TableDraftPreview({
         marginTop: 8,
         display: 'grid',
         gap: 6,
+        minWidth: 0,
       }}
     >
       <div style={{ display: 'flex', gap: 4 }}>
         <button
           type="button"
-          style={secondaryButton}
+          className="document-review-button" style={secondaryButton}
           onClick={() => onChange(addTableDraftRow(draft))}
         >
           Add Row
         </button>
         <button
           type="button"
-          style={secondaryButton}
+          className="document-review-button" style={secondaryButton}
           onClick={() => onChange(addTableDraftColumn(draft))}
         >
           Add Column
@@ -351,11 +341,12 @@ function TableDraftPreview({
                   <td
                     key={cell.id}
                     style={{
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--writer-border-strong)',
                       padding: 2,
                     }}
                   >
                     <input
+                      className="document-review-field"
                       aria-label={`Table cell ${rowIndex + 1}-${cellIndex + 1}`}
                       value={cell.text}
                       onChange={(event) => onChange(
@@ -370,7 +361,6 @@ function TableDraftPreview({
                         width: '100%',
                         minWidth: 70,
                         border: 0,
-                        outline: '1px solid transparent',
                         fontSize: 12,
                       }}
                     />
@@ -379,7 +369,7 @@ function TableDraftPreview({
                 <td style={{ paddingLeft: 4 }}>
                   <button
                     type="button"
-                    style={miniButton}
+                    className="document-review-button" style={miniButton}
                     onClick={() => onChange(removeTableDraftRow(draft, rowIndex))}
                   >
                     −R
@@ -392,7 +382,7 @@ function TableDraftPreview({
                 <td key={column.id} style={{ paddingTop: 4 }}>
                   <button
                     type="button"
-                    style={miniButton}
+                    className="document-review-button" style={miniButton}
                     onClick={() => onChange(removeTableDraftColumn(draft, columnIndex))}
                   >
                     −C{columnIndex + 1}
@@ -419,6 +409,7 @@ function PanelButton({
   return (
     <button
       type="button"
+      className="document-review-button"
       disabled={disabled}
       onClick={onClick}
       style={{
@@ -426,9 +417,7 @@ function PanelButton({
         padding: '0 8px',
         fontSize: 12,
         borderRadius: 5,
-        border: '1px solid #cbd5e1',
-        background: disabled ? '#f1f5f9' : '#ffffff',
-        color: disabled ? '#94a3b8' : '#0f172a',
+        border: '1px solid var(--writer-border-strong)',
         cursor: disabled ? 'not-allowed' : 'pointer',
       }}
     >
@@ -442,9 +431,7 @@ const secondaryButton: React.CSSProperties = {
   padding: '0 8px',
   fontSize: 12,
   borderRadius: 5,
-  border: '1px solid #cbd5e1',
-  background: '#ffffff',
-  color: '#0f172a',
+  border: '1px solid var(--writer-border-strong)',
   cursor: 'pointer',
 };
 
@@ -453,7 +440,6 @@ const miniButton: React.CSSProperties = {
   padding: '0 5px',
   fontSize: 11,
   borderRadius: 4,
-  border: '1px solid #cbd5e1',
-  background: '#f8fafc',
+  border: '1px solid var(--writer-border-strong)',
   cursor: 'pointer',
 };
