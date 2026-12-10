@@ -26,7 +26,7 @@ Maintain physical source identity, exact content-stream ownership, untouched gra
 | Source-owned reflow | Critical | IMPLEMENTED | 1A | Physical geometry and source identity retained |
 | Explicit native font control | High | IMPLEMENTED | 1A | Explicit accessible name; five failures pending replay |
 | Pan focus/edit lifecycle | High | IMPLEMENTED | 3 | Active source lookup retained independently of hit testing |
-| Writer font ownership | High | INVESTIGATING | 1 | Five disabled select failures |
+| Writer font ownership | High | IMPLEMENTED | 3B | Shared standalone/PDF Writer document identity |
 | Local glyph extraction fidelity | Critical | INVESTIGATING | 1 | Four failing cases |
 ## 3. Engineering Item Register
 | ID | Type | Severity | Status | Summary | Current PR? |
@@ -34,7 +34,7 @@ Maintain physical source identity, exact content-stream ownership, untouched gra
 | ISS-001 | Defect | Critical | IMPLEMENTED | Native source direction absent, legacy reflow rejects actual upright row | Yes |
 | ISS-002 | Defect | High | IMPLEMENTED | Native font control exact accessible label missing in CI | Yes |
 | ISS-003 | Defect | High | IMPLEMENTED | Pan prevents inline editor activation | Yes |
-| ISS-004 | Defect | High | INVESTIGATING | Writer font control disabled while rich editor open | Yes |
+| ISS-004 | Defect | High | IMPLEMENTED | Writer font control disabled while rich editor open | Yes |
 | ISS-005 | Defect | Critical | INVESTIGATING | Local font recovery fidelity | Yes |
 | DEC-001 | Decision | High | ACCEPTED | Do not invent direction in general source catalog; derive narrow reflow compatibility from source and verify owner | Yes |
 ## 4. Stage 1 — actual baseline
@@ -48,3 +48,6 @@ https://github.com/reallakshman19/PH/pull/252. Draft, unmerged. Initial code tar
 
 ## Stage 3 — Correct actual compile error and Pan source lifecycle
 Exact predecessor f8dd6a180d3d8e6f773c767d501af573c9e55330 failed TypeScript TS2769 in added regression at line 84 (PDFContext.lookup overload does not accept PDFRawStream as type argument); use existing untyped lookup and runtime instanceof check, retaining byte-equality assertion. Main Pan failure is explained by DocumentWorkspace disabling native source lookup in hand mode while frame onOpenEditor requires selected native hit item. Enable existing native evidence for selected native span independent of tool; use exact native ID lookup for selected frame, while hit surface remains gated by select tool. Existing Pan capture exclusion already protects editor controls. No fallback to a text/index match, no forced tool switch, no test change. Existing Pan actual PDF save/reopen journey remains. Remaining Writer and local font issues: 5 disabled controls and 4 lost ø across all styles. Actual CI logs reviewed; no runtime pass claim. A01 PR251 compiled geometry failures reproduce the same 14 baseline font failures; remaining browser results pending. Next exact-head CI and investigation of rich editor ownership and donor CMap/placement fidelity.
+
+## Stage 3B — Writer formatting ownership
+Five actual browser failures show disabled Font Family while a standalone Writer editor is open. WriterRibbon reads only native PDF session.documentKey; standalone Writer correctly has no PDF key. Existing ensureRichTextEditing already uses separate Writer fingerprint and blank-document ownership. Extract that exact rule to a small shared resolver, reuse it for UI controls and queued editing, reject stale or foreign document keys. This restores font family, size, color and typography controls for standalone Writer without bypassing actual editor binding or mutation ownership. Eight explicit reference cases and portable tests; original five actual PDF export browser assertions unchanged. Local font loss (four styles, expected ABCAEø, received ABCAE) still needs real emitted stream/ToUnicode investigation. No runtime result claimed.

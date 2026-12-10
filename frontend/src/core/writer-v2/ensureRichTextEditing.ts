@@ -2,6 +2,7 @@ import type { WriterElementV2 } from './types';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { useSessionStore } from '@/core/session/store';
 import { useWriterV2Store } from './writerV2Store';
+import { resolveOwnedWriterDocumentKey } from './writerDocumentOwnership';
 import { createRichTextBoxElement } from './writerElementFactory';
 import {
   createWriterStarterEditorStateJson,
@@ -31,9 +32,9 @@ export async function ensureRichTextEditing(
   const owner = captureWriterPersistenceOwner();
   const writer = owner.writer;
   const session = owner.document.session;
-  const fingerprint = writer.currentDocumentFingerprint;
   const blank = writer.documentMeta?.mode === 'blankDocument' ? writer.documentMeta : null;
-  if (!fingerprint || (blank ? !!session.documentKey : fingerprint !== session.documentKey)) return null;
+  const fingerprint = resolveOwnedWriterDocumentKey(session.documentKey, writer.currentDocumentFingerprint, !!blank);
+  if (!fingerprint) return null;
   const pending: PendingRichEditorCommand[] = [...(options.pendingCommands ?? [])];
 
   const begin = (element: WriterElementV2): string | null => {
