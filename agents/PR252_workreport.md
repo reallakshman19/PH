@@ -11,12 +11,12 @@
 | PR status | Draft open |
 | Current stage | 5 — R02-A retained font resource lifecycle |
 | Last completed stage | Source-owned reflow and native font control correction |
-| Engineering status | R02-A published subset lifecycle implemented; exact CI pending |
-| Validation status | Predecessor focused and Pages build passed; ten font-selection cases pass; four local font tests fail |
+| Engineering status | R02-A native font exception reproduced independently; resource lifecycle corrected; dependency replay 100/100 |
+| Validation status | 100/100 dependency replay saves and MuPDF glyph/baseline checks; integrated exact-head browser pending |
 | Current blocker | Local checkout/network and browser navigation unavailable; actual CI artifacts and pinned compiled dependencies used |
 | Exact next action | Verify exact successor CI: real subset lifecycle tests and existing 4 × 25 browser native edits |
 ### Handover in 60 seconds
-Main CI 48442991144: shard 1 four failures (three reflow, Pan editing), shard 2 fourteen font failures (four local recovery, five native font control, five Writer font control). Actual shard1 artifact 16353042696 contains reflow alerts "Choose one upright row or consecutive adjacent lines with the same font and left edge" on all three fixtures. The native catalog deliberately emits source geometry and text but no PDF.js direction; reflow requires span.direction==='ltr' unconditionally. Fix at reflow consumer with source evidence, not invented global direction. Native explicit font labels use nested label and option text; make accessible name explicit; five failures to be revalidated. Pan, Writer rich toolbar disabled, local font recovery remain separate RCA. Do not weaken existing assertions or misclassify genuine defects as invalid. 
+R02-A production change is on the existing draft PR252, not merged. Actual four predecessor browser snapshots report undefined advanceWidth. Independent replay of exact compiled dependencies from artifact 16356878243 reproduces all four failures at the fifth glyph ø after composite é, stack computeWidths. The published-subset lifecycle change succeeds on 100/100 real PDF checkpoints; independent MuPDF reads all 100 glyphs at exact baselines, all four control-page stream hashes and renders match. Existing source-preserving command, transaction and donor paths remain. Browser integration and highlight cases still unverified/unresolved respectively; do not claim end-to-end closure. Next: exact-head CI, particularly four 25-edit local font journeys and full regression. Then R02-B publication boundary investigation.
 ## 1. Mission and Engineering Intent
 Maintain physical source identity, exact content-stream ownership, untouched graphics and resource semantics through editing and save. Reuse existing native row resolver and reflow clearance, no separate engine. For source-owned ASCII upright rows, derive eligibility from actual text and positive axis-aligned matrix instead of requiring missing PDF.js metadata. Explicit RTL/vertical, reflected/skewed or unresolved source remain on existing correction path with warnings. 
 ## 2. Mission Status
@@ -27,7 +27,7 @@ Maintain physical source identity, exact content-stream ownership, untouched gra
 | Explicit native font control | High | IMPLEMENTED | 1A | Explicit accessible name; five failures pending replay |
 | Pan focus/edit lifecycle | High | IMPLEMENTED | 3 | Active source lookup retained independently of hit testing |
 | Writer font ownership | High | IMPLEMENTED | 3B | Shared standalone/PDF Writer document identity |
-| Local glyph extraction fidelity | Critical | INVESTIGATING | 1 | Four failing cases |
+| Local glyph extraction fidelity | Critical | IMPLEMENTED | 5B | 100/100 dependency replay; integrated browser pending |
 ## 3. Engineering Item Register
 | ID | Type | Severity | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
@@ -35,7 +35,9 @@ Maintain physical source identity, exact content-stream ownership, untouched gra
 | ISS-002 | Defect | High | IMPLEMENTED | Native font control exact accessible label missing in CI | Yes |
 | ISS-003 | Defect | High | IMPLEMENTED | Pan prevents inline editor activation | Yes |
 | ISS-004 | Defect | High | IMPLEMENTED | Writer font control disabled while rich editor open | Yes |
-| ISS-005 | Defect | Critical | INVESTIGATING | Local font recovery fidelity | Yes |
+| ISS-005 | Defect | Critical | IMPLEMENTED | Published font subset reused across retained checkpoints; independent reproduction, integrated CI pending | Yes |
+| DEC-002 | Decision | High | ACCEPTED | Seal published subset resources; reuse existing verified donors | Yes |
+| RISK-001 | Risk | Medium | INVESTIGATING | Newly required glyphs can increase embedded subset count; benchmark real exports | Yes |
 | DEC-001 | Decision | High | ACCEPTED | Do not invent direction in general source catalog; derive narrow reflow compatibility from source and verify owner | Yes |
 ## 4. Stage 1 — actual baseline
 Main 368ce323abaaa70d458cebfafde6a9814582a348; CI https://github.com/reallakshman19/PH/actions/runs/48442991144, jobs 148799281297/148799281437. Actual artifact 16353042696 (9,965,254 bytes) reviewed, all three reflow alerts reproduced in report snapshots. No source runtime replay or new app build yet. A01/A02 separate PR251. No merge authorized for B01.
@@ -60,3 +62,6 @@ Owner authorized start of reconciled R02: https://docs.google.com/document/d/1ks
 
 ## Stage 5B — R02-A production implementation
 Shared mutableSubsetResource utility now permits concurrent reuse only before publication (actual PDF context contains no font dictionary). Published subset references are immutable. Existing local donor resolution remains first; local imported fonts, bundled native recovery and editor font caches now use the common lifecycle; full licensed non-subset and Standard-14 paths retain their existing reuse. No new engine, no change to preview/Apply admission or fallback, no new gate. New real-PDF regression uses IBM Plex Sans four styles, 25 save checkpoints each, same unpublished resource coalescing, old font dictionaries unchanged, unchanged control stream and exact PDF.js readback of all glyphs at original baselines. Existing native-local-font-import browser test unchanged. Source-level implementation only: actual compiled dependency reproduction and successor CI still required. File sizes under 600 lines for all modified/new production font modules. Current branch head identifies this atomic change; no merge authorized.
+
+## Stage 5C — Independent dependency replay and falsifiers
+Exact compiled artifact 16356878243, BUILD_REVISION dd5230f, actual bundled pdf-lib/fontkit code isolated from browser-only PDF.js module for Node execution (not a mocked engine). The retained original subset fails at the fifth glyph ø in all four real IBM Plex Sans styles, stack computeWidths, precisely matching all four browser snapshots. With the new helper logic, 100/100 sequential real PDF saves completed, four styles x 25. C1: 4/4 exact old failure reproduced; C2: 100/100 new saves, 100/100 MuPDF text + baseline + x checks (0.02 pt tolerance); C3: all previous font dictionaries remain unchanged; G1: 4/4 unaffected decoded page stream hashes and page text equal; G2: 4/4 unaffected control page raster hashes identical and page counts preserved. Final files 38,611–40,013 bytes; 25 new subsets per style in this intentionally isolated helper test, not a production size benchmark. Same unmodified existing refreshGeneratedPdfContentStreams used before checkpoint; initial bare pdf-lib drawText/save replay demonstrated stale generated stream cache (only first glyph read back), then reused existing production refresh utility, no new stream workaround. Regression test updated to use exact existing refresh utility. This is independent dependency-level proof, not an application browser replay. Full candidate CI pending; no merge. Next R02-B only after exact-head native journey results are read and interpreted.

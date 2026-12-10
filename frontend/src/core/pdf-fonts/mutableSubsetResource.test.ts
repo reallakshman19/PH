@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseImportedFont } from './localFontLibrary';
 import { editorFontFeatures } from './bundledFontCatalog';
 import { getMutableSubsetResource } from './mutableSubsetResource';
+import { refreshGeneratedPdfContentStreams } from '../pdf/refreshGeneratedPdfContentStreams';
 
 const styles=['Regular','Bold','Italic','BoldItalic'] as const;
 const characters=Array.from('Zs4éøΩβ−€ÅΔЖ±£µçñüäöØæœß§');
@@ -28,6 +29,7 @@ describe('retained PDF subset resource lifecycle',()=>{
     doc.registerFontkit(kit);
     const page=doc.addPage([612,792]),control=doc.addPage([612,792]);
     control.drawText('UNAFFECTED CONTROL',{font:await doc.embedFont(lib.StandardFonts.Helvetica),size:12,x:72,y:700});
+    refreshGeneratedPdfContentStreams(doc,lib);
     let saved=await doc.save({objectsPerTick:1000});
     const before=streamBytes(await lib.PDFDocument.load(saved),1);
     const cache=new Map<string,Promise<lib.PDFFont>>();
@@ -39,6 +41,7 @@ describe('retained PDF subset resource lifecycle',()=>{
       expect(same).toBe(font);
       expect(prior.has(font.ref.toString())).toBe(false);
       page.drawText(c,{font,size:12,x:72,y:750-i*27});
+      refreshGeneratedPdfContentStreams(doc,lib);
       saved=await doc.save({objectsPerTick:1000});
       for(const [ref,dict] of prior){
         const entry=doc.context.enumerateIndirectObjects().find(([key])=>key.toString()===ref);
