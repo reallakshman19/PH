@@ -185,10 +185,10 @@ export function importOcrTable(block:OcrTableBlock, options:{
         if(source)sources.set(id,source);
         return {id,text:result.table.cells[owner].text,...(source?.runs?{runs:runsFor(result.table.cells[owner].text,source.runs)}:{}),rowSpan:b.r1>b.r0?b.r1-b.r0+1:undefined,
           colSpan:b.c1>b.c0?b.c1-b.c0+1:undefined,
-          style:source&&source.confidence<.7?{backgroundColor:'#FEF3C7'}:undefined};
+          style:source?.sourceStyle??(source&&source.confidence<.7?{backgroundColor:'#FEF3C7'}:undefined)};
       })};
     }),
-    defaultCellStyle:{...defaultCellStyle},headerCellStyle:header?{...headerCellStyle}:undefined,
+    defaultCellStyle:{...defaultCellStyle,...(block.id.startsWith('paired-rows-')?{borders:Object.fromEntries(['top','right','bottom','left'].map(side=>[side,{style:'none' as const,width:0}]))}:{} )},headerCellStyle:header?{...headerCellStyle}:undefined,
   };
   for(const item of unresolved){
     const r=data.rows.length, id=unique(item.cell.id,'unlocated-cell-'+r);

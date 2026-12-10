@@ -8,6 +8,7 @@ import {
   TableRow,
   VerticalAlign,
   WidthType,
+  TableLayoutType,
 } from 'docx';
 import type {
   ITableCellBorders,
@@ -33,10 +34,8 @@ export function renderTableBlock(block: PortableTableBlock): Table {
 
   return new Table({
     ...(block.columnWidths?{columnWidths:block.columnWidths.map(ptToTwip)}:{}),
-    width: {
-      size: 100,
-      type: WidthType.PERCENTAGE,
-    },
+    width: block.sourceWidth===undefined?{size:100,type:WidthType.PERCENTAGE}:{size:ptToTwip(block.sourceWidth),type:WidthType.DXA},
+    ...(block.sourceWidth!==undefined?{layout:TableLayoutType.FIXED,indent:{size:ptToTwip(block.sourceIndent??0),type:WidthType.DXA}}:{}),
     rows: block.rows.map((row) =>
       new TableRow({
         tableHeader: row.repeatHeader,
@@ -48,8 +47,8 @@ export function renderTableBlock(block: PortableTableBlock): Table {
             rowSpan: cell.rowSpan,
             width: cell.width
               ? {
-                  size: widthToPct(cell.width, columnTotalWidth),
-                  type: WidthType.PERCENTAGE,
+                  size: block.sourceWidth===undefined?widthToPct(cell.width, columnTotalWidth):ptToTwip(cell.width),
+                  type: block.sourceWidth===undefined?WidthType.PERCENTAGE:WidthType.DXA,
                 }
               : undefined,
             verticalAlign: toDocxVerticalAlign(cell.style?.verticalAlign),

@@ -6,6 +6,7 @@ import { readNativePageTextContent } from './nativePageTextContent';
 import { readNativePageOperators,nativePageImagePaint } from './nativePageOperators';
 import { classifyNativeTextPaint } from './nativeTextVisibility';
 import { readNativeSourceScene } from './nativeSourceScene';
+import { applyNativeTableAppearance } from '../ocr/layout/nativeTableAppearance';
 import { recoverPairedRowTables } from '../ocr/layout/pairedRowStructure';
 import { nativeTableRuns } from './nativeTableRuns';
 import { inspectNativeTableStructure,type NativeTableStructureRequest } from './nativeTableStructure';
@@ -57,7 +58,8 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
     ...table,rect:projectRectWithAffineTransform(table.rect,transform),bbox:projectRectWithAffineTransform(table.bbox??table.rect,transform),
     rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,transform)}))})),
    }));
-   const candidates=[...structure.tables,...paired];
+   const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
+   const candidates=[...structure.tables.map(table=>applyNativeTableAppearance(table,scene,tolerance)),...paired];
    const found=images.hasRasterImage?candidates.filter(table=>{
     const b=table.bbox??table.rect;
     return !imageBounds!.some(i=>i.x<b.x+b.width&&i.x+i.width>b.x&&i.y<b.y+b.height&&i.y+i.height>b.y);

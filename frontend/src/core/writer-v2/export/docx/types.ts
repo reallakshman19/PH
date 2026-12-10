@@ -115,6 +115,9 @@ export interface PortableTableBlock extends PortableBlockSource {
   type: 'table';
   /** Measured logical column widths in points, including covered grid slots. */
   columnWidths?: number[];
+  /** Source-layout mode only: measured outer table width and indentation. */
+  sourceWidth?:number;
+  sourceIndent?:number;
   rows: Array<{
     repeatHeader?: boolean;
     cantSplit?: boolean;

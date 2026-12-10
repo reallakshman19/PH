@@ -53,6 +53,7 @@ export type OcrDiagnosticCode =
   | 'OUT_OF_PAGE_BBOX'
   | 'EMPTY_TEXT'
   | 'TABLE_EXTRACTION_PARTIAL'
+  | 'OCR_NATIVE_RENDER_DISAGREEMENT'
   | 'UNSUPPORTED_LANGUAGE'
   | 'CORRECTION_APPLIED'
   | 'INVALID_OCR_RESULT'
@@ -152,6 +153,8 @@ export interface OcrBaseBlock {
   nativeTextRuns?: NativeOcrTextRun[];
   headingLevel?:1|2|3|4|5|6;
   source?: string;
+  /** A raster block contained in a verified painted-image placement. */
+  sourceImageOrdinal?: number;
 }
 
 export interface OcrBlock extends OcrBaseBlock {
@@ -173,6 +176,8 @@ export interface OcrTableCell {
   id: string;
   /** Measured native run identities; scoped to the immutable page revision. */
   sourceRunIds?: string[];
+  /** Source appearance from measured native paint, not a guessed header style. */
+  sourceStyle?: import('../writer-v2/types').WriterTableCellStyle;
   /** Source text with measured script formatting; concatenated runs equal text. */
   runs?: import('../../../packages/table-pro/src/content.js').TextRun[];
   text: string;

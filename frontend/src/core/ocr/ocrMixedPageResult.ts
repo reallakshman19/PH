@@ -1,3 +1,4 @@
+import { assignImageRegionOwners } from './layout/imageRegionOwnership';
 import { equivalentMixedTableOwners } from './ocrMixedTableOwnership';
 import { hasVerifiedImageSupplement } from './ocrImageSupplementEvidence';
 import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
@@ -112,6 +113,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     }];
   });
 
+  const ownedBlocks=hasVerifiedImageSupplement(native)?assignImageRegionOwners(blocks,native.sourceImageRegions??[]):blocks;
   const successful=scan?.status==='success'||scan?.status==='complete';
   const emptySupplement=successful&&hasVerifiedImageSupplement(native)&&
     scan?.diagnostics?.some(d=>d.code==='OCR_MIXED_IMAGE_NO_TEXT')&&
@@ -126,7 +128,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
       unlocatedText: [...new Set([...(native.unlocatedText??[]), ...(scan?.unlocatedText??[]), ...conflictingReadings])],
     } : {}),
     lines: [...nativeLines, ...lines],
-    blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...native.blocks,...blocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...native.blocks, ...blocks],
+    blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...native.blocks,...ownedBlocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...native.blocks, ...ownedBlocks],
     diagnostics: [
       ...(native.diagnostics ?? []),
       ...(scan?.diagnostics ?? []),

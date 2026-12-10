@@ -70,6 +70,9 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
   // A gutter must be witnessed across the entire band, not independently guessed per row.
   const lEnd=Math.max(...group.map(p=>right(p.l))),rStart=Math.min(...group.map(p=>p.r.x));
   if(rStart-lEnd<Math.max(input.minGutterWidth??0,1.5*h))continue;
+  // Do not supersede the established caption-led numeric matrix recognizer.
+  const numeric=(s:string)=>/^[+−-]?\d+(?:[.,]\d+)?(?:\s*[%°])?$/u.test(s.trim());
+  if(group.filter(p=>numeric(text(p.right))).length*2>=group.length)continue;
   const keys=group.map(p=>text(p.left).toLocaleLowerCase());
   if(new Set(keys).size!==keys.length)continue;
   // At least two thirds of the rows must exhibit asymmetry or an explicit
@@ -93,7 +96,7 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
    })};
   });
   const rect=restore(outer);
-  tables.push({id,pageIndex,type:'table',rect,bbox:rect,wordIds:words.map(w=>w.id),rows,
+  tables.push({id,pageIndex:input.pageIndex,type:'table',rect,bbox:rect,wordIds:words.map(w=>w.id),rows,
    confidence:Math.min(...words.map(w=>w.confidence)),text:rows.map(r=>r.cells.map(c=>c.text).join('\t')).join('\n'),
    ...(native?{source:'native-pdf'}:{}),verificationStatus:'draft',
    readingWarnings:['Paired borderless rows inferred from repeated source alignment and compact key/value evidence.']});
