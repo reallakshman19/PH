@@ -23,3 +23,16 @@ export function sameWorkspaceSpread(a: number, b: number): boolean {
   return Number.isSafeInteger(a) && Number.isSafeInteger(b) && a > 0 && b > 0
     && Math.floor(a / 2) === Math.floor(b / 2);
 }
+
+/** Retain the shell across structural edits only within the same open file.
+ * Layout validity does not imply equal geometry or permission to reuse pixels. */
+export function canRetainWorkspaceHost(previous: PageGraph<PageNode> | null | undefined,
+  next: PageGraph<PageNode> | null | undefined, previousGeneration: number | undefined, generation: number): boolean {
+  if (!previous || !next || previousGeneration !== generation || previous.pages.length === 0 || next.pages.length === 0) return false;
+  const ids = new Set<string>();
+  return next.pages.every(page => {
+    if (!page.pageId || ids.has(page.pageId) || !workspacePageSize(page, 1)) return false;
+    ids.add(page.pageId);
+    return true;
+  });
+}

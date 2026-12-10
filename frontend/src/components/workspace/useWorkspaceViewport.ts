@@ -88,7 +88,8 @@ export function useWorkspaceViewport({
     }
 
     const { offset, horizontalOffset } = retainedViewportOffsets(previous, {generation, mode:viewMode, page, zoom});
-    const isRevisionSwap = previous?.generation === generation && previous.documentKey !== documentKey;
+    const isRevisionSwap = previous?.generation === generation
+      && (previous.documentKey !== documentKey || previous.doc !== pdf);
     // A deliberate page jump on the same host should not reset an existing horizontal pan.
     const horizontal = previous?.root === root && !isRevisionSwap ? root.scrollLeft : horizontalOffset;
     const list = listRef.current;

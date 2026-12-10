@@ -129,7 +129,7 @@ import { snapToIsometricGrid, snapToOrthogonalGrid } from '@/core/cad-grid/gridM
 import type { CadGridMode, IsoplaneMode } from '@/core/cad-grid/types';
 import type { ScaleCalibration } from '@/core/annotations/types';
 import { useWorkspaceViewport } from './useWorkspaceViewport';
-import { sameWorkspacePageLayout, workspacePageSize } from './workspaceRevisionLayout';
+import { canRetainWorkspaceHost, sameWorkspacePageLayout, workspacePageSize } from './workspaceRevisionLayout';
 import type { PageGraph, PageNode } from '@/core/pages/types';
 import { EngineeringTakeoffPane, EngineeringWorkspacePane } from './EngineeringWorkspacePane';
 import { EngineeringSplit } from './EngineeringSplit';
@@ -366,7 +366,9 @@ export const DocumentWorkspace: React.FC = () => {
   // Its canonical layout alone can keep the virtual scroll host mounted.
   const keepRevisionLayout = React.useMemo(() => loadedPdf?.sessionGeneration === sessionGeneration
     && sameWorkspacePageLayout(loadedPdf.layout, pageGraph), [loadedPdf, sessionGeneration, pageGraph]);
-  const displayPageCount = pdfDoc?.numPages ?? (keepRevisionLayout ? pageGraph?.pages.length ?? 0 : 0);
+  const keepRevisionHost = React.useMemo(() => canRetainWorkspaceHost(loadedPdf?.layout, pageGraph,
+    loadedPdf?.sessionGeneration, sessionGeneration), [loadedPdf, pageGraph, sessionGeneration]);
+  const displayPageCount = pdfDoc?.numPages ?? (keepRevisionHost ? pageGraph?.pages.length ?? 0 : 0);
   const [guided, setGuided] = React.useState<{
     tool: PdfEnggTool; owner: DocumentMutationOwner; pdf: PDFDocumentProxy; crop?: GuidedCrop; output?: GuidedCanvasOutput;
   }>();
@@ -1506,7 +1508,7 @@ export const DocumentWorkspace: React.FC = () => {
     );
   }
 
-  if (loading && !keepRevisionLayout) {
+  if (loading && !keepRevisionHost) {
     return <div className="h-full flex items-center justify-center text-slate-500">Loading PDF…</div>;
   }
 
@@ -1514,7 +1516,7 @@ export const DocumentWorkspace: React.FC = () => {
     return <div className="h-full flex items-center justify-center text-red-600">Failed to load PDF: {loadError}</div>;
   }
 
-  if (!pdfDoc && !keepRevisionLayout) return null;
+  if (!pdfDoc && !keepRevisionHost) return null;
 
   const renderPage = (index: number) => {
     const pageNumber = index + 1;
@@ -1533,7 +1535,7 @@ export const DocumentWorkspace: React.FC = () => {
         : null;
 
     return (
-      <div key={pageNumber} data-workspace-page-slot={pageNumber} style={viewState.viewMode === 'continuous'
+      <div key={pageNode?.pageId ?? pageNumber} data-workspace-page-slot={pageNumber} data-workspace-page-id={pageNode?.pageId} style={viewState.viewMode === 'continuous'
         ? { width: 'max-content', minWidth: '100cqw', display: 'flex', justifyContent: 'center', padding: '16px 32px' }
         : { width: 'fit-content', margin: '16px auto', padding: '16px 32px' }}>
         {pdfDoc ? <PageSurfaceMemo

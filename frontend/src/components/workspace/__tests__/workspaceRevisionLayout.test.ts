@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PageNode } from '@/core/pages/types';
-import { sameWorkspacePageLayout, workspacePageSize, sameWorkspaceSpread } from '../workspaceRevisionLayout';
+import { canRetainWorkspaceHost, sameWorkspacePageLayout, workspacePageSize, sameWorkspaceSpread } from '../workspaceRevisionLayout';
 const page=(id:string,width=612,height=792,rotation:PageNode['rotation']=0):PageNode=>({pageId:id,documentKey:'doc',originalPageNumber:1,currentIndex:0,width,height,rotation});
 const graph=(...pages:PageNode[])=>({pages});
 describe('same-layout PDF revision continuity',()=>{
@@ -35,5 +35,24 @@ describe('two-page spread continuity',()=>{
   it('does not retain cover, invalid or distinct spread positions',()=>{
     expect(sameWorkspaceSpread(1,1)).toBe(true);
     for(const [a,b] of [[1,2],[2,4],[0,1],[-1,-1],[1.5,1.5],[NaN,NaN]])expect(sameWorkspaceSpread(a,b)).toBe(false);
+  });
+});
+
+describe('same-session structural scroll host',()=>{
+  const before=graph(page('A'),page('B'),page('C'));
+  it('retains the host for reorders, insertions, deletions and changed geometry without claiming equal layout',()=>{
+    for(const next of [graph(page('C'),page('A'),page('B')),graph(page('A'),page('X'),page('B'),page('C')),
+      graph(page('B'),page('C')),graph(page('A',400,500,90),page('B'),page('C'))]){
+      expect(canRetainWorkspaceHost(before,next,1,1)).toBe(true);
+      expect(sameWorkspacePageLayout(before,next)).toBe(false);
+    }
+  });
+  it('does not carry the old file shell into a different session',()=>{
+    expect(canRetainWorkspaceHost(before,before,1,2)).toBe(false);
+    expect(canRetainWorkspaceHost(before,before,undefined,2)).toBe(false);
+  });
+  it('does not construct an invented layout from missing, invalid or duplicate page geometry',()=>{
+    for(const next of [null,graph(),graph(page('A',NaN)),graph(page('A'),page('A'))])
+      expect(canRetainWorkspaceHost(before,next,1,1)).toBe(false);
   });
 });
