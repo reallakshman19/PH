@@ -3,6 +3,7 @@ import { PdfEditAdapter } from '@/adapters/pdf-edit/PdfEditAdapter';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { BorrowedBytesSource } from '@/adapters/document-source/BorrowedBytesSource';
 import { saveAnnotations } from '@/core/annotations/persistence';
+import { transferAppBookmarks } from '@/core/bookmarks/persistence';
 import { useAnnotationStore } from '@/core/annotations/store';
 import { normalizeAnnotationPageAnchors } from '@/core/annotations/pageAnchor';
 import type { PdfAnnotation } from '@/core/annotations/types';
@@ -521,6 +522,18 @@ export async function commitDocumentMutation(
 
   assertDocumentMutationOwner(owner);
   assertMaterializedAnnotationSnapshot();
+  if (sessionSnapshot.documentKey && sessionSnapshot.documentKey !== nextDocumentKey) {
+    try {
+      await transferAppBookmarks(sessionSnapshot.documentKey, nextDocumentKey,
+        sessionSnapshot.pageGraph, pageGraphForCommit, beforePageCount, afterPageCount);
+    } catch (error) {
+      warn('history', 'Custom bookmarks retained under the previous revision', { reason: String(error) });
+      useToastStore.getState().addToast({ type: 'info', title: 'Bookmark transfer warning',
+        message: 'Custom bookmarks remain available in the previous revision. The PDF edit can continue.' });
+    }
+    assertDocumentMutationOwner(owner);
+    assertMaterializedAnnotationSnapshot();
+  }
   const annotationSnapshot = useAnnotationStore.getState();
   let writerSnapshot = useWriterV2Store.getState();
   // Ordinary native content edits need no explicit Writer geometry transform,
