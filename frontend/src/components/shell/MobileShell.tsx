@@ -24,6 +24,7 @@ import {
   ArrowLeft,
   FolderOpen,
   FilePlus2,
+  FileText,
   Printer,
   Ruler,
   Save,
@@ -121,7 +122,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
 
   const hasStandaloneInspectorTab =
     inspectorTab === 'compliance'
-    || inspectorTab === 'redaction';
+    || inspectorTab === 'redaction'
+    || (inspectorTab === 'text' && !!documentKey);
 
   const hasInspectorContent =
     hasSelectionDrivenInspector
@@ -206,6 +208,8 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       >
         {hasInspectorContent ? (
           <div className="flex flex-col gap-2">
+            {/* A selected object must not make other modes unreachable. */}
+            <ModeBar />
             {hasStandaloneInspectorTab && !hasSelectionDrivenInspector ? (
               <button
                 type="button"
@@ -286,6 +290,11 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 Document Tools
               </div>
               <div className="grid grid-cols-2 gap-2">
+                {documentKey && <button type="button" data-testid="mobile-open-pdf-text"
+                  onClick={() => setInspectorTab('text')}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg border document-review-button text-xs font-medium text-left">
+                  <FileText className="w-4 h-4 shrink-0" /> PDF text
+                </button>}
                 <button
                   type="button"
                   data-testid="mobile-open-compliance-tab"

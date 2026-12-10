@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Locator } from '@playwright/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import {openWriterReviewMode} from './fixtures/documentReviewNavigation';
 
 // Exercise the actual Select Box extraction and editable preview, not a
 // fabricated review result. Desktop replays the owner's public page 6.
@@ -28,7 +29,7 @@ async function openTable(page: Page, narrow: boolean) {
   }
   const canvas=page.locator(`[data-page="${pageNumber}"] canvas`).first();
   await expect(canvas).toBeVisible();
-  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  await openWriterReviewMode(page);
   await page.getByRole('button',{name:'Copy Region',exact:true}).click();
   const layer=page.locator(`[data-select-box-copy-layer][aria-label="Select Box Copy layer page ${pageNumber}"]`);
   await layer.scrollIntoViewIfNeeded();

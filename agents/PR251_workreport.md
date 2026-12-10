@@ -9,12 +9,12 @@
 | Base commit | 368ce323abaaa70d458cebfafde6a9814582a348 |
 | Current HEAD | 45c9ec31e2fdddee57461596d72c90f37c18dbfb + A02 setup route reconciliation |
 | PR status | Draft open; no merge |
-| Current stage | 3 — A02 browser matrix and inherited lint correction |
-| Last completed stage | 20 cross-surface scenarios implemented; setup route reconciled |
+| Current stage | 4 — A03 actual browser navigation corrections |
+| Last completed stage | Analyzed completed release and cancelled browser shard; corrected mobile routes and Writer chip |
 | Engineering status | Six surface families migrated; paired theme controls |
-| Validation status | 22/22 token contrasts; 131079 regex equivalence cases; predecessor typecheck passed; successor runtime pending |
+| Validation status | 4/6 workflows success; release passed; browser shard 1 cancelled after 4 new failures |
 | Current blocker | No local GitHub checkout (DNS); CI runtime pending |
-| Exact next action | Inspect successor actual 25 browser results and six workflows; correct failures before merge decision |
+| Exact next action | Replay all 25 real color scenarios and verify compact navigation and table selection |
 ### Handover in 60 seconds
 Owner requested implementation after R01 plan. SelectBoxCopyResultPanel hardcodes white surfaces, inherits dark app text, and fails to pair input foreground/background. Existing themes.css has app and Writer tokens. Production styles/controls migrated across six families. Reference token checks passed; full browser matrix unexecuted. Risk: responsive clipping and portal/theme inheritance; verify exact browser outputs. Next native editing PR remains separate.
 ## 1. Mission and Engineering Intent
@@ -66,3 +66,6 @@ Added 20 actual-app Playwright configurations: five remaining surface families (
 
 ## Stage 3C — Source-route reconciliation
 Read actual GuidedPdfOcr wrapper. Profile radio and Read this area exist in setup region, not in the subsequent Source region OCR review. Corrected new test accordingly (no weakened assertions) and paired setup surface/back/redraw controls with existing color contract. Prior Frontend CI was cancelled by branch update; no completed predecessor browser count available. Current successor runs triggered. Current full matrix 25 scenarios including live theme switch; pending execution. Next A03 exact-head test results and real UI fixes; B01 remaining native editing failures in separate PR.
+
+## Stage 4 — A03 actual CI navigation RCA
+Exact predecessor ce2ec8ff2d5210e6033488a52877fc3fade6db89: Frontend 48448606775 release passed, shards 3/4 passed, shard 2 failed on same 14 inherited font cases, shard 1 cancelled with four completed new failures. Actual job 148818904128 logs: Select Box narrow light/dark seek desktop Write tab; verified OCR narrow seeks desktop OCR button; Writer desktop click intercepted by writer-honesty-chip. No full 25-case result. Confirmed MobileBottomTabBar uses More → ModeBar for Write and Annotate → More annotation tools for OCR Area, which reveals drawer after selection; native text inspector is not independently accessible without a selected item. Added shared real navigation fixture, existing More sheet mode bar remains available with selection, and existing PDF text inspector exposed through Document Tools on mobile. Informational Writer chip no longer captures underlying pointer actions; dismiss button still interactive. Writer browser test respects selection created by durable insertion and clicks actual body cell if necessary. All contrast, clipboard/CSV/edit and source assertions retained, no timeout increase, no workflow disabled. Runtime pending. Add ISS-004 mobile text/mode access and ISS-005 chip pointer interception to register. Existing PR252 separately corrects baseline native/font issues; reconcile overlap after review, no merge now.

@@ -3,6 +3,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
 import { openEnggTools } from './fixtures/enggTools';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import {openWriterReviewMode,openVerifiedOcrArea,openNativeReview} from './fixtures/documentReviewNavigation';
 
 type Theme='light'|'dark';
 type Surface='guided table'|'verified OCR'|'MTO'|'Writer table'|'native text';
@@ -86,10 +87,7 @@ async function guided(page:Page,surface:'guided table'|'MTO'){
   return {review,quantity:null};
 }
 async function verified(page:Page){
-  await page.getByRole('button',{name:'OCR',exact:true}).click();
-  await page.getByRole('tab',{name:'Annotate',exact:true}).click();
-  await page.getByRole('button',{name:'More',exact:true}).click();
-  await page.getByRole('menuitem',{name:/OCR Area/}).click();
+  await openVerifiedOcrArea(page);
   const capture=page.locator('[data-page="1"]').getByTestId('writer-overlay-capture');
   await capture.scrollIntoViewIfNeeded();
   const b=await capture.boundingBox();if(!b)throw Error('Missing OCR capture');
@@ -114,11 +112,13 @@ async function writer(page:Page){
   await review.getByRole('button',{name:'Insert Table',exact:true}).click();
   await expect(review.getByRole('status').filter({hasText:'Table inserted into Writer'})).toBeVisible();
   await review.getByRole('button',{name:'Back to PDF',exact:true}).click();
-  await page.getByRole('tab',{name:'Write',exact:true}).click();
+  await openWriterReviewMode(page);
   const box=page.locator('[data-writer-table-box-root]').first();
   await expect(box).toBeVisible();
-  await box.click({position:{x:8,y:8}});
   const properties=page.locator('[data-writer-table-properties="true"]');
+  // Durable table insertion already selects the inserted table. If selection
+  // is not present, exercise its real body cell, not a covered top-left chip.
+  if(!(await properties.isVisible()))await box.locator('[data-writer-table-body-cell]').first().click();
   await expect(properties).toBeVisible();
   const row=properties.getByRole('combobox').first();
   await row.selectOption('1');
@@ -130,7 +130,7 @@ async function writer(page:Page){
   return properties;
 }
 async function native(page:Page){
-  await page.getByTitle('PDF text',{exact:true}).click();
+  await openNativeReview(page);
   const review=page.getByTestId('existing-text-inspector');
   const select=review.getByTestId('existing-text-span-select');
   const option=select.locator('option').filter({hasText:'NATIVE NOTE'});
