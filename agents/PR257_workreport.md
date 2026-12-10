@@ -2,17 +2,17 @@
 ## 0. PR Mission Control
 | Mission | Robust editable PDF conversion; source ownership, table geometry and responsive page-fill editing |
 |---|---|
-| Source task | DOCX-IR; Owner authorized next A2, A3, B |
+| Source task | DOCX-IR; Owner authorized Mega Batches 1–3, consolidated roadmap |
 | PR | #257 draft OPEN, no merge authorization |
 | Branch | feat/docx-ir-a-owner-workflow |
 | Base commit | 40b4fa4bdebf4cc9a01abea0467f6cd737ebd362 |
-| Current production HEAD | 1e6e5b02ad3bd90296a9f9d316c6e929f8fbbd4e (report-only successor) |
+| Current production HEAD | Integrated mega-batch commit containing this report; parent 281602feb602de21cb68e906e8343eb27e010df4 |
 | Current stage | 2 — implementation and verification in progress |
 | Last completed stage | 1 — source investigation |
-| Engineering status | A2 root-cause corrections, A3 mixed source ownership, B sparse table geometry implemented; exact-head browser and Word proof pending |
-| Exact next action | Read latest PR head and exact-head OCR, WP05, Frontend logs; re-run affected browser scenarios and proceed with full source recognition benchmark |
+| Engineering status | Earlier A2 regression fixed in actual browser; MB1 source review and MB2/MB3 publication foundations implemented; new integrated candidate verification pending |
+| Exact next action | Verify integrated candidate OCR/native corpus/scale tests and six-page mixed browser; investigate broad scoped PDF text control failures independently |
 ### Handover in 60 seconds
-Previous head a06c2bad1722e18cf75cbf35787b3a9da17dcabe actually failed WP05 compiled-browser (30/38 passed, 8 failed) and OCR certification lint. New page-fill load test passed, but page component remounts discarded user intent after revisions. This is corrected with session-generation/page-ID scoped request state. Two inherited Main lint errors corrected; mixed OCR source index and page ID checked; conflicting overlapping readings retained; sparse-table anchors retained when cells lack coordinates. All changes on PR257, no merges. Highest risk: new implementation unverified in full runtime. Next action: inspect exact-head logs, then expand recognition and geometry benchmarks.
+Prior exact head de08227 passed WP05 browser 59/59 incl 38/38 previous regression suite and OCR 112/112; broad Frontend shard 1 later had 12 scoped Form row failures (CONTROLZ vs CONTROL Z), other two shards passed, remaining jobs cancelled. Integrated code adds multi-table source selection, saved source-backed cell corrections, typed/page-owned correction matching, conflict preservation across JSON/Markdown/text/DOCX, rich header retention, shared cooperative Word projection. New corpus targets 12 actual generated PDFs / 24 native pages and tables, plus one six-page mixed browser PDF, and structured publication 10/158/500 pages. Actual new suite results pending. Highest risk broad native text oracle and unmeasured recognition/Word fidelity. Do not merge.
 ## 1. Mission and engineering intent
 Preserve physical page and table ownership when OCR workers return out of order. Avoid expensive native page-fill enumeration on unrequested pages. Reuse Table Pro, OCR, Writer and common publication. Preserve source PDF bytes except explicit page-fill edits. Do not create qualification gates, new stores, mocks or automatic merges. For document OCR, first table in captured selection order is reviewed with its actual parent page identity; if first selected page has no table, do not move a later table's source geometry there. Explicitly marked area OCR remains on the selected source page. Page-fill icon explicitly loads per physical page, then refreshes requested page on revision updates.
 
@@ -22,13 +22,14 @@ Preserve physical page and table ownership when OCR workers return out of order.
 | Initial report and Main reconciliation | High | DONE | 1/2 | 21 non-report paths carried from PR255/256 |
 | OCR first selected table ownership | High | IMPLEMENTED | 2 | Earlier source selection and tests retained |
 | Page-fill explicit load | High | VALIDATED | 2 | New explicit-load browser case passed at a06c2ba; revision regression separately open |
-| A2 fill request persistence | High | IMPLEMENTED | 2 | 175db2d; session-generation/page-ID intent across remounts, 3 tests |
+| A2 fill request persistence | High | VALIDATED | 2 | de08227 WP05 38/38, all 8 previous regressions recovered |
 | A2 inherited lint | High | IMPLEMENTED | 2 | 175db2d; BookmarksSidebar snapshot ownership and writerRevisionOwnership test syntax |
 | A3 mixed source identity and alternatives | High | IMPLEMENTED | 2 | 175db2d; foreign raster rejected from positioned and unlocated readings, overlapping alternatives retained |
 | B sparse table recovery | Critical | IMPLEMENTED | 2 | 1e6e5b0; reserve all measured cells before recovering missing geometry; ambiguous values retained, 2 tests |
-| Integrated 12-doc / 30-page benchmark | High | NOT_STARTED | 2 | Real source replay outstanding |
-| B full 24-table / 24-typography / 6-section validation | High | NOT_STARTED | 2 | Scope only partially implemented |
-| Full product falsifiers | Critical | IN_PROGRESS | 2 | Exact previous-head failures; new-head runtime results pending |
+| MB1 integrated corpus | High | IMPLEMENTED | 2 | 12 generated native PDF documents / 24 sheets and tables + one six-page mixed PDF; tests added not yet run |
+| MB2 advanced semantics | High | IN_PROGRESS | 2 | Rich header runs kept as real body rows; prior 24 heading variants and geometry sections; full external Word and advanced content matrix outstanding |
+| MB3 scale | High | IN_PROGRESS | 2 | Shared cooperative projection, 10/158/500 structured pages cold/warm + independent concurrent output; recognition timing/memory unmeasured |
+| Full product falsifiers | Critical | IN_PROGRESS | 2 | Previous focused runtime pass; new source-to-output tests pending |
 ## 3. Engineering item register
 | ID | Type | Priority | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
@@ -46,11 +47,20 @@ Preserve physical page and table ownership when OCR workers return out of order.
 | DEBT-001 | Debt | High | DEFERRED | Interactive conflicting-page correction and cross-route publication | Next A3 |
 | DEBT-002 | Debt | High | DEFERRED | Existing fallback for inconsistent measured edges; complete robust topology and crosspage continuity | Next B |
 | QST-001 | Question | High | INVESTIGATING | Owner source full native/scanned/mixed recognition and Word interoperability | Next |
+| ISS-008 | Defect | High | IMPLEMENTED | Document review only exposed one table; edits were local; existing source correction save integrated | MB1 |
+| ISS-009 | Defect | Critical | IMPLEMENTED | Correction lookup collided on target ID/type and could ignore physical page identity; actual-applied diagnostics only | MB1 |
+| ISS-010 | Defect | High | IMPLEMENTED | Conflicting source records absent from text/Markdown/JSON output | MB1 |
+| ISS-011 | Defect | High | IMPLEMENTED | Synthetic header projection could drop native rich runs; preserve actual source row | MB2 |
+| IMP-001 | Improvement | High | IMPLEMENTED | Shared portable projection yields at source page boundaries, avoids duplicate conversion algorithm | MB3 |
+| RISK-003 | Risk | High | INVESTIGATING | Broad browser 12 scoped native text failures CONTROLZ vs CONTROL Z; baseline test blob same, baseline actual output not yet compared; no test relaxation | Separate RCA |
+| DEBT-003 | Debt | High | DEFERRED | Full interactive resolution of conflicting page records, real mixed corpus recognition verification, native source Owner page, external Word/LibreOffice, 18 end-to-end scale measurements and worker isolation | Remaining MB1–3 |
 ## 4. Verification receipts
 Previous exact head a06c2bad1722e18cf75cbf35787b3a9da17dcabe: Guards, V3.1 Relay, Pages passed; OCR lint failed, job 148962629426; WP05 unit/focused job passed, compiled-browser job 148962630633 failed 8/38, 30 passed. First divergence after fill mutation: expected Page fills (n), received Load page fills. Explicit-load empty-page test passed. Full Frontend still running when inspected. Source logs: https://github.com/reallakshman19/PH/actions/runs/48491316622 and https://github.com/reallakshman19/PH/actions/runs/48491316424.
 A2/A3 commit 175db2dd4bad7594174d429d6ad80f50aa37d0b6; B commit 1e6e5b02ad3bd90296a9f9d316c6e929f8fbbd4e. Production-head runs at last observation: Guards 48492542783 and V3.1 Relay 48492542864 passed, WP05 48492542782 and OCR 48492542866 running, Pages 48492542794 running, Frontend 48492542840 pending. New test coverage: 3 request lifecycle tests, 1 new mixed page ownership test plus 1 expanded alternative assertion, 2 sparse geometry tests. No full-product PASS claimed.
 Critical falsifiers to execute on exact new head: C1 foreign page cannot enter mixed result; C2 sparse row cell ownership must not shift; C3 ambiguous/unverified text must survive editable publication with correct review label. General G1 fill intent survives same-session remount without leaking to another document; G2 no lost viewport, undo/redo, original native content. Previous head explicitly failed G1/G2 related browser scenarios; latest-head cases not yet executed/observed. Earlier A1 work report recorded 5/5 module checks and negative controls; these do not certify current changes. No test relaxation, no merge.
-## 5. Next three tasks
-A2-V: 6 workflows / 38 focused browser cases / 5 full-product falsifiers, verify production head and report-only successor, fix actual failures.
-A3-R: 12 documents / 30 pages / 6 mixed pages; resolve conflicting readings via review and persistence; benchmark actual recognition.
-B2: 24 regions / 24 typography variants / 6 multisection documents; complex cell ownership and multi-page table continuity, verify DOCX and CSV.
+## 5. Mega-batch verification receipts and next tasks
+Prior exact head de08227587481e9010333d5a52952f0f265389a3: WP05 focused 400+378 tests, compiled browser 59 total (38+5+2+1+2+1+2+8) passed, OCR 112 passed. Jobs 148967459757, 148967460313, 148967459828. Broad Frontend shard 1 job 148967640100 failed 12 scoped Form row cases; same inherited test blob as Main; do not assert Main runtime failure without replay. New code parent 281602f, integrated final candidate includes report and corpus. New tests: 6 shared-foundation cases, 12 native actual-PDF oracle cases, one 6-page real mixed OCR browser case, five structured scale/concurrency/recovery tests. Execute and retain result counts, exact ordered cells, actual emitted DOCX XML and native page identity; none of these new tests yet claimed passed. Five batch falsifiers: C1 stale page/type correction, C2 exact cell/blank/merge ownership, C3 conflict/output loss, G1 source mutation/leak, G2 cancellation and concurrent publication. Existing WP05 evidence validates previous fill lifecycle, not all new cases.
+Next major work:
+MB1 integration: complete 12 native documents + 1 mixed document (30 total pages, 24 native regions, 6 mixed), exact current CI and original Owner source within authorized environment; correction/project reopen and separate scoped native text RCA.
+MB2 advanced semantics: 24 typography variants, 6 multisection cases, 12 figures/10 equations/6 multilingual; multipage/borderless tables and external Word or LibreOffice edit/save/reopen.
+MB3 industrial scale: 10/158/500 pages, 18 end-to-end cold/warm measurements, 3 recovery cases/2 concurrent conversions, worker memory and incremental reuse. Current scale harness measures 6 structured publication runs only. No new production gates or automatic merge. Consolidate substantial changes and CI per batch; ask before IR if >2000 changed coding lines.

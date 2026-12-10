@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import JSZip from 'jszip';
 import {listOcrReviewTables} from '../selectOcrReviewTable';
-import {createOcrTableReviewModel,updateOcrTableReviewCellText,renameOcrTableReviewColumn} from '../ocrTableReviewModel';
+import {createOcrTableReviewModel,updateOcrTableReviewCellText,renameOcrTableReviewColumn,ocrTableReviewModelToWriterTableData} from '../ocrTableReviewModel';
 import {collectTableReviewCorrections,mergeTableReviewCorrections} from '../ocrTableReviewCorrections';
 import {applyOcrCorrectionsToDocument,createOcrCorrection,upsertOcrCorrection} from '../ocrCorrections';
 import {exportOcrDocumentDocx} from '../export/exportOcrDocumentDocx';
@@ -53,6 +53,13 @@ describe('DOCX mega batch shared source foundation',()=>{
   const ast=JSON.parse(exportOcrToJson(raw));expect(ast.pages[0].sourceAlternatives[0].blocks[0].rows[1].cells[0].text).toBe('999');
   const out=await exportOcrDocumentDocx(raw),xml=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
   expect(xml).toContain('999');expect(xml).toContain('conflicting source reading');
+ });
+ it('retains rich source header as a real editable row rather than losing script formatting',async()=>{
+  const t=table('unit','001');t.rows[0].cells[0].text='cm3';
+  t.rows[0].cells[0].runs=[{text:'cm'},{text:'3',script:'super'}];
+  const model=createOcrTableReviewModel(t),data=ocrTableReviewModelToWriterTableData(model);
+  expect(data.hasHeaderRow).toBe(false);
+  expect(data.rows[0].cells[0].runs?.some(r=>r.text==='3'&&r.script==='super')).toBe(true);
  });
  it('cooperative projection matches synchronous result and cancels between physical pages',async()=>{
   const elements=convertOcrDocumentToWriterElements(doc(Array.from({length:10},(_,i)=>page(i,[table('t'+i,String(i))])))).elements;
