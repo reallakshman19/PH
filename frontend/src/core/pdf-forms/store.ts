@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { useSessionStore } from '@/core/session/store';
+import { useToastStore } from '@/core/toast/store';
 import { captureDocumentMutationOwner, isDocumentSessionOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { formValuesEqual, reconcileFormRevision } from './formRevisionReconciliation';
 import { extractPdfFormFields } from './acroFormEngine';
@@ -89,9 +90,13 @@ export const useAcroFormStore = create<AcroFormState & AcroFormActions>((set, ge
       const extracted = await extractPdfFormFields(bytes);
       if (seq !== hydrationSeq || (owner && !sourceOwnerCurrent(owner))) return;
       const previous = preserve && sameSourceLineage(owner) ? get() : undefined;
-      const next = reconcileFormRevision(extracted.fields, previous);
+      const { conflicts, ...next } = reconcileFormRevision(extracted.fields, previous);
       hydratedOwner = owner;
       set({ documentKey, fields: [...extracted.fields], ...next, loading: false });
+      if (conflicts.length) useToastStore.getState().addToast({
+        type: 'info', title: 'Form fields changed in the PDF',
+        message: 'Previous form values could not be carried to changed or removed fields: ' + conflicts.join(', '),
+      });
     })().finally(() => { if (seq === hydrationSeq) pending = undefined; });
     pending = { key: documentKey, bytes, owner, promise };
     return promise;
