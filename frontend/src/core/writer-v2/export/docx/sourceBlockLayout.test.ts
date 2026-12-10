@@ -1,0 +1,40 @@
+import {describe,it,expect} from 'vitest';
+import {applySourceBlockLayout,type SourceBlockRect} from './sourceBlockLayout';
+import {WRITER_PAGE_PRESETS} from '../../types';
+import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock} from './types';
+import {buildWriterDocxDocument} from './buildWriterDocxDocument';
+import {createWriterDocxAssetResolver} from './writerDocxAssetResolver';
+import JSZip from 'jszip';
+const setup=WRITER_PAGE_PRESETS.Letter;
+const para=(id:string):PortableParagraphBlock=>({type:'paragraph',elementId:id,pageIndex:0,children:[{text:'Measured source line',style:{fontSize:10,fontFamily:'Arial'}}]});
+const image=(id:string):PortableImageBlock=>({type:'image',elementId:id,pageIndex:0,width:40,height:25,src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kv1sAAAAASUVORK5CYII='});
+const map=(pairs:[string,SourceBlockRect][])=>new Map(pairs);
+describe('source line and leading image layout reconciliation',()=>{
+ it('CF1: independently positioned leading images are page anchored, not stacked as body text',async()=>{
+  const input:PortableExportBlock[]=[image('a'),image('b'),para('p')];
+  const measured=map([['a',{x:80,y:80,width:40,height:25}],['b',{x:450,y:75,width:40,height:25}],['p',{x:80,y:150,width:200,height:10,lineCount:1,lineInkHeight:10}]]);
+  const output=applySourceBlockLayout(input,measured,[setup]);
+  expect(output[0]).toMatchObject({sourceAnchor:{x:80,y:80}});expect(output[1]).toMatchObject({sourceAnchor:{x:450,y:75}});
+  expect(output[2]).toMatchObject({typography:{before:150-setup.marginTop}});
+  const doc=await buildWriterDocxDocument({blocks:output,assets:createWriterDocxAssetResolver(),sourcePageSetups:[setup]});
+  const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+  expect(xml.match(/<wp:anchor /g)).toHaveLength(2);expect(xml).toContain('<wp:posOffset>1016000</wp:posOffset>');expect(xml).toContain('<wp:posOffset>5715000</wp:posOffset>');
+ });
+ it('CF2: measured line reserve uses only available blank margin, never changes font size',()=>{
+  const input=para('p');const out=applySourceBlockLayout([input],map([['p',{x:100,y:150,width:440,height:40,linePitch:15,lineCount:3,lineInkHeight:10}]]),[setup])[0] as PortableParagraphBlock;
+  expect(out.typography?.right).toBeLessThan(0);expect(out.typography?.right).toBeGreaterThanOrEqual(-10);
+  expect(out.children).toEqual(input.children);expect(out.typography?.linePoints).toBe(15);
+ });
+ it('CF3: measured line leading is not added a second time to the next physical gap',()=>{
+  const output=applySourceBlockLayout([para('a'),para('b')],map([['a',{x:100,y:100,width:200,height:40,linePitch:15,lineCount:3,lineInkHeight:10}],['b',{x:100,y:160,width:200,height:10,lineCount:1,lineInkHeight:10}]]),[setup]);
+  expect((output[1] as PortableParagraphBlock).typography?.before).toBe(15);
+ });
+ it('GF1: adjacent column keeps its physical lane boundary',()=>{
+  const output=applySourceBlockLayout([para('p')],map([['p',{x:100,y:100,width:180,height:40,lineCount:3,lineInkHeight:10,laneRight:300}]]),[setup])[0] as PortableParagraphBlock;
+  expect(output.typography?.right).toBe(setup.width-setup.marginRight-300);
+ });
+ it('GF2: overlapping or captioned images remain editable inline content',()=>{
+  const output=applySourceBlockLayout([image('a'),{...image('b'),caption:'Measured caption'},para('p')],map([['a',{x:80,y:130,width:40,height:25}],['b',{x:450,y:75,width:40,height:25}],['p',{x:80,y:150,width:200,height:10}]]),[setup]);
+  expect((output[0] as PortableImageBlock).sourceAnchor).toBeUndefined();expect((output[1] as PortableImageBlock).sourceAnchor).toBeUndefined();
+ });
+});

@@ -1,6 +1,9 @@
 import {
   AlignmentType,
   ImageRun,
+  HorizontalPositionRelativeFrom,
+  VerticalPositionRelativeFrom,
+  TextWrappingType,
   LineRuleType,
   Paragraph,
   TextRun,
@@ -65,10 +68,11 @@ export async function renderImageBlock(
     return figurePlaceholder('[Figure needs layout adjustment]', caption);
   }
 
+  const anchor=block.sourceAnchor;
   const imageParagraph = new Paragraph({
     ...(block.sourceIndent!==undefined?{alignment:AlignmentType.LEFT,indent:{left:ptToTwip(block.sourceIndent)},...(caption?{keepNext:true}:{})}:caption?{alignment:AlignmentType.CENTER,keepNext:true}:{}),
     keepLines: true,
-    spacing: {
+    spacing: anchor?{before:0,after:0,line:20,lineRule:LineRuleType.EXACT}:{
       before: block.sourceBefore===undefined?120:ptToTwip(block.sourceBefore),
       after: caption ? 40 : 120,
     },
@@ -80,6 +84,7 @@ export async function renderImageBlock(
           width: size.width,
           height: size.height,
         },
+        ...(anchor?{floating:{horizontalPosition:{relative:HorizontalPositionRelativeFrom.PAGE,offset:Math.round(anchor.x*12700)},verticalPosition:{relative:VerticalPositionRelativeFrom.PAGE,offset:Math.round(anchor.y*12700)},wrap:{type:TextWrappingType.NONE},allowOverlap:true,layoutInCell:false}}:{}),
         altText: {
           title: block.altText ?? 'Writer image',
           description: block.altText ?? '',

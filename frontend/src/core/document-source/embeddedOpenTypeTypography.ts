@@ -39,7 +39,7 @@ export function embeddedOpenTypeTypography(bytes: unknown): NativeFontTypography
    text=String.fromCharCode(...raw);score=language===0?2:1;
   }else continue;
   text=text.trim();
-  if(!text||/[\u0000-\u001f\u007f]/u.test(text))continue;
+  if(!text||Array.from(text).some(ch=>{const code=ch.charCodeAt(0);return code<32||code===127;}))continue;
   const old=records.get(id);
   if(!old||score>old.score)records.set(id,{text,score});
  }

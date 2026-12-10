@@ -18,5 +18,7 @@ export function measureSourceBlockGeometry(page:OcrPageResult,block:OcrAnyBlock,
  const pitches=lines.slice(1).map((r,i)=>r.y-lines[i].y);
  const median=pitches.slice().sort((a,b)=>a-b)[Math.floor(pitches.length/2)];
  const linePitch=pitches.length&&median>0&&pitches.every(p=>Math.abs(p-median)<=median*.2)&&lines.every(r=>r.height<=median)?median:undefined;
- return {...rect,...(neighbors.length?{laneRight:Math.min(...neighbors)}:{}),...(linePitch?{linePitch}:{})};
+ const measuredLines=lines.length&&lines.every(l=>l.width>0&&l.height>0&&Number.isFinite(l.height));
+ return {...rect,...(neighbors.length?{laneRight:Math.min(...neighbors)}:{}),...(linePitch?{linePitch}:{}),
+  ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height))}:{})};
 }

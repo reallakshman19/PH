@@ -141,6 +141,8 @@ export interface PortableTableBlock extends PortableBlockSource {
 export interface PortableImageBlock extends PortableBlockSource {
   sourceIndent?:number;
   sourceBefore?:number;
+  /** Physical page-relative position for independently placed leading images. */
+  sourceAnchor?:{x:number;y:number};
   type: 'image';
 
   /**
