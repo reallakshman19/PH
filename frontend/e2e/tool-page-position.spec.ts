@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { captureStructuralViewport } from './fixtures/structuralViewport';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -88,11 +89,13 @@ test('keeps the visible page when switching tools and rebuilding the view', asyn
 test('keeps page identity through rotate, history, export and deletion', async ({ page }) => {
   await page.getByRole('tab', { name: 'Organize' }).click();
   await goToPage(page, 8);
+  const continuity=await captureStructuralViewport(page);
 
   await test.step('Rotate page 8', async () => {
     await page.getByRole('button', { name: 'Rotate selected or current pages' }).click();
     await expect(page.getByText('Rotated 1 page(s) by 90°.')).toBeVisible();
     await expectPage(page, 8);
+    await continuity.assertRetained();
   });
 
   await goToPage(page, 10);
@@ -101,11 +104,13 @@ test('keeps page identity through rotate, history, export and deletion', async (
     await page.getByTitle('Undo', { exact: true }).click();
     await expect(redo).toBeEnabled();
     await expectPage(page, 10);
+    await continuity.assertRetained();
   });
   await test.step('Redo the rotation while reading page 10', async () => {
     await redo.click();
     await expect(redo).toBeDisabled();
     await expectPage(page, 10);
+    await continuity.assertRetained();
   });
 
   await test.step('Bates numbering preserves the position within page 10', async () => {
@@ -164,7 +169,9 @@ test('keeps page identity through rotate, history, export and deletion', async (
     await page.getByRole('dialog', { name: 'Delete page?' }).getByRole('button', { name: 'Delete page', exact: true }).click();
     await expect(statusPage(page)).toHaveAttribute('aria-label', 'Page 12 of 12');
     await expectPage(page, 12);
+    await continuity.assertRetained();
   });
+  await continuity.dispose();
 });
 
 test('search navigates on request and stays out of edits and ordinary page navigation', async ({ page }) => {
@@ -201,9 +208,12 @@ test('collation keeps the original page visible at its new page number', async (
     page.getByTestId('organize-menu-collate').click(),
   ]);
   await chooser.setFiles({ name: 'collation-donor.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await donor.save()) });
+  const continuity=await captureStructuralViewport(page);
   await page.getByTestId('collate-submit-button').click();
 
   await expect(page.getByText('Collation Complete', { exact: true })).toBeVisible();
   await expect(statusPage(page)).toHaveAttribute('aria-label', 'Page 10 of 15');
   await expectPage(page, 10);
+  await continuity.assertRetained();
+  await continuity.dispose();
 });

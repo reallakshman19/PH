@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 import { buildTestPdf } from './fixtures/testPdf';
+import { measureViewportMotion } from './fixtures/viewportMotion';
 
 /**
  * Journey 1 — open a real PDF, place a real annotation via the actual UI,
@@ -14,7 +15,7 @@ import { buildTestPdf } from './fixtures/testPdf';
  * pdfjs-dist to prove the PDF contains a native annotation rather than only
  * additional page-content drawing operators.
  */
-test('open PDF, annotate, save, reopen, annotation persists', async ({ page }) => {
+test('open PDF, annotate, save, reopen, annotation persists', async ({ page },testInfo) => {
   await stubNativeFilePickers(page);
   await page.goto('./');
   await page.getByRole('button', { name: 'Browse Files' }).waitFor({ state: 'visible' });
@@ -46,15 +47,19 @@ test('open PDF, annotate, save, reopen, annotation persists', async ({ page }) =
   const stickyNote = page.getByRole('button', { name: 'Sticky Note', exact: true });
   await expect(stickyNote).toBeEnabled({ timeout: 15_000 });
   await stickyNote.click();
-  await pageSurface.click({ position: { x: 120, y: 160 } });
-
-  // Prove that placement committed and rendered before switching tools or saving.
-  await expect(pageSurface.getByText('New note', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await pageSurface.scrollIntoViewIfNeeded();
+  await measureViewportMotion(page,testInfo,{pageNumber:1,label:'sticky-note-placement',retainRaster:true},async()=>{
+    await pageSurface.click({ position: { x: 120, y: 160 } });
+    await expect(pageSurface.getByText('New note', { exact: true })).toBeVisible({ timeout: 15_000 });
+  });
 
   // Place a distinct comment via the primary annotation toolbar.
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  await pageSurface.click({ position: { x: 220, y: 250 } });
-  await expect(pageSurface.getByText('New note', { exact: true })).toHaveCount(2, { timeout: 15_000 });
+  await pageSurface.scrollIntoViewIfNeeded();
+  await measureViewportMotion(page,testInfo,{pageNumber:1,label:'comment-placement',retainRaster:true},async()=>{
+    await pageSurface.click({ position: { x: 220, y: 250 } });
+    await expect(pageSurface.getByText('New note', { exact: true })).toHaveCount(2, { timeout: 15_000 });
+  });
 
   // Switch to the File mode tab to reach Save (the toolbar's real Open icon
   // is w-4 sized; the mode tab itself also uses a folder-open icon at a

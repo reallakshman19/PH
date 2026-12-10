@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { PDFDict, PDFDocument, PDFHexString, PDFName, PDFString, rgb } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { captureStructuralViewport } from './fixtures/structuralViewport';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -90,10 +91,12 @@ for (const source of ['sample', 'picked PDF'] as const) {
     }
 
     await page.getByRole('tab', { name: 'Organize', exact: true }).click();
+    const continuity=await captureStructuralViewport(page);
     await page.getByRole('button', { name: 'Delete selected or current pages', exact: true }).click();
     await page.getByRole('dialog', { name: 'Delete page?' })
       .getByRole('button', { name: 'Delete page', exact: true }).click();
     await expectPage(page, 4, 7);
+    await continuity.assertRetained();
     await expect(textLayer(page, 4).first()).toBeAttached();
     await expect.poll(() => textLayer(page, 4).allTextContents()).not.toEqual(originalText);
     const survivingText = await textLayer(page, 4).allTextContents();
@@ -124,6 +127,7 @@ for (const source of ['sample', 'picked PDF'] as const) {
     // Original page five survives the delete. Undo restores page four ahead
     // of it, so the same visible sheet is now physically page five again.
     await expectPage(page, 5, 8);
+    await continuity.assertRetained();
     await expect.poll(() => textLayer(page, 5).allTextContents()).toEqual(survivingText);
     await expect(redo).toBeEnabled();
     if (survivingTop !== null) {
@@ -141,6 +145,8 @@ for (const source of ['sample', 'picked PDF'] as const) {
     await goToPage(page, 5, 8);
     await redo.click();
     await expectPage(page, 4, 7);
+    await continuity.assertRetained();
+    await continuity.dispose();
     await expect.poll(() => textLayer(page, 4).allTextContents()).toEqual(survivingText);
     await expect(redo).toBeDisabled();
     if (source === 'picked PDF') {

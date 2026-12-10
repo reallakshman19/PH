@@ -3,6 +3,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFName, StandardFonts, degrees } from 
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import fs from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { measureViewportMotion } from './fixtures/viewportMotion';
 
 /**
  * ALT-WP-01 Stage-2 browser contract. Uses only the real user-visible
@@ -133,7 +134,10 @@ for (const mark of ['Highlight', 'Underline', 'Strikeout', 'Squiggly'] as Mark[]
       await page.getByRole('tab', { name: 'View' }).click();
       await page.getByRole('button', { name: 'Select', exact: true }).click();
       await mouseSelect(page, 'ALPHA VALVE');
-      await page.locator('[data-page="1"]').getByRole('button', { name: mark, exact: true }).click();
+      await measureViewportMotion(page,info,{pageNumber:1,label:mark+'-markup-'+target,retainRaster:true},async()=>{
+        await page.locator('[data-page="1"]').getByRole('button', { name: mark, exact: true }).click();
+        await expect(page.locator('[data-page="1"] [data-annotation-type="'+mark.toLowerCase()+'"]')).toHaveCount(1);
+      });
       const saved = await save(page, info);
       const native = await readNative(saved);
       expect(native.subtype).toBe(mark === 'Strikeout' ? 'StrikeOut' : mark);

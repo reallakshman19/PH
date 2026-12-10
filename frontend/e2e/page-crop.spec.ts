@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { degrees, PDFDocument } from 'pdf-lib';
 import { editableCopyAction } from './fixtures/fileRecovery';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { captureStructuralViewport } from './fixtures/structuralViewport';
 
 async function open(page: Page, bytes: Uint8Array, name = 'crop-fixture.pdf') {
   await stubNativeFilePickers(page);
@@ -41,10 +42,15 @@ test('native crop from Page actions survives undo, redo, save, fresh reopen and 
   await tool.getByLabel('Bottom', { exact: true }).fill('9');
   await tool.getByLabel('Left', { exact: true }).fill('17');
   await expect(tool.getByText(/Visible area: 282.0 × 199.0 pt/)).toBeVisible();
+  const continuity=await captureStructuralViewport(page);
   await tool.getByRole('button', { name: 'Apply crop' }).click();
   await expect(page.getByText('Crop Margins Complete', { exact: true })).toBeVisible();
+  await continuity.assertRetained();
   await page.getByTitle('Undo', { exact: true }).click();
+  await continuity.assertRetained();
   await page.getByTitle('Redo', { exact: true }).click();
+  await continuity.assertRetained();
+  await continuity.dispose();
   const cropped = await save(page);
   const output = await PDFDocument.load(cropped);
   expect(output.getPage(0).getCropBox()).toEqual({ x: 32, y: 47, width: 199, height: 282 });
@@ -84,8 +90,11 @@ test('resize the sheet at 100% from Pages and preserve source form coordinates',
   await tool.getByTestId('custom-height-input').fill('180');
   await expect(tool.getByText(/400.0 × 180.0 pt · 100% scale/)).toBeVisible();
   await expect(tool.getByText('A smaller sheet may hide content at the edges.')).toBeVisible();
+  const continuity=await captureStructuralViewport(page);
   await tool.getByRole('button', { name: 'Apply resize', exact: true }).click();
   await expect(page.getByText('Page Size Updated', { exact: true })).toBeVisible();
+  await continuity.assertRetained();
+  await continuity.dispose();
   const resized = await PDFDocument.load(await save(page));
   expect(resized.getPage(0).getMediaBox()).toEqual({ x: 40, y: -10, width: 180, height: 400 });
   expect(resized.getPage(0).getCropBox()).toEqual(resized.getPage(0).getMediaBox());
