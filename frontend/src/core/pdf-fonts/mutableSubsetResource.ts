@@ -1,4 +1,5 @@
-import type { PDFDocument, PDFFont } from 'pdf-lib';
+type PDFDocument = import('pdf-lib').PDFDocument;
+type PDFFont = import('pdf-lib').PDFFont;
 
 /**
  * A subset embedder is mutable only until the first PDF serialization.

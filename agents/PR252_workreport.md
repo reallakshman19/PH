@@ -7,12 +7,12 @@
 | PR number | 252 |
 | Branch | fix/native-edit-source-reflow-b01 |
 | Base commit | 368ce323abaaa70d458cebfafde6a9814582a348 |
-| Current HEAD | cfd7b66 plus Stage 6C; see exact branch HEAD |
+| Current HEAD | 8e014e0 plus Stage 7C; see branch HEAD |
 | PR status | Draft open |
-| Current stage | 7B — R02-B2 publication ownership / R02-C markup identity |
+| Current stage | 7C — integration and lint reconciliation |
 | Last completed stage | Source-owned reflow and native font control correction |
-| Engineering status | Native subset crash corrected, 60 actual browser edits confirmed; shared form/outline context implemented |
-| Validation status | Exact predecessor completes 100 native edits and readback; four reopen locator false failures; new production changes pending CI |
+| Engineering status | 100/100 integrated native edits; publication ownership and highlight identity corrected; CI pending |
+| Validation status | Predecessor 6277 portable tests passed, 5 skipped; new head integration pending |
 | Current blocker | Local checkout/network and browser navigation unavailable; actual CI artifacts and pinned compiled dependencies used |
 | Exact next action | Verify latest head, native reopen, highlights, shared publication and redo |
 ### Handover in 60 seconds
@@ -85,3 +85,6 @@ Exact predecessor fda8d72: WP05 compiled job 148862874295 executes all 100 nativ
 
 ## Stage 7B — Shared publication ownership and actual UI correction
 Shared publicationState captures same revision, annotation arrays, tombstones, legacy elements, forms, Writer identity and asset references; Save/flat/Writer/archival use shared form values and bookmark loader. Writer materialization now retains dirty fields and custom outlines. PDF/A flushes pending editor, captures existing owner, includes editable annotation composition when flatten=false, uses existing flat composer when requested, preserves forms/bookmarks even when no native changes need authorization and normalizes Writer page anchors. Existing ordinary-copy recovery remains; no new admission gate. HighlightNode now identifies committed highlight and excludes placement previews, same as UnderlineNode. Four-scale DOM tests added, original native geometry /AP checks unchanged. Corrected final reopen selector double escaping and preserve final PDFs for artifact evidence. New CI pending; 36 mixed cycles not yet executed, no claim of final annotation geometry or redo closure. 
+
+## Stage 7C — Exact predecessor release reconciliation
+Actual release job 148863039544: 6277 portable tests passed, 5 skipped, including 4 shared metadata tests and 4 subset lifecycle tests. Release failed on a type-only pdf-lib import in mutableSubsetResource.ts; convert to existing inline type alias pattern (no runtime import, no lint suppression). Separate browser shard 2 cancelled; shards 3/4 passed; shard 1 two confirmed missing highlight identity failures. No merge. Current CI is required for newly implemented publication ownership and reopen tests. 
