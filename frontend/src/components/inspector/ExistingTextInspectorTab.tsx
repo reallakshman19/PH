@@ -126,9 +126,11 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
     setReplacing,
   ] = React.useState(false);
   const activeCheck = React.useRef<AbortController | null>(null);
+  const pendingPreview = React.useRef<{key:string;bytes:Uint8Array;promise:Promise<ExistingTextUiCapability>} | null>(null);
   const clearCheck = React.useCallback(() => {
     activeCheck.current?.abort();
     activeCheck.current = null;
+    pendingPreview.current = null;
     setChecking(false);
     setCapability(null);
   }, []);
@@ -382,8 +384,8 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
       setCapability(null);
 
       try {
-        const next =
-          await checkExistingTextCapability({
+        const promise =
+          checkExistingTextCapability({
             pdfBytes:
               workingBytes,
             currentRevisionId:
@@ -395,6 +397,9 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
             signal:
               controller.signal,
           });
+        pendingPreview.current={key:JSON.stringify([documentKey,selectedSpan.id,replacementText,replacementFont]),
+          bytes:workingBytes,promise};
+        const next=await promise;
         if (!controller.signal.aborted) setCapability(next);
       } catch (error) {
         if (
@@ -415,6 +420,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
       } finally {
         if (activeCheck.current === controller) {
           activeCheck.current = null;
+          pendingPreview.current = null;
           setChecking(false);
         }
       }
@@ -424,10 +430,18 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
     if (!workingBytes || !documentKey || !selectedSpan || selectedSpan.revisionId !== documentKey || replacing) return;
     setReplacing(true);
     try {
+      // Apply remains available while Preview runs. Share the exact pending
+      // draft analysis instead of starting a concurrent mutable PDF/font plan.
+      const pending=pendingPreview.current;
+      let checked=capability;
+      if(pending?.bytes===workingBytes && pending.key===JSON.stringify([documentKey,selectedSpan.id,replacementText,replacementFont])){
+        try{checked=await pending.promise;}
+        catch(error){if(isOperationCancelledError(error))throw error;checked=null;}
+      }
       const result = await commitExistingTextDraft({
         pdfBytes: workingBytes, currentRevisionId: documentKey, span: selectedSpan,
         replacementText, styleOverride: replacementFont ? { fontFamily: replacementFont } : undefined,
-      }, capability);
+      }, checked);
       addToast({ type: result.strategy === 'editable-correction' ? 'info' : 'success',
         title: result.strategy === 'editable-correction' ? 'Editable correction saved' : 'Existing text updated',
         message: result.message });

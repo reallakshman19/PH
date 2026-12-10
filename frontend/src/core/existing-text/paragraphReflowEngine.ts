@@ -41,6 +41,7 @@ export function reflowParagraphText(
   replacementText: string,
   options?: ExistingTextParagraphReflowOptions,
   measureWidth: TextWidthMeasurementFn = defaultApproximateTextWidth,
+  preserveSourceLines = false,
 ): ExistingTextParagraphReflowResult {
   const fontSizePt = options?.fontSizePt ?? paragraph.fontSizePt;
   const leadingPt = options?.leadingPt ?? paragraph.leadingPt;
@@ -51,7 +52,7 @@ export function reflowParagraphText(
 
   const scale = (options?.horizontalScalePercent ?? options?.styleOverride?.horizontalScalePercent ?? 100) / 100;
   const tracking = options?.letterSpacingPt ?? options?.styleOverride?.letterSpacingPt ?? 0;
-  const wrappedLines = wrapMeasuredText(replacementText, columnWidthPt, text =>
+  const wrappedLines = preserveSourceLines ? replacementText.split(/\r\n?|\n/u) : wrapMeasuredText(replacementText, columnWidthPt, text =>
     (measureWidth(text, fontSizePt) + tracking * Math.max(0, Array.from(text).length - 1)) * scale);
 
   const firstBaseline = paragraph.lines[0]?.baselinePt ?? {

@@ -216,6 +216,31 @@ export async function evaluateExistingTextUiCapability(
     }
   }
 
+  // A physically selected Unicode edit must use the source-object writer,
+  // not the legacy ASCII operand-fit route. Recover from the actual selected
+  // resource before the secondary page-wide clearance/legacy fit analysis.
+  // The source-object planner still verifies the original show and visibility.
+  if (input.span.editability === 'native-replacement-candidate' &&
+      input.span.nativeSource && input.span.revisionId === input.currentRevisionId &&
+      prepared.page.content.complete && /[^\x20-\x7e]/u.test(input.replacementText) &&
+      !/\p{Cc}/u.test(input.replacementText)) {
+    const match = matchExistingTextSpanToContentStream({span:input.span,content:prepared.page.content});
+    if (match.status === 'matched') {
+      try {
+        const page=document.getPage(input.span.pageIndex);
+        const metadata=extractPdfFontFromPage(page,match.provenance.fontResourceName,lib);
+        const edit=metadata && await planExistingTextObjectRewrite(prepared.page.content,input.span,
+          match.provenance,intent,metadata,page,lib);
+        throwIfAborted(input.signal,'recover native Unicode edit');
+        if(edit) return {status:'native',intent:{...intent,nativeFontEdit:true},
+          provenance:match.provenance,nativeFit:edit.fit,fontMetadata:metadata};
+      } catch(error) {
+        if(isOperationCancelledError(error))throw error;
+        // Continue with the existing detailed analysis and correction paths.
+      }
+    }
+  }
+
   const { clearance, provenance, sourceFragment, sourceFragments } = await analyzeExistingTextPageEdit(
     document,
     lib,
@@ -270,6 +295,7 @@ export async function evaluateExistingTextUiCapability(
 
   if (
     !input.styleOverride &&
+    /^[\x20-\x7e]*$/.test(input.replacementText) &&
     (!isRotated || (clearance.fontMetadata?.subtype === 'TrueType' &&
       isRotatedNativePrefixIntent(input.span, intent))) &&
     clearance.nativeFit

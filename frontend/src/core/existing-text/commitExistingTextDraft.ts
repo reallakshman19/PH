@@ -193,10 +193,14 @@ export async function commitExistingTextDraft(
       schemaVersion: 1, paragraph, intent: { schemaVersion: 1, paragraphId: paragraph.paragraphId,
         pageIndex: paragraph.pageIndex, originalText: paragraph.fullText, replacementText: input.replacementText,
         styleOverride: input.styleOverride,
-        reflowOptions: { columnWidthPt: Math.max(input.span.advanceWidthPt, input.replacementText.length * input.span.fontSizePt * 0.6) },
+        // An ordinary single-row edit is not an implicit request to wrap.
+        // The reconstruction writer measures the actual selected font.
+        ...(!/[\r\n]/u.test(input.replacementText) ? {layoutMode:'preserve-source-lines' as const}
+          : {reflowOptions:{columnWidthPt:Math.max(input.span.advanceWidthPt,input.replacementText.length*input.span.fontSizePt*0.6)}}),
       },
     } }, 'toolbar', input.currentRevisionId));
-    if (outcome) return outcome;
+    if (outcome) return {...outcome,strategy:'reconstructed',message:outcome.message +
+      (reason?' Native replacement was unavailable: '+reason:' Source layout reconstruction used instead of direct native replacement.')};
   }
   assertCurrent();
   if (!input.replacementText.trim()) throw new Error(reason ?? 'Could not delete the selected source text; no correction was added.');

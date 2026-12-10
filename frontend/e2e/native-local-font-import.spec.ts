@@ -64,7 +64,10 @@ for(const style of styles){
       await select.selectOption(priorId);
       await field.fill(expected[i]);
       await page.getByTestId('existing-text-check-btn').click();
-      await expect(page.getByText(/Missing glyphs recovered from your matching local font/).first()).toBeVisible();
+      // A previous edit's success toast is not evidence for the current draft.
+      const inspector=page.getByTestId('existing-text-inspector');
+      await expect(inspector.getByText('Native replacement available',{exact:true})).toBeVisible();
+      await expect(inspector.getByText(/Missing glyphs recovered from your matching local font/)).toBeVisible();
       await apply.click();
       await expect(apply).toHaveText('Apply text edit');
       await expect.poll(async()=>await select.locator('option').evaluateAll((options,id)=>options.some(option=>(option as HTMLOptionElement).value===id),priorId)).toBe(false);
@@ -75,6 +78,8 @@ for(const style of styles){
       await page.getByRole('tab',{name:'File',exact:true}).click();
       const [saved]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
       const committed=new Uint8Array(await readFile((await saved.path())!));
+      const currentStreams=await decodedPage(committed,0);
+      expect(currentStreams.map(stream=>Buffer.from(stream).toString('latin1')).join('\n')).not.toContain('/PDFHubLayout');
       const reader=await getDocument({data:committed.slice()}).promise;
       try{
         const items=(await (await reader.getPage(1)).getTextContent()).items;
