@@ -20,7 +20,7 @@ export const loadAppBookmarks = async (documentKey: string): Promise<AppBookmark
   try {
     const record = await db.get(STORE_NAME, documentKey);
     return Array.isArray(record?.bookmarks) ? (record.bookmarks as AppBookmark[]) : [];
-  } finally { db.close(); }
+  } finally { db.close?.(); }
 };
 
 export const saveAppBookmarks = async (
@@ -29,7 +29,7 @@ export const saveAppBookmarks = async (
 ): Promise<void> => {
   const db = await getBookmarksDb();
   try { await db.put(STORE_NAME, { documentKey, bookmarks }); }
-  finally { db.close(); }
+  finally { db.close?.(); }
 };
 
 /** Custom bookmark destinations follow the physical page graph. The original
@@ -56,5 +56,5 @@ export async function transferAppBookmarks(
     });
     await tx.store.put({ documentKey: nextKey, bookmarks });
     await tx.done;
-  } finally { db.close(); }
+  } finally { db.close?.(); }
 }
