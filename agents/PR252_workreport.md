@@ -4,17 +4,17 @@
 |---|---|
 | Mission | Restore source-owned native editing, not font-only expansion |
 | Source task | R01 B01, inherited 18 browser failures |
-| PR number | PENDING |
+| PR number | 252 |
 | Branch | fix/native-edit-source-reflow-b01 |
 | Base commit | 368ce323abaaa70d458cebfafde6a9814582a348 |
-| Current HEAD | Stage 1 report |
-| PR status | Preparing |
-| Current stage | 1 — RCA |
-| Last completed stage | Main CI and actual browser artifact inspected |
-| Engineering status | Reflow direction evidence mismatch confirmed |
-| Validation status | 18 main failures; candidate not executed |
+| Current HEAD | ae6e3a966048372e1de916521e33eafe67871658 + report rename |
+| PR status | Draft open |
+| Current stage | 2 — initial corrective coding |
+| Last completed stage | Source-owned reflow and native font control correction |
+| Engineering status | Reflow source admission corrected; native control named; other groups pending |
+| Validation status | 18 baseline failures confirmed; 4 new actual-PDF tests committed, not yet executed |
 | Current blocker | Local full checkout unavailable previously; actual CI used |
-| Exact next action | Repair source-owned upright reflow admission and explicit font control name; add real PDF regressions |
+| Exact next action | Read exact-head CI; investigate Pan, Writer font controls and local glyph recovery |
 ### Handover in 60 seconds
 Main CI 48442991144: shard 1 four failures (three reflow, Pan editing), shard 2 fourteen font failures (four local recovery, five native font control, five Writer font control). Actual shard1 artifact 16353042696 contains reflow alerts "Choose one upright row or consecutive adjacent lines with the same font and left edge" on all three fixtures. The native catalog deliberately emits source geometry and text but no PDF.js direction; reflow requires span.direction==='ltr' unconditionally. Fix at reflow consumer with source evidence, not invented global direction. Native explicit font labels use nested label and option text; make accessible name explicit; five failures to be revalidated. Pan, Writer rich toolbar disabled, local font recovery remain separate RCA. Do not weaken existing assertions or misclassify genuine defects as invalid. 
 ## 1. Mission and Engineering Intent
@@ -23,16 +23,16 @@ Maintain physical source identity, exact content-stream ownership, untouched gra
 | Item | Priority | Status | Stage | Evidence |
 |---|---|---|---|---|
 | RCA main CI | Critical | VALIDATED | 1 | Actual logs and browser snapshots |
-| Source-owned reflow | Critical | ACCEPTED | 1 | Missing direction field in source catalog |
-| Explicit native font control | High | ACCEPTED | 1 | Five exact-label failures |
+| Source-owned reflow | Critical | IMPLEMENTED | 1A | Physical geometry and source identity retained |
+| Explicit native font control | High | IMPLEMENTED | 1A | Explicit accessible name; five failures pending replay |
 | Pan focus/edit lifecycle | High | INVESTIGATING | 1 | One timeout |
 | Writer font ownership | High | INVESTIGATING | 1 | Five disabled select failures |
 | Local glyph extraction fidelity | Critical | INVESTIGATING | 1 | Four failing cases |
 ## 3. Engineering Item Register
 | ID | Type | Severity | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
-| ISS-001 | Defect | Critical | ACCEPTED | Native source direction absent, legacy reflow rejects actual upright row | Yes |
-| ISS-002 | Defect | High | INVESTIGATING | Native font control exact accessible label missing in CI | Yes |
+| ISS-001 | Defect | Critical | IMPLEMENTED | Native source direction absent, legacy reflow rejects actual upright row | Yes |
+| ISS-002 | Defect | High | IMPLEMENTED | Native font control exact accessible label missing in CI | Yes |
 | ISS-003 | Defect | High | INVESTIGATING | Pan prevents inline editor activation | Yes |
 | ISS-004 | Defect | High | INVESTIGATING | Writer font control disabled while rich editor open | Yes |
 | ISS-005 | Defect | Critical | INVESTIGATING | Local font recovery fidelity | Yes |
@@ -42,3 +42,6 @@ Main 368ce323abaaa70d458cebfafde6a9814582a348; CI https://github.com/reallakshma
 
 ## Stage 1A — Source-owned reflow correction
 Implemented consumer-side upright ASCII eligibility for physically bound native rows without PDF.js direction, requires positive finite axis-aligned matrix and printable ASCII, retains same page/revision/font/geometry and existing resolveIndependentTextRow ownership checks. Explicit non-LTR or unknown unbound spans remain unsupported for native reflow (existing editable fallback). Added three actual PDF fixtures with source catalog spans, paint/spacing checks, native mutation, unchanged neighboring stream and PDF.js reopened text. Adversarial controls for absent identity, explicit RTL, non-ASCII and reflection. Explicit accessible name on native replacement font select (five exact label failures; runtime not yet revalidated). No changed original tests. Pan, Writer and local glyph groups remain investigating. Source-level analysis only until actual CI completes.
+
+## Stage 2 — PR #252 created and living report renamed
+https://github.com/reallakshman19/PH/pull/252. Draft, unmerged. Initial code targets 3 native reflow failures and 5 explicit font-control failures (not claimed fixed in runtime). 10 other inherited failures remain open. Separate from PR251; both touch the inspector, reconcile after color PR merge. No workflow alterations. Main still contains two lint errors corrected in PR251; avoid duplicate unrelated lint changes in this branch. Next: exact CI, then Pan focus and Writer/local font data recovery. Original source PDF full fidelity and 24 planned scenarios / 3 repeated save-reopen cycles not completed.
