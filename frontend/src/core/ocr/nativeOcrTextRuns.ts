@@ -1,4 +1,4 @@
-import type { NativeOcrTextRun,OcrBaseBlock } from './types';
+import type { NativeOcrTextRun,OcrBaseBlock,OcrBlockType } from './types';
 /** Source text is authoritative; only valid measured font sizes are serialized. */
 export function compactNativeTextRuns(runs:readonly NativeOcrTextRun[]):NativeOcrTextRun[]{
  const out:NativeOcrTextRun[]=[];
@@ -34,7 +34,7 @@ export function editNativeTextRuns(original:string,runs:readonly NativeOcrTextRu
  const adjacent=(replaced?slice(start,start+1)[0]:undefined)??slice(Math.max(0,start-1),start)[0]??slice(start,start+1)[0];
  return compactNativeTextRuns([...slice(0,start),{text:text.slice(start,text.length-end),fontSizePt:adjacent?.fontSizePt},...slice(original.length-end,original.length)]);
 }
-export function sourceTextEditorState(block:OcrBaseBlock,plainText:string,heading:boolean):string|undefined{
+export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},plainText:string,heading:boolean):string|undefined{
  const valid=block.nativeTextRuns?.length&&block.nativeTextRuns.map(r=>r.text).join('')===plainText;
  const strong=plainText.match(/\p{L}/u)?.[0];
  const rtl=!!strong&&/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(strong);

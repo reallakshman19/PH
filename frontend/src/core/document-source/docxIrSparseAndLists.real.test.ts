@@ -16,6 +16,7 @@ describe('actual native PDF sparse tables and bullet semantics',()=>{
   const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),sheet=pdf.addPage([620,700]);
   const matrix=[['TAG','PRESSURE','TEMP','UNIT'].slice(0,columns),['A01','12.50','200','kPa'].slice(0,columns),['A02','-40','125','kPa'].slice(0,columns),['A03','10','75','kPa'].slice(0,columns)];
   matrix[2][gap%2+1]='';
+  if(gap===2)matrix[3][2]='';
   sheet.drawText('Table 9: Design values',{x:40,y:640,size:12,font});
   for(const [r,row] of matrix.entries())for(const [c,text] of row.entries())if(text)sheet.drawText(text,{x:40+c*130,y:612-r*25,size,font});
   sheet.drawText('END OF SCHEDULE',{x:40,y:390,size:11,font});
