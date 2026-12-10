@@ -18,6 +18,7 @@ import { readExistingTextScopedProgram } from '../existing-text/existingTextPage
 import { nativeTableRuns } from './nativeTableRuns';
 import { reconcileCrossCellGlyphs } from './nativeTableGlyphReconciliation';
 import { exportWriterDocx } from '../writer-v2/export/writerDocxExporter';
+import { exportOcrDocumentDocx } from '../ocr/export/exportOcrDocumentDocx';
 import { partitionRuledComponents } from '../../../packages/table-pro/src/ruledComponents.js';
 
 async function sourcePdf(){
@@ -86,6 +87,34 @@ describe('shared disconnected native table query on real PDFs',()=>{
    const ids=blocks.flatMap(b=>b.wordIds??[]);
    expect(new Set(ids).size).toBe(ids.length);
    expect(new Set(structure!.words?.map(w=>w.id)).size).toBe(ids.length);
+  }finally{await doc.destroy();}
+ });
+ it('publishes both real native tables through the direct OCR DOCX route with exact ordered cells',async()=>{
+  const {doc,expected}=await sourcePdf();
+  try{
+   const structure=await readNativePageStructure(await doc.getPage(1),doc,signal());
+   expect(structure).toBeDefined();
+   const before=JSON.stringify(structure);
+   const result=await exportOcrDocumentDocx({
+    documentFingerprint:'native-source-direct-docx',createdAt:'2026-01-01T00:00:00Z',
+    engineId:'tesseract-js',profileId:'default',pages:[structure!],diagnostics:[],
+   },'Direct native engineering tables');
+   expect(result.fatal).toBe(false);
+   expect(result.sourcePageCount).toBe(1);
+   const xml=await (await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');
+   const dom=new DOMParser().parseFromString(xml,'application/xml');
+   const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+   const direct=(parent:Element,name:string)=>Array.from(parent.children).filter(el=>el.namespaceURI===ns&&el.localName===name);
+   const body=dom.getElementsByTagNameNS(ns,'body')[0];
+   expect(body).toBeDefined();
+   const tableCells=direct(body,'tbl').map(t=>direct(t,'tr').map(r=>direct(r,'tc').map(c=>
+    Array.from(c.getElementsByTagNameNS(ns,'t')).map(n=>n.textContent??'').join(''))));
+   // The independent authored matrix detects swapped or misplaced values,
+   // duplicated tables and missing blanks, not merely presence of tokens.
+   expect(tableCells).toEqual(expected);
+   const prose=direct(body,'p').flatMap(p=>Array.from(p.getElementsByTagNameNS(ns,'t')).map(n=>n.textContent??'')).join(' ');
+   expect(prose.match(/OUTSIDE TABLE/g)).toHaveLength(1);
+   expect(JSON.stringify(structure)).toBe(before);
   }finally{await doc.destroy();}
  });
  it('preserves a real merged engineering header and source-raised unit through native full-page Writer exports',async()=>{
