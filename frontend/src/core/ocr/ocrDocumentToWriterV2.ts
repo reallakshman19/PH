@@ -222,5 +222,5 @@ function headingEditorState(text:string,level:number,measuredSize?:number){
 /** A verified Unicode linear expression can enter Word as an editable math run.
  * Do not claim a structural LaTeX conversion for unknown syntax. */
 function isLinearSourceEquation(text:string):boolean{
- return /[=+−×÷≤≥≈∑∫√]/u.test(text)&&/^[\p{L}\p{N}\p{M}\p{Sm} .,:;()%/\-]+$/u.test(text)&&!/[\\^_{}\n]/u.test(text);
+ return /[=+−×÷≤≥≈∑∫√]/u.test(text)&&/^[\p{L}\p{N}\p{M}\p{Sm} .,:;()%/-]+$/u.test(text)&&!/[\\^_{}\n]/u.test(text);
 }
