@@ -23,7 +23,7 @@ describe('source layout production reconciliation',()=>{
    const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
    const table=page.blocks.find(b=>b.type==='table');
    expect(table?.type).toBe('table');if(table?.type!=='table')throw Error('No source table');
-   expect(table.rows.map(r=>r.cells.map(c=>c.text))).toEqual(rows.map(([k,v])=>[k+' :',v]));
+   expect(table.rows?.map(r=>r.cells.map(c=>c.text))).toEqual(rows.map(([k,v])=>[k+' :',v]));
    expect(table.wordIds).toHaveLength(18);expect(new Set(table.wordIds).size).toBe(18);
    expect(page.blocks.filter(b=>b!==table).flatMap(b=>b.wordIds??[]).some(id=>table.wordIds?.includes(id))).toBe(false);
   }finally{await doc.destroy();}
