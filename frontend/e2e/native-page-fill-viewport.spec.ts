@@ -26,6 +26,8 @@ test('removing native fills on page six preserves the continuous viewport across
   await page.getByRole('button',{name:/^Page 6\b/}).click();
   const viewport=page.getByRole('region',{name:'PDF viewport'});
   const toggle=page.locator('[data-page="6"]').getByTestId('native-page-fills-toggle');
+  await expect(toggle).toHaveAttribute('data-load-state','idle');
+  await toggle.click();
   await expect(toggle).toHaveText('Page fills (4)');
   // Monitor the actual scroll host across the whole commit, not only final position.
   const trace = await viewport.evaluateHandle(host => {
@@ -164,8 +166,9 @@ for (const width of [1080,1440]) {
         }
         await verify?.();
       };
-      await expect(toggle).toHaveText('Page fills (2)');
+      await expect(toggle).toHaveAttribute('data-load-state','idle');
       await select();
+      await expect(toggle).toHaveText('Page fills (2)');
       await surface.getByLabel('Fill color').fill('#00ff00');
       await measure(surface.getByRole('button',{name:'Apply color',exact:true}),2,async()=>{
         await expect(toggle).toHaveText('Page fills (2)');

@@ -4,6 +4,7 @@ import type { OcrJobRunnerPageInput } from '@/core/ocr/ocrJobRunner';
 import { useShallow } from 'zustand/react/shallow';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import type { OcrTableBlock } from '@/core/ocr/types';
+import { selectOcrReviewTable } from '@/core/ocr/selectOcrReviewTable';
 import type { OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import {
@@ -52,6 +53,7 @@ export interface OcrReviewWorkspaceProps {
 
 export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
   documentFingerprint,
+  selectedPages,
   pages,
   pdfBytes = null,
   showPageReview = true,
@@ -114,16 +116,13 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     ? store.confidenceSummary
     : null;
 
-  const documentTableBlocks = React.useMemo(() => {
-    if (!currentResult) return [];
-    return currentResult.pages.flatMap((page) =>
-      (page.blocks ?? []).filter((block): block is OcrTableBlock => block.type === 'table'),
-    );
-  }, [currentResult]);
+  const documentTableBlock = React.useMemo(() => currentResult
+    ? selectOcrReviewTable(currentResult, selectedPages)
+    : null, [currentResult, selectedPages]);
 
   const currentRegion = currentRegions.find(region=>region.id===selectedRegionId);
   const regionTableBlock=showAreaReview&&lastRegionTableBlock?.region===currentRegion?lastRegionTableBlock?.block:null;
-  const activeTableBlock=regionTableBlock??(showPageReview?documentTableBlocks[0]:null)??null;
+  const activeTableBlock=regionTableBlock??(showPageReview?documentTableBlock:null)??null;
 
   const currentWriterInsertionQueue = React.useMemo<OcrWriterInsertionQueueState>(() => ({
     candidates: writerInsertionQueue.candidates.filter(
