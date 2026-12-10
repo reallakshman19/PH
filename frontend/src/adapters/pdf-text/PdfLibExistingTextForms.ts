@@ -1,5 +1,5 @@
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
-import { planNativeBytePatches, sameDecodedBytes } from '@/core/existing-text/nativeBytePatch';
+import { planNativeBytePatches, sameDecodedBytes, type NativeBytePatch } from '@/core/existing-text/nativeBytePatch';
 import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
 import { nativeTextSourceKey, nativeTextSpanId, physicalNativeTextSource } from '@/core/existing-text/nativeTextSourceCatalog';
 import { byteSite, formInvocationPath, visitNativeFormScopes, type ByteSite, type Clip, type FormLink } from './nativeFormScopes';
@@ -115,7 +115,11 @@ function makePlan(
 
 type FormTextPlan = NonNullable<ReturnType<typeof makePlan>>;
 /** Physical occurrence writer reused by source-bound glyph operations. */
-type FormOccurrenceWritePlan = Pick<FormTextPlan, 'document' | 'lib' | 'leaf' | 'links' | 'payload'>;
+type FormOccurrenceWritePlan = Pick<FormTextPlan, 'document' | 'lib' | 'leaf' | 'links'> & (
+  { payload: string; layout?: never } | { payload?: never; layout: {
+    patches: readonly NativeBytePatch[]; resources: PDFDict; draw: string;
+  } }
+);
 type Resolution = { kind: 'none' } | { kind: 'unsafe'; reason: string } | { kind: 'editable'; plan: FormTextPlan };
 
 export function planExistingFormTextEdit(
@@ -231,9 +235,19 @@ export function applyExistingFormTextPlan(
   });
   const lastForm = links[links.length-1].form;
   const liveLeaf = lib.decodePDFRawStream(lastForm).decode();
-  const rewrittenLeaf = replaceSite(leaf, payload, liveLeaf);
+  const rewrittenLeaf = plan.layout
+    ? (() => {
+        const patched = planNativeBytePatches(liveLeaf, leaf.stream.decodedBytes, plan.layout.patches).bytes;
+        const prefix = new TextEncoder().encode('q\n');
+        const suffix = new TextEncoder().encode('\nQ\n' + plan.layout.draw + '\n');
+        const result = new Uint8Array(prefix.length + patched.length + suffix.length);
+        result.set(prefix); result.set(patched, prefix.length); result.set(suffix, prefix.length + patched.length);
+        return result;
+      })()
+    : replaceSite(leaf, payload!, liveLeaf);
   const pending: { ref: PDFRef; stream: PDFRawStream }[] = [];
   let rewrittenForm = cloneStream(plan, lastForm, rewrittenLeaf);
+  if (plan.layout) rewrittenForm.dict.set(name('Resources'), plan.layout.resources);
   for (let i = links.length - 1; i >= 0; i--) {
     const link = links[i];
     const ref = document.context.nextRef();
