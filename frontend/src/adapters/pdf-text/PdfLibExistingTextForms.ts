@@ -1,8 +1,8 @@
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { planNativeBytePatches, sameDecodedBytes, type NativeBytePatch } from '@/core/existing-text/nativeBytePatch';
 import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
-import { nativeTextSourceKey, nativeTextSpanId, physicalNativeTextSource } from '@/core/existing-text/nativeTextSourceCatalog';
-import { byteSite, formInvocationPath, visitNativeFormScopes, type ByteSite, type Clip, type FormLink } from './nativeFormScopes';
+import { nativeTextSourceKey, nativeTextSpanId, physicalNativeTextSource, type NativeTextSourceRecord } from '@/core/existing-text/nativeTextSourceCatalog';
+import { byteSite, formInvocationPath, visitNativeFormScopes, type ByteSite, type Clip, type FormLink, type FormScope } from './nativeFormScopes';
 import { decodeExistingTextString, existingTextCodeWidth } from '@/core/existing-text/fontDecoding';
 import type { ExistingTextNativeFitDiagnostic } from '@/core/existing-text/fitTypes';
 import type {
@@ -114,6 +114,17 @@ function makePlan(
 }
 
 type FormTextPlan = NonNullable<ReturnType<typeof makePlan>>;
+/** Caller has revalidated canonical row membership in this live scope. */
+export function planResolvedFormShow(document: PDFDocument, lib: Lib, scope: FormScope,
+  record: NativeTextSourceRecord, span: ExistingTextSpan, intent: ExistingTextEditIntent) {
+  const {candidate}=record;
+  const operation=candidate.placement && scope.program.operations[candidate.placement.operationIndex];
+  if(!operation || operation.rawStart===undefined || operation.rawEnd===undefined ||
+    !scope.program.operations.every(op=>op.operator!=='BI'&&op.operator!=='MP'&&op.operator!=='DP')) return;
+  const leaf=byteSite(scope.content,scope.program,operation.rawStart,operation.rawEnd);
+  if(!leaf) return;
+  return makePlan(document,lib,span,intent,candidate,operation,leaf,scope.links,scope.resources,scope.content,scope.clips);
+}
 /** Physical occurrence writer reused by source-bound glyph operations. */
 type FormOccurrenceWritePlan = Pick<FormTextPlan, 'document' | 'lib' | 'leaf' | 'links'> & (
   { payload: string; layout?: never; patches?: never } | { payload?: never; layout?: never; patches: readonly NativeBytePatch[] } | { payload?: never; patches?: never; layout: {
