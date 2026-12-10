@@ -1,3 +1,8 @@
+import { evaluateExistingTextUiCapability } from '../PdfLibExistingTextUiEvaluation';
+import { applySimpleExistingTextReplacementToDocument } from '../PdfLibExistingTextReplacement';
+import { eraseExistingTextSpanFromDocument } from '../PdfLibExistingTextErasure';
+import { createExistingTextDeleteIntent } from '@/core/existing-text/model';
+import { validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
 import { describe, expect, it } from 'vitest';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { createFrameFromSpans } from '@/core/existing-text/frameGeometry';
@@ -91,4 +96,35 @@ it('does not partially commit when a later replacement slot requires unobserved 
   expect(()=>applyNativeGlyphMutationToDocument(f.loaded,f.lib,{currentRevisionId:context.revisionId,
     span:f.row,range:{start:0,end:f.row.text.length},edit:{kind:'replace',text:'BA DC XX XX'}})).toThrow(/font recovery/);
   expect(f.loaded.getPage(0).node.get(f.lib.PDFName.of('Contents'))).toBe(before);
+});
+
+describe.each(patterns)('conventional Form row commands: %s',pattern=>{
+  it('validates Check and applies a native replacement through the existing command adapter',async()=>{
+    const f=await fixture(pattern);
+    const assessment=await evaluateExistingTextUiCapability({pdfBytes:f.bytes,currentRevisionId:context.revisionId,
+      span:f.row,replacementText:'BA DC FE HG'});
+    expect(assessment.status).toBe('native');
+    if(assessment.status!=='native')throw Error('Expected native row capability');
+    expect(validateReplaceExistingTextCommandPayload({schemaVersion:1,span:f.row,intent:assessment.intent,
+      provenance:assessment.provenance},context.revisionId)).toEqual([]);
+    const result=await applySimpleExistingTextReplacementToDocument(f.loaded,f.lib,{currentRevisionId:context.revisionId,
+      span:f.row,intent:assessment.intent,provenance:assessment.provenance});
+    expect(result.proof.fit.atomicFragmentCount).toBe(2);
+    const output=await f.loaded.save(),actual=await read(output,1),prior=await read(f.bytes,1);
+    expect(actual.filter(x=>x.y<350)).toEqual(prior.filter(x=>x.y<350));
+    expect(actual.filter(x=>x.y>350).map(x=>x.text).join('').replace(/\s/g,'')).toContain('BADCFEHG');
+    expect(actual.filter(x=>x.y>350).map(x=>x.text).join('').replace(/\s/g,'')).not.toContain('ABCDEFGH');
+    expect(await read(output,2)).toEqual(await read(f.bytes,2));
+  });
+  it('uses physical deletion through the existing Delete adapter without requiring visual inpaint',async()=>{
+    const f=await fixture(pattern);
+    const result=await eraseExistingTextSpanFromDocument(f.loaded,f.lib,{currentRevisionId:context.revisionId,
+      span:f.row,intent:createExistingTextDeleteIntent(f.row,'auto')});
+    expect(result.strategyApplied).toBe('native-excision');
+    expect(result.details.whiteoutEmitted).toBe(false);
+    const output=await f.loaded.save(),actual=await read(output,1),prior=await read(f.bytes,1);
+    expect(actual.filter(x=>x.y>350).map(x=>x.text).join('').replace(/\s/g,'')).toBe('CONTROLZ');
+    expect(actual.filter(x=>x.y<350)).toEqual(prior.filter(x=>x.y<350));
+    expect(await read(output,2)).toEqual(await read(f.bytes,2));
+  });
 });
