@@ -1,5 +1,6 @@
+import { invertFormLayoutTransform, formLayoutClipContains } from '@/core/existing-text/scopedFormLayoutGeometry';
 import { getExistingTextPageProgram } from '@/core/existing-text/existingTextPageProgram';
-import { listScopedNativeTextSourceItems, nativeTextSourceKey, physicalNativeTextSource } from '@/core/existing-text/nativeTextSourceCatalog';
+import { listScopedNativeTextSourceItems, nativeTextSpanId, nativeTextSourceKey, physicalNativeTextSource } from '@/core/existing-text/nativeTextSourceCatalog';
 import type { ExistingTextSpan } from '@/core/existing-text/types';
 import type { NativeBytePatch } from '@/core/existing-text/nativeBytePatch';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -45,7 +46,7 @@ export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly 
     const key = nativeTextSourceKey(span.nativeSource!);
     const run = runs.find(item => nativeTextSourceKey(item.nativeSource!) === key);
     const candidate = candidates.get(key);
-    if (!run || !candidate || run.text !== span.text || run.width !== span.advanceWidthPt
+    if (!run || !candidate || span.id !== nativeTextSpanId(span.nativeSource!) || run.text !== span.text || run.width !== span.advanceWidthPt
       || !run.transform.every((value, index) => value === span.transform[index])) throw Error('The selected Form text changed.');
     return candidate;
   });
@@ -81,12 +82,7 @@ export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly 
 export type ScopedFormFrame = ReturnType<typeof resolveScopedFormFrame>;
 
 export function scopedFrameContains(frame: ScopedFormFrame, x: number, y: number): boolean {
-  return frame.scope.clips.every(({ transform: [a,b,c,d,e,f], box }) => {
-    const det = a*d-b*c;
-    if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return false;
-    const u = (d*(x-e)-c*(y-f))/det, v = (a*(y-f)-b*(x-e))/det;
-    return u >= box[0] && u <= box[2] && v >= box[1] && v <= box[3];
-  });
+  return frame.scope.clips.every(({ transform, box }) => formLayoutClipContains(transform, box, x, y));
 }
 
 /** Map page-space layout into the original leaf Form coordinate system.
@@ -94,11 +90,7 @@ export function scopedFrameContains(frame: ScopedFormFrame, x: number, y: number
 export function writeScopedFormFrame(document: Doc, lib: Lib, frame: ScopedFormFrame, pageIndex: number,
   fontRef: import('pdf-lib').PDFRef, draw: (alias: import('pdf-lib').PDFName) => string, signal?: AbortSignal) {
   const { scope, patches } = frame;
-  const [a,b,c,d,e,f] = scope.clips[scope.clips.length - 1].transform;
-  const det = a*d-b*c;
-  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) throw Error('The Form coordinate transform is singular.');
-  const inverse = [d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det];
-  if (!inverse.every(Number.isFinite)) throw Error('The Form coordinate transform is invalid.');
+  const inverse = invertFormLayoutTransform(scope.clips[scope.clips.length - 1].transform);
   const resources = scope.resources.clone(document.context);
   const fontKey = lib.PDFName.of('Font');
   const fonts = resources.lookupMaybe(fontKey, lib.PDFDict)?.clone(document.context) ?? document.context.obj({});
