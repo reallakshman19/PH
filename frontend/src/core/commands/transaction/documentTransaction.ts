@@ -39,7 +39,7 @@ import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWriterStore';
 import {persistWriterAssetReferences} from '@/core/writer-v2/persistence/writerAssetDurability';
-import { normalizeWriterPageAnchors } from '@/core/writer-v2/writerPageAnchor';
+import { normalizeWriterPageAnchors, reanchorWriterElementsAfterPageGraphChange } from '@/core/writer-v2/writerPageAnchor';
 import { ownsPdfOverlayRevision, publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '@/core/writer-v2/persistence/writerFlowRevision';
 import {
   cloneOcrPageAnchoredState,
@@ -542,7 +542,11 @@ export async function commitDocumentMutation(
   const writerElementsFor = (current: typeof writerSnapshot) => {
     const elements = input.nextWriterElements ?? (ownsPdfOverlayRevision(current, sessionSnapshot.documentKey)
       ? current.elements : undefined);
-    return elements === undefined ? undefined : normalizeWriterPageAnchors(elements, pageGraphForCommit);
+    if (elements === undefined) return undefined;
+    if (implicitWriterTransfer && sessionSnapshot.pageGraph && pageGraphForCommit && sessionSnapshot.pageGraph !== pageGraphForCommit) {
+      return reanchorWriterElementsAfterPageGraphChange(elements, sessionSnapshot.pageGraph, pageGraphForCommit);
+    }
+    return normalizeWriterPageAnchors(elements, pageGraphForCommit);
   };
   let writerElementsToCommit = writerElementsFor(writerSnapshot);
   const ocrStoreSnapshot = useOcrStore.getState();
