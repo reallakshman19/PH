@@ -11,6 +11,7 @@ import {
 } from '@/core/renderer/renderScheduler';
 import { CanvasDisposalManager } from '@/core/renderer/canvasDisposalManager';
 import { useScrollVelocityStore } from '@/core/renderer/scrollVelocityStore';
+import { sameRasterSource, isCurrentRaster, publishReplacementRaster, type PageRasterIdentity } from './pageRasterContinuity';
 
 interface UsePageRendererOptions {
   doc: PDFDocumentProxy | null;
@@ -43,12 +44,19 @@ export function usePageRenderer({
     viewport: OcrPdfViewport;
   } | null>(null);
   const [isRendering, setIsRendering] = useState(false);
-  const [paintedIdentity, setPaintedIdentity] = useState<{
-    doc: PDFDocumentProxy;
-    documentKey: string | null | undefined;
-    pageNumber: number;
-    scale: number;
-  } | null>(null);
+  const [paintedIdentity, setPaintedIdentity] = useState<PageRasterIdentity | null>(null);
+  const paintedRef = useRef<PageRasterIdentity | null>(null);
+
+  // A zoom change retains pixels only for the identical source. A source
+  // revision/page change or unmount must release the old raster immediately.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    setPaintedIdentity(null);
+    return () => {
+      paintedRef.current = null;
+      CanvasDisposalManager.purge(canvas);
+    };
+  }, [doc, documentKey, pageNumber, canvasRef]);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -98,21 +106,34 @@ export function usePageRenderer({
               }
               throwIfAborted(signal, `render PDF page ${pageNumber}`);
 
-              const token = PdfRendererAdapter.renderPage(
-                page,
-                canvas,
-                viewport,
-                { signal, document: doc },
-              );
-              tokenRef.current = token;
+              const identity = { doc, documentKey, pageNumber, scale };
+              // Do not clear a completed same-source raster during zoom.
+              // The existing scheduler bounds the additional detached canvases.
+              const replacement = sameRasterSource(paintedRef.current, identity)
+                ? canvas.ownerDocument.createElement('canvas') : null;
+              const renderCanvas = replacement ?? canvas;
+              const replacementId = replacement
+                ? getRenderObjectId(replacement, 'page-replacement') : null;
+              if (replacementId) CanvasDisposalManager.registerCanvas(replacementId, 'page', renderCanvas);
               try {
-                await token.completed;
-                if (!signal.aborted) {
-                  CanvasDisposalManager.updateCanvas(canvasId);
-                  setPaintedIdentity({ doc, documentKey, pageNumber, scale });
+                const token = PdfRendererAdapter.renderPage(
+                  page, renderCanvas, viewport, { signal, document: doc },
+                );
+                tokenRef.current = token;
+                if (replacementId) CanvasDisposalManager.updateCanvas(replacementId);
+                try {
+                  await token.completed;
+                  if (!signal.aborted && !controller.signal.aborted && canvasRef.current === canvas) {
+                    if (replacement) publishReplacementRaster(canvas, replacement, signal);
+                    CanvasDisposalManager.updateCanvas(canvasId);
+                    paintedRef.current = identity;
+                    setPaintedIdentity(identity);
+                  }
+                } finally {
+                  if (tokenRef.current === token) tokenRef.current = null;
                 }
               } finally {
-                if (tokenRef.current === token) tokenRef.current = null;
+                if (replacementId) CanvasDisposalManager.unregisterCanvas(replacementId);
               }
             } finally {
               page.cleanup();
@@ -162,7 +183,9 @@ export function usePageRenderer({
       controller.abort('Page renderer changed or unmounted');
       void tokenRef.current?.cancel();
       tokenRef.current = null;
-      CanvasDisposalManager.unregisterCanvas(canvasId);
+      // Source-lifetime cleanup above owns pixel disposal. A scale effect
+      // must not clear the last valid raster while its replacement renders.
+      CanvasDisposalManager.unregisterCanvas(canvasId, false);
     };
   }, [doc, documentKey, pageNumber, scale]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -174,13 +197,9 @@ export function usePageRenderer({
       ? ocrViewportState.viewport
       : null;
 
-  const hasPaintedCurrentPage =
-    paintedIdentity?.doc === doc
-    && paintedIdentity.documentKey === documentKey
-    && paintedIdentity.pageNumber === pageNumber
-    && paintedIdentity.scale === scale;
+  const identity = { doc, documentKey, pageNumber, scale };
+  const isPlaceholderActive = !sameRasterSource(paintedIdentity, identity);
+  const isCurrentScalePainted = isCurrentRaster(paintedIdentity, identity);
 
-  const isPlaceholderActive = !hasPaintedCurrentPage;
-
-  return { size, isRendering, isPlaceholderActive, ocrViewport };
+  return { size, isRendering, isPlaceholderActive, isCurrentScalePainted, ocrViewport };
 }

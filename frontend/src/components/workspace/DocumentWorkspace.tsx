@@ -2374,7 +2374,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   };
 
   const isRapidScrolling = useIsRapidScrolling();
-  const { size: renderSize, isPlaceholderActive, ocrViewport } = usePageRenderer({
+  const { size: renderSize, isPlaceholderActive, isCurrentScalePainted, ocrViewport } = usePageRenderer({
     doc,
     documentKey: resolvedDocumentKey,
     pageNumber,
@@ -3725,7 +3725,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
       style={{ width: layoutSize?.width ?? renderSize?.width ?? size.width, minHeight: layoutSize?.height ?? renderSize?.height ?? size.height }}
       onClick={onActivate}
     >
-      <canvas ref={canvasRef} className="block" style={layoutSize ? {width:layoutSize.width,height:layoutSize.height} : undefined} />
+      <canvas ref={canvasRef} className="block" data-raster-current={isCurrentScalePainted} style={layoutSize ? {width:layoutSize.width,height:layoutSize.height} : undefined} />
       {viewportReady && guidedSelecting && onGuidedCrop && viewportBasis?.widthPt && viewportBasis.heightPt &&
         <GuidedCropOverlay pageNumber={pageNumber} width={viewportBasis.widthPt} height={viewportBasis.heightPt} onCrop={onGuidedCrop}/>}
       {guidedReviewing && <div aria-hidden="true" className="absolute inset-0 z-[109]"
