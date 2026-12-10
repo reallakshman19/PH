@@ -246,7 +246,15 @@ function richTextElementToPortableBlocks(
     pageIndex: element.pageIndex,
   });
 
-  return portableBlocks.map((block) => applyElementDefaultTextStyle(block, element));
+  return portableBlocks.map((block) => {
+    const styled=applyElementDefaultTextStyle(block, element);
+    const source=element.sourceEquationText;
+    // A persisted math reading is evidence, not an instruction to restore
+    // stale text after an edit. Only a single unchanged paragraph qualifies.
+    return portableBlocks.length===1&&styled.type==='paragraph'&&source&&
+      styled.children.map(run=>run.text).join('')===source
+      ? {...styled,equationText:source}:styled;
+  });
 }
 
 function buildFallbackTextForTextElement(element: WriterElementV2): string {

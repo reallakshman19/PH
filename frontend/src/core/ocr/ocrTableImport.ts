@@ -1,3 +1,4 @@
+import { corroboratedColumnEdges } from './ocrTableColumnConsensus';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import type { PdfRect, WriterTableData, WriterTableCellStyle } from '../writer-v2/types';
 import type { OcrTableBlock, OcrTableCell, OcrAffineTransform } from './types';
@@ -33,11 +34,11 @@ export function importOcrTable(block:OcrTableBlock, options:{
   const physical=rows.flatMap((row,r)=>(row.cells??[]).map(cell=>({r,cell,
     box:finiteRect(cell.bbox)?(options.viewportTransform?projectRectWithAffineTransform(cell.bbox,options.viewportTransform):cell.bbox):undefined})));
   const boxes=physical.map(p=>p.box);
-  let edges:number[]=[];
+  let edges:number[]=[],tol=0;
   if(boxes.some(finiteRect)){
     const valid=boxes.filter(finiteRect);
     const typical=valid.map(b=>b.width).sort((a,b)=>a-b)[Math.floor(valid.length/2)];
-    const tol=Math.max(.05,Math.min(2,typical*.035));
+    tol=Math.max(.05,Math.min(2,typical*.035));
     const values=valid.flatMap(b=>[b.x,b.x+b.width]).sort((a,b)=>a-b);
     let group:number[]=[];
     for(const v of values){if(group.length&&v-group[0]>tol){edges.push(group.reduce((a,b)=>a+b,0)/group.length);group=[];}group.push(v);}
@@ -62,8 +63,35 @@ export function importOcrTable(block:OcrTableBlock, options:{
       if(!item.box)continue;
       const b=item.box,col=nearest(b.x),end=nearest(b.x+b.width);
       const rs=span(item.cell.rowSpan,nr-item.r),cs=span(item.cell.colSpan,MAX_CELLS);
-      if(end-col!==cs||!fits(item.r,col,rs,cs)){geometric=false;break;}
+      if(end-col!==cs||Math.abs(edges[col]-b.x)>tol||Math.abs(edges[end]-b.x-b.width)>tol||!fits(item.r,col,rs,cs)){geometric=false;break;}
       const p={item,col,rs,cs};mark(p);placed.push(p);
+    }
+  }
+  if(!geometric&&tol>0){
+    // A single conflicting measurement must not invalidate a grid independently
+    // corroborated by complete rows. Do not infer ownership for rejected boxes.
+    const consensus=corroboratedColumnEdges(physical.flatMap(item=>item.box?[{row:item.r,x:item.box.x,width:item.box.width,span:span(item.cell.colSpan,MAX_CELLS)}]:[]),tol);
+    if(consensus&&(consensus.length-1)*nr<=MAX_CELLS){
+      edges=consensus;used.clear();placed=[];unresolved=[];geometric=true;
+      const candidates:Placed[]=[];
+      for(const item of physical){
+        if(!item.box)continue;
+        const b=item.box,col=nearest(b.x),end=nearest(b.x+b.width);
+        const rs=span(item.cell.rowSpan,nr-item.r),cs=span(item.cell.colSpan,MAX_CELLS);
+        if(end-col!==cs||Math.abs(edges[col]-b.x)>tol||Math.abs(edges[end]-b.x-b.width)>tol){unresolved.push(item);continue;}
+        candidates.push({item,col,rs,cs});
+      }
+      const owners=new Map<string,Placed>();
+      const conflicts=new Set<Placed>();
+      for(const p of candidates)for(let y=p.item.r;y<p.item.r+p.rs;y++)for(let x=p.col;x<p.col+p.cs;x++){
+        const k=key(y,x),prior=owners.get(k);
+        if(prior){conflicts.add(prior);conflicts.add(p);}else owners.set(k,p);
+      }
+      for(const p of candidates){
+        if(conflicts.has(p)){unresolved.push(p.item);continue;}
+        mark(p);placed.push(p);
+      }
+      warnings.push('Conflicting cell geometry: retained corroborated column anchors; unresolvable readings remain editable.');
     }
   }
   if(geometric){

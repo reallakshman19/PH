@@ -113,6 +113,11 @@ export async function runOcrJob(
     selectedPageIndexes: input.selectedPageIndexes,
   });
 
+  // Preserve the former first-match semantics for duplicate input indexes.
+  const pagesByIndex=new Map<number,OcrJobRunnerPageInput>();
+  for(const page of input.pages)if(!pagesByIndex.has(page.pageIndex))pagesByIndex.set(page.pageIndex,page);
+  const decisionsByIndex=new Map(preflight.pageDecisions.map(decision=>[decision.pageIndex,decision]));
+
   let job = createQueuedOcrJob({
     id: input.id,
     documentFingerprint: input.documentFingerprint,
@@ -165,7 +170,7 @@ export async function runOcrJob(
       pages: preflight.pageDecisions
         .filter((decision) => !decision.shouldQueue)
         .map((decision) => {
-          const targetPage = getPageByIndex(input.pages, decision.pageIndex);
+          const targetPage = pagesByIndex.get(decision.pageIndex);
           return createSkippedPageResult({
             pageIndex: decision.pageIndex,
             width: targetPage?.width ?? 0,
@@ -212,7 +217,7 @@ export async function runOcrJob(
   for (const pageIndex of preflight.queuedPageIndexes) {
     throwIfCancelled(input.signal);
 
-    const page = getPageByIndex(input.pages, pageIndex);
+    const page = pagesByIndex.get(pageIndex);
 
     if (!page) {
       documentDiagnostics.push({
@@ -258,9 +263,7 @@ export async function runOcrJob(
       preflight,
     });
 
-    const decision = preflight.pageDecisions.find(
-      (item) => item.pageIndex === pageIndex,
-    );
+    const decision = decisionsByIndex.get(pageIndex);
 
     const profile = decision?.profile ?? getOcrProfile(input.requestedProfileId ?? 'clean-scan');
 
@@ -377,7 +380,7 @@ export async function runOcrJob(
       ...preflight.pageDecisions
         .filter((decision) => !decision.shouldQueue)
         .map((decision) => {
-          const targetPage = getPageByIndex(input.pages, decision.pageIndex);
+          const targetPage = pagesByIndex.get(decision.pageIndex);
           return createSkippedPageResult({
             pageIndex: decision.pageIndex,
             width: targetPage?.width ?? 0,
@@ -608,12 +611,6 @@ function emitProgress(
   callback?.(snapshot);
 }
 
-function getPageByIndex(
-  pages: OcrJobRunnerPageInput[],
-  pageIndex: number,
-): OcrJobRunnerPageInput | undefined {
-  return pages.find((page) => page.pageIndex === pageIndex);
-}
 
 function sortPagesByIndex(
   pages: OcrPageResult[],

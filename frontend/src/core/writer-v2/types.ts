@@ -355,6 +355,8 @@ export interface WriterElementV2 {
 
   tableData?: WriterTableData;
   imageAssetId?: string;
+  /** Verified linear OCR math source. Serialize as math only while editable text still matches. */
+  sourceEquationText?: string;
   /** Optional caption beneath a standalone image in editable DOCX output. */
   imageCaption?: string;
   /** Authored order within one source page and an optional manual break in Word. */

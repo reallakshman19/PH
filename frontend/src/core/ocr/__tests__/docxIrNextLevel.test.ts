@@ -1,0 +1,50 @@
+import {describe,it,expect} from 'vitest';
+import JSZip from 'jszip';
+import {importOcrTable} from '../ocrTableImport';
+import {corroboratedColumnEdges} from '../ocrTableColumnConsensus';
+import {sourceUnrepresentedText} from '../ocrPageSourceIndex';
+import {convertOcrDocumentToWriterElements} from '../ocrDocumentToWriterV2';
+import {exportWriterDocx} from '../../writer-v2/export/writerDocxExporter';
+import type {OcrDocumentResult,OcrPageResult,OcrTableBlock} from '../types';
+const rect=(x:number,y:number,width=50,height=20)=>({x,y,width,height});
+const page=(blocks:OcrPageResult['blocks']):OcrPageResult=>({pageNumber:1,pageIndex:0,status:'success',geometryProvenance:'pdf-user-space-v2',blocks});
+const doc=(pages:OcrPageResult[]):OcrDocumentResult=>({documentFingerprint:'ir-independent-source',createdAt:'2026-12-10',engineId:'tesseract-js',profileId:'default',pages,diagnostics:[]});
+const xml=async(elements:ReturnType<typeof convertOcrDocumentToWriterElements>['elements'])=>(await JSZip.loadAsync((await exportWriterDocx({elements})).bytes)).file('word/document.xml')!.async('string');
+describe('IR next-level source ownership and publication',()=>{
+ it('C1 retains identical unowned reading at a distinct physical position, but not duplicate same-placement reading',()=>{
+  const p=page([{id:'known',type:'paragraph',text:'12.50',rect:rect(0,80)}]);
+  p.words=[{id:'near',pageIndex:0,text:'12.50',normalizedText:'12.50',bbox:rect(0,80),confidence:1},{id:'far',pageIndex:0,text:'12.50',normalizedText:'12.50',bbox:rect(0,20),confidence:1}];
+  expect(sourceUnrepresentedText(p)).toEqual(['12.50']);
+ });
+ it('C2 preserves two measured sparse anchors when one cell has a contradictory measurement',()=>{
+  const table:OcrTableBlock={id:'grid',type:'table',rect:rect(0,0,150,60),rows:[
+   {id:'h',cells:['TAG','PRESSURE','TEMP'].map((text,i)=>({id:'h'+i,text,confidence:1,bbox:rect(i*50,40)}))},
+   {id:'a',cells:['A','12.5','200'].map((text,i)=>({id:'a'+i,text,confidence:1,bbox:rect(i*50,20)}))},
+   {id:'b',cells:[{id:'b0',text:'B',confidence:1,bbox:rect(0,0)},{id:'bad',text:'UNRESOLVED',confidence:1,bbox:rect(62,0,8)},{id:'b2',text:'-40',confidence:1,bbox:rect(100,0)}]},
+  ]};
+  const before=JSON.stringify(table),out=importOcrTable(table);
+  expect(out.data.columns).toHaveLength(3);
+  expect(out.data.rows[2].cells.map(c=>c.text)).toEqual(['B','','-40']);
+  expect(out.data.rows[3].cells[0].text).toBe('UNRESOLVED');
+  expect(out.sources.get('b2')?.id).toBe('b2');
+  expect(out.warnings.join(' ')).toContain('corroborated column anchors');
+  expect(JSON.stringify(table)).toBe(before);
+ });
+ it('G1 conflicting complete row witnesses do not elect an arbitrary topology',()=>{
+  const cells=[0,1,2,3].flatMap(row=>[0,1,2].map(i=>({row,x:i*(row<2?50:60),width:row<2?50:60,span:1})));
+  expect(corroboratedColumnEdges(cells,.5)).toBeUndefined();
+ });
+ it('C3 verified linear math survives serialized Writer elements and actual editable Word export',async()=>{
+  const source=doc([page([{id:'math',type:'equation',latex:'F = m × a',latexVerified:true,rect:rect(0,20)}])]);
+  const elements=convertOcrDocumentToWriterElements(source).elements;
+  expect(elements[0].sourceEquationText).toBe('F = m × a');
+  const reloaded=JSON.parse(JSON.stringify(elements)) as typeof elements;
+  const body=await xml(reloaded);expect(body).toContain('<m:oMath>');expect(body).toContain('F = m × a');
+ });
+ it('G2 edited equation never reinstates a stale mathematical reading',async()=>{
+  const source=doc([page([{id:'math',type:'equation',latex:'F = m × a',latexVerified:true,rect:rect(0,20)}])]);
+  const [element]=convertOcrDocumentToWriterElements(source).elements;
+  const body=await xml([{...element,plainText:'F = 99',editorStateJson:undefined}]);
+  expect(body).toContain('F = 99');expect(body).not.toContain('F = m × a');expect(body).not.toContain('<m:oMath>');
+ });
+});

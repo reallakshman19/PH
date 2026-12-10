@@ -270,6 +270,7 @@ export async function runOcrPipelineRecognition(
       workerClient: input.workerClient,
       disposeClientAfterRun: input.disposeWorkerClientAfterRun ?? !input.workerClient,
       requestTimeoutMs: input.workerTimeoutMs,
+      retainSnapshots:false,
       onProgress: snapshot=>{
         assertOcrOutput(snapshot.partialResult);
         if(snapshot.partialResult.documentFingerprint!==input.documentFingerprint)return;

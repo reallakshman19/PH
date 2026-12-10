@@ -186,8 +186,9 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           : (block.text ?? '');
 
         if (!plainText.trim()) return;
+        const verifiedEquation=block.type==='equation'&&block.latexVerified===true&&isLinearSourceEquation(plainText)?plainText:undefined;
         if(block.type==='equation'){
-          if(block.latexVerified===true && isLinearSourceEquation(plainText))sourceEquations.set(baseId,plainText);
+          if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
           else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
         }
         const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading');
@@ -206,6 +207,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           },
           plainText,
           ...(editorStateJson?{editorStateJson}:{}),
+          ...(verifiedEquation?{sourceEquationText:verifiedEquation}:{}),
           review: {
             status: 'open',
             priority: 'medium',

@@ -1,4 +1,4 @@
-import type { OcrPageResult } from './types';
+import type { OcrPageResult, PdfRect } from './types';
 
 /** Prefer explicit physical index over the legacy page number. */
 export function resolveOcrSourcePageIndex(
@@ -44,13 +44,28 @@ export function sourceUnrepresentedText(page:OcrPageResult):string[]{
  const blocks=page.blocks.filter(block=>block.type!=='figure');
  const lineIds=new Set(blocks.flatMap(b=>b.lineIds??[])),wordIds=new Set(blocks.flatMap(b=>b.wordIds??[]));
  const blockIds=new Set(blocks.map(b=>b.id));
- const visible=blocks.map(block=>block.type==='table'?(block.rows??[]).map(row=>row.cells.map(cell=>cell.text??'').join(' ')).join('\n')||block.text||'':block.latex??block.text??'').join('\n').replace(/\s+/gu,' ');
+ const normalized=(text:string)=>text.replace(/\s+/gu,' ').trim();
+ const visible=blocks.map(block=>({rect:block.bbox??block.rect,text:normalized(block.type==='table'?(block.rows??[]).map(row=>row.cells.map(cell=>cell.text??'').join(' ')).join('\n')||block.text||'':block.latex??block.text??'')}));
+ const valid=(r:PdfRect|undefined):r is PdfRect=>!!r&&[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
+ const represented=(text:string,rect:PdfRect|undefined)=>{
+  const reading=normalized(text);
+  if(!reading)return false;
+  return visible.some(block=>{
+   if(!block.text.includes(reading))return false;
+   // Compatibility for historical OCR records lacking physical provenance.
+   // For measured readings, text equality elsewhere is not ownership.
+   if(page.geometryProvenance!=='pdf-user-space-v2'||!valid(rect)||!valid(block.rect))return true;
+   const b=block.rect;
+   const overlap=Math.max(0,Math.min(b.x+b.width,rect.x+rect.width)-Math.max(b.x,rect.x))*Math.max(0,Math.min(b.y+b.height,rect.y+rect.height)-Math.max(b.y,rect.y));
+   return overlap>=rect.width*rect.height*.5;
+  });
+ };
  const result:string[]=[];
  const coveredLines=new Set<string>();
  const coveredWords=new Set<string>();
  for(const line of page.lines??[]){
   const text=line.text.trim();
-  if(lineIds.has(line.id)||!!(line.blockId&&blockIds.has(line.blockId))||line.wordIds.length>0&&line.wordIds.every(id=>wordIds.has(id))||!!(text&&visible.includes(text.replace(/\s+/gu,' ')))){
+  if(lineIds.has(line.id)||!!(line.blockId&&blockIds.has(line.blockId))||line.wordIds.length>0&&line.wordIds.every(id=>wordIds.has(id))||represented(text,line.bbox)){
    coveredLines.add(line.id);
    for(const id of line.wordIds)coveredWords.add(id);
   }else if(text){
@@ -61,7 +76,7 @@ export function sourceUnrepresentedText(page:OcrPageResult):string[]{
  for(const word of page.words??[]){
   const text=word.text.trim();
   if(!text||wordIds.has(word.id)||coveredWords.has(word.id)||!!(word.lineId&&coveredLines.has(word.lineId))||!!(word.blockId&&blockIds.has(word.blockId)))continue;
-  if(!visible.includes(text.replace(/\s+/gu,' ')))result.push(text);
+  if(!represented(text,word.bbox))result.push(text);
  }
  return [...result,...(page.unlocatedText??[])].filter(text=>text.trim());
 }

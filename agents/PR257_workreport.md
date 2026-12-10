@@ -6,12 +6,14 @@
 | PR | #257 draft OPEN, no merge authorization |
 | Branch | feat/docx-ir-a-owner-workflow |
 | Base commit | 40b4fa4bdebf4cc9a01abea0467f6cd737ebd362 |
-| Current production HEAD | Evidence-driven final corrective successor containing this report; parent 0631d89992d02b39e4ebf1f722a0972c5e8a9f75 |
+| Current production HEAD | IR contribution commit containing this report; parent 306a0d0ae3e119b94142bd73584878bba3f3e527 |
 | Current stage | 2 — implementation and verification in progress |
 | Last completed stage | 1 — source investigation |
-| Engineering status | Verified parent 5594236 OCR 177/177 and WP05 61/61; intermediate 9760a20 OCR 181/182 incl 3/3 borderless; continuous row-header false-property defect repaired; final head verification and IR pending |
-| Exact next action | Verify exact final head, including continuous/borderless cases, 12 source figures and 158/500 scanned sheets; retain evidence and return scoped findings for independent reviewer; no further producer changes without reconciliation |
+| Engineering status | Owner approved IR-01/02/03; initial combined production contribution SELF_REVIEW; parent OCR 182/182, WP05 and Frontend failed; current CI unobserved |
+| Exact next action | Verify new head and five focused product assertions; complete 24-region new corpus, 52 semantic cases, 158/500 dense scan and actual regression RCA. No merge. |
 ### Handover in 60 seconds
+Owner authorized all three IR packages. Initial combined contribution preserves corroborated grid anchors and distinguishes physical occurrences, persists verified linear math in Writer, and eliminates unused cumulative worker snapshot history in the live pipeline; indexed page lookup. Parent exact-head 182 OCR tests passed but 14 distinct browser cases failed (figure journey, 12 Form operations, mixed publication). Original private PDF NOT_RECEIVED. Full new corpus and runtime verification not performed; next correct actual first divergences and complete approved scope. SELF_REVIEW for authored changes, no merge.
+
 Verified 5594236 OCR 177/177, WP05 61/61, mixed 6 sheets 4948ms and scanned 10 sheets 6775ms incl export and project check. Prior 24 native regions/252 cells/12 independent LibreOffice roundtrips verified. Final producer checkpoint adds opt-in continuous table reflow, draft captioned borderless recovery, 12 actual figure export and 158/500 scanned performance benchmarks. Exact final-head results pending. Highest risks: native scoped Form oracle verification, real private PDF replay, scanned memory/latency, complex borderless/merged grids and actual visual Word fidelity. IR should derive original source rules before receiving producer claims. Do not merge.
 ## 1. Mission and engineering intent
 Preserve physical page and table ownership when OCR workers return out of order. Avoid expensive native page-fill enumeration on unrequested pages. Reuse Table Pro, OCR, Writer and common publication. Preserve source PDF bytes except explicit page-fill edits. Do not create qualification gates, new stores, mocks or automatic merges. For document OCR, first table in captured selection order is reviewed with its actual parent page identity; if first selected page has no table, do not move a later table's source geometry there. Explicitly marked area OCR remains on the selected source page. Page-fill icon explicitly loads per physical page, then refreshes requested page on revision updates.
@@ -102,3 +104,15 @@ Parent 55942366d67a0f8a65710249ddea2595b4dc7d40 OCR 48504550444 passed 177/177 i
 
 ## 12. Evidence-driven final correction
 Exact 9760a2094b03531211416fdf4b6c5dfed8bb5eab OCR job 149012270149 run 48506103886: 181 passed, 1 failed, 23 files; all three real captioned-borderless cases passed. Continuous three-page test joined table and verified preceding assertions, then failed w:tblHeader element count (3 instead of 1): docx renderer serializes explicit false property on continuation header rows. Remove repeatHeader property entirely for those rows; preserve every source row/caption; existing test unchanged. ISS-018 (IMPLEMENTED, exact successor test pending). Parent 0631d89 includes actual figure and large scanned benchmark tests; exact final SHA to be recorded on native PR and withheld IR packet. Do not infer full candidate PASS, do not weaken test, no merge. Request independent review after this logical checkpoint, pending CI reported separately.
+
+## 7. Owner-reconciled IR contribution — initial combined batch
+Owner approved IR-01/02/03 after Stage 1 and Stage 2; https://docs.google.com/document/d/1eBcUS4y3ZEdRrCE5WstE2zUVNvanPVzA3bjBQTxeUOg/edit. Preserve baseline engines, no new gate or hardcoded user setting. Authored work is SELF_REVIEW.
+| ID | Priority | Status | Change / evidence |
+|---|---|---|---|
+| ISS-019 | P0 | IMPLEMENTED | Corroborate grid from independent complete row witnesses; preserve reliable anchors, send conflicts to existing editable recovery rows; no consensus retains prior fallback. |
+| ISS-020 | P0 | IMPLEMENTED | Source text recovery no longer treats disjoint measured occurrences as duplicates; legacy no-provenance behavior retained. |
+| IMP-011 | P1 | IMPLEMENTED | Verified linear math travels with Writer element and only publishes as equation if editable text matches; no inference of complex LaTeX. |
+| IMP-012 | P1 | IMPLEMENTED | Production pipeline opts out of unused retained worker snapshots; onProgress unchanged. Page/decision lookups indexed. No measured speed/memory gain yet. |
+| RISK-006 | P0 | INVESTIGATING | Parent exact-head 14 distinct browser failures; original private source and actual external roundtrip unverified. |
+| DEBT-004 | P1 | DEFERRED | Remaining 24-region eight-category new PDF corpus, 52 semantics cases and 6 sections, dense scanned 158/500, cancellation/worker memory. Continue approved plan. |
+Focused assertions added: C1 duplicate same-placement vs distinct reading, C2 conflicting geometry with sparse anchors, C3 serialized Writer linear equation OOXML, G1 tied topology, G2 stale math after edit. These are scoped assertions, not the full five-falsifier protocol. No local full repo checkout: DNS unavailable; GitHub CI required for actual execution. No mocks introduced. No merge.
