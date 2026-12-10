@@ -3,7 +3,7 @@ import type {PdfRect,WriterPageSetupV2} from '../../types';
 /** Keep native Word flow editable. Apply measured horizontal indentation and
  * table width; vertical gaps are only between consecutive nonoverlapping
  * measured blocks, never invented absolute positioning. */
-export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,PdfRect>,setups:readonly (WriterPageSetupV2|undefined)[]){
+export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,PdfRect>,setups:readonly (WriterPageSetupV2|undefined)[]):PortableExportBlock[]{
  let previous:{page:number;bottom:number}|undefined;
  const seen=new Set<string>();
  return blocks.map(block=>{
@@ -17,7 +17,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   previous={page:block.pageIndex,bottom:r.y+r.height};
   if(block.type==='paragraph'||block.type==='heading'){
    const width=Math.max(1,Math.min(usable-left,r.width+Math.min(8,r.height*.25)));
-   return {...block,typography:{...block.typography,left,right:Math.max(0,usable-left-width),before:gap,after:0}};
+   return {...block,typography:{firstLine:undefined,line:undefined,linePoints:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:Math.max(0,usable-left-width),before:gap,after:0}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left};
