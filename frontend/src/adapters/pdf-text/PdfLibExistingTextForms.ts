@@ -116,7 +116,7 @@ function makePlan(
 type FormTextPlan = NonNullable<ReturnType<typeof makePlan>>;
 /** Physical occurrence writer reused by source-bound glyph operations. */
 type FormOccurrenceWritePlan = Pick<FormTextPlan, 'document' | 'lib' | 'leaf' | 'links'> & (
-  { payload: string; layout?: never } | { payload?: never; layout: {
+  { payload: string; layout?: never; patches?: never } | { payload?: never; layout?: never; patches: readonly NativeBytePatch[] } | { payload?: never; patches?: never; layout: {
     patches: readonly NativeBytePatch[]; resources: PDFDict; draw: string;
   } }
 );
@@ -244,7 +244,8 @@ export function applyExistingFormTextPlan(
         result.set(prefix); result.set(patched, prefix.length); result.set(suffix, prefix.length + patched.length);
         return result;
       })()
-    : replaceSite(leaf, payload!, liveLeaf);
+    : plan.patches ? planNativeBytePatches(liveLeaf, leaf.stream.decodedBytes, plan.patches).bytes
+      : replaceSite(leaf, payload!, liveLeaf);
   const pending: { ref: PDFRef; stream: PDFRawStream }[] = [];
   let rewrittenForm = cloneStream(plan, lastForm, rewrittenLeaf);
   if (plan.layout) rewrittenForm.dict.set(name('Resources'), plan.layout.resources);
