@@ -13,6 +13,7 @@ import { existingTextFontBox } from './PdfLibExistingTextFont';
 import { extractResourceFonts } from './PdfLibFontExtractor';
 import { applyExistingFormTextPlan } from './PdfLibExistingTextForms';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
+import { planScopedRowSlots } from '@/core/existing-text/scopedRowSlots';
 import { resolveScopedFormRow } from './scopedFormRows';
 import { installNativePageContentPatch } from './PdfLibExistingTextReplacement';
 
@@ -146,19 +147,14 @@ function applyScopedRowGlyphMutation(document: Doc, lib: Lib, input: NativeGlyph
   const runs=resolveScopedFormRow(document,lib,span,input.currentRevisionId,signal);
   const members=span.nativeRow!;
   const replacement=edit.kind==='replace'?edit.text:undefined;
-  if(replacement!==undefined && replacement.length!==span.text.length)
-    throw Error('Use frame reflow for a change that does not preserve the original text slots.');
-  let end=0;
-  const prepared=runs.map((run,i)=>{
-    const r=members[i].range;
-    if(replacement!==undefined && replacement.slice(end,r.start)!==span.text.slice(end,r.start))
-      throw Error('Position-inferred spaces are not physical glyphs.');
-    end=r.end;
-    const local:NativeGlyphEdit=edit.kind==='replace'?{kind:'replace',text:edit.text.slice(r.start,r.end)}:edit;
+  if(edit.kind==='resize') throw Error('Use the existing semantic frame resize for a multi-show row.');
+  const slots=planScopedRowSlots(span.text,members.map(member=>member.range),replacement);
+  const prepared=slots.map(slot=>{
+    const run=runs[slot.index];
+    const local:NativeGlyphEdit=edit.kind==='replace'?{kind:'replace',text:slot.replacement!}:edit;
     return prepareGlyphEdit(document,lib,{...input,span:run,range:{start:0,end:run.text.length},edit:local});
   });
-  if(replacement!==undefined && replacement.slice(end)!==span.text.slice(end))
-    throw Error('Position-inferred spaces are not physical glyphs.');
+  if(!prepared.length) return {expectedAfter:span.text,sourceAdvance:0,warnings:[]};
   const {leaf,links}=prepared[0].source;
   if(!links.length || prepared.some(p=>p.source.leaf.stream.streamRef!==leaf.stream.streamRef ||
      p.source.links.length!==links.length))throw Error('The selected row crosses source streams.');
