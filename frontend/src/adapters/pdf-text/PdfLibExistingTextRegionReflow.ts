@@ -35,8 +35,17 @@ export async function prepareExistingTextRegionReflow(
   const program = getExistingTextPageProgram(content);
   if (!program) return fail('The original PDF text shows could not be verified.');
   const selected = rows.flatMap((span, i) => {
+    // The source catalog owns physical text shows, but does not manufacture
+    // PDF.js bidi metadata. For its printable ASCII runs the original positive
+    // axis-aligned transform proves upright progression. Never infer direction
+    // for arbitrary Unicode or an unbound displayed row.
+    const [a,b,c,d] = span.transform;
+    const sourceUprightAscii = span.direction === undefined &&
+      !!(span.nativeSource || span.nativeRow) && /^[\x20-\x7e]+$/.test(span.text) &&
+      [a,b,c,d].every(Number.isFinite) && a > 0 && d > 0 && b === 0 && c === 0;
+    const leftToRight = span.direction === 'ltr' || sourceUprightAscii;
     if (span.pageId !== firstSpan.pageId || span.pageIndex !== firstSpan.pageIndex || span.revisionId !== firstSpan.revisionId
-      || span.direction !== 'ltr' || span.editability !== 'native-replacement-candidate' || span.rotationDegrees !== 0
+      || !leftToRight || span.editability !== 'native-replacement-candidate' || span.rotationDegrees !== 0
       || span.skewCosine !== 0 || span.fontName !== firstSpan.fontName || Math.abs(span.fontSizePt - firstSpan.fontSizePt) > 0.05
       || Math.abs(span.originPt.x - firstSpan.originPt.x) > 3
       || (i > 0 && (rows[i - 1].originPt.y - span.originPt.y <= 0

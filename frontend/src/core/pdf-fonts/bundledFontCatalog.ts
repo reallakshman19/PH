@@ -1,3 +1,4 @@
+import { getMutableSubsetResource } from './mutableSubsetResource';
 import type { Font } from '@pdf-lib/fontkit';
 import type { ArchivalFontAssetKey } from '../pdfa/assets/archivalFontBundle';
 import { loadArchivalFontkit } from '../pdfa/lazyFontkit';
@@ -41,18 +42,12 @@ export async function embedBundledPdfFace(doc:Doc,family:BundledFontFamily,style
   let cache=embedded.get(doc);
   if(!cache){cache=new Map();embedded.set(doc,cache);}
   const name=family.id+'-'+style;
-  let pending=cache.get(name);
-  if(!pending){
-    const owned=cache;
-    pending=(async()=>{
-      const {bytes,outline}=await loadBundledPdfFace(family,style);
-      doc.registerFontkit(await loadArchivalFontkit());
-      const font=await doc.embedFont(bytes,{subset:true,features:editorFontFeatures});
-      return {font,outline};
-    })().catch(error=>{owned.delete(name);throw error;});
-    cache.set(name,pending);
-  }
-  return pending;
+  return getMutableSubsetResource(doc,cache,name,async()=>{
+    const {bytes,outline}=await loadBundledPdfFace(family,style);
+    doc.registerFontkit(await loadArchivalFontkit());
+    const font=await doc.embedFont(bytes,{subset:true,features:editorFontFeatures});
+    return {font,outline};
+  },resource=>resource.font);
 }
 /** Source-specific alternatives are ordered by real intended family/style.
  * A user preference can change the substitution order, not override a valid

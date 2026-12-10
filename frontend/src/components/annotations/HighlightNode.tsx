@@ -13,6 +13,7 @@ import { axisAlignedTextMarkupQuads } from './shared/textMarkupQuads';
  * 4. No text, no border by default
  */
 export const HighlightNode: React.FC<AnnotationNodeProps<'highlight'>> = ({
+  previewOnly,
   annotation,
   rect,
   isSelected,
@@ -25,6 +26,7 @@ export const HighlightNode: React.FC<AnnotationNodeProps<'highlight'>> = ({
 
   return (
     <div
+      data-annotation-type={previewOnly ? undefined : 'highlight'}
       style={{
         position:        'absolute',
         left:            rect.x,

@@ -33,6 +33,13 @@ export function embedEditorPdfFont(
   bold = false,
   italic = false,
 ): Promise<EditorPdfFont> {
+  // Bundled resources have their own publication-aware cache. Do not
+  // retain a second promise that can outlive a serialized subset.
+  if (isEmbeddedEditorFont(face)) {
+    const family=BUNDLED_PDF_FAMILIES.find(entry=>entry.id===FREE_TEXT_FONTS[face].pdf);
+    if(!family)return Promise.reject(Error('The selected PDF font is unavailable.'));
+    return embedBundledPdfFace(doc,family,bundledFontStyle(bold,italic));
+  }
   const name = editorPdfFontName(face, bold, italic);
   let cache = documentFontCache.get(doc);
   if (!cache) {
@@ -44,10 +51,7 @@ export function embedEditorPdfFont(
 
   const fonts = cache;
   const loaded = (async () => {
-    if (!isEmbeddedEditorFont(face)) return { font: await doc.embedFont(name) };
-    const family=BUNDLED_PDF_FAMILIES.find(entry=>entry.id===FREE_TEXT_FONTS[face].pdf);
-    if(!family)throw Error('The selected PDF font is unavailable.');
-    return embedBundledPdfFace(doc,family,bundledFontStyle(bold,italic));
+    return { font: await doc.embedFont(name) };
   })().catch((error: unknown) => {
     fonts.delete(name);
     throw error;

@@ -8,13 +8,14 @@
  */
 
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
-import { composeCommittedPdf } from '@/core/document/commitPipeline';
+import { composeCommittedPdf, composeEditablePdf } from '@/core/document/commitPipeline';
+import { capturePublicationState, isPublicationStateCurrent, loadPublicationBookmarks } from '@/core/document/publicationState';
+import { composePublicationMetadata } from '@/core/document/composePublicationMetadata';
+import { captureDocumentMutationOwner, assertDocumentMutationOwner } from '@/core/session/mutationOwner';
+import { flushWriterEditorForSave } from '@/core/writer-v2/editor/flushWriterEditor';
+import { normalizeWriterPageAnchors } from '@/core/writer-v2/writerPageAnchor';
 import type { DeferredNativeAnnotationEdit } from '@/core/pdf-annotations/nativeAnnotationWriter';
-import { getVerifiedNativeAuthorization } from '@/core/document/fileSaveWorkflow';
-import { useSessionStore } from '@/core/session/store';
-import { useAnnotationStore } from '@/core/annotations/store';
-import { useCalloutStore } from '@/core/callout/store';
-import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
+import { getVerifiedNativeAuthorization } from '@/core/document/nativeSaveAuthorization';
 import { createBlankDocumentPdfBytes } from '@/core/writer-v2/export/exportCurrentWriterPdf';
 import { flattenWriterElementsIntoDocument } from '@/core/writer-v2/export/flattenedPdfExport';
 import { runPdfAPreflight } from './pdfaPreflight';
@@ -110,10 +111,15 @@ export async function composeArchivalSourcePdf(
     'targetConformance' | 'flattenAnnotations' | 'rasterizeTransparentPagesFor1b'
   >,
 ): Promise<ArchivalSourceBuildResult> {
-  const session = useSessionStore.getState();
-  const writerV2 = useWriterV2Store.getState();
-  const annotationsState = useAnnotationStore.getState();
-  const legacyWriter = useCalloutStore.getState();
+  const owner = captureDocumentMutationOwner();
+  await flushWriterEditorForSave();
+  assertDocumentMutationOwner(owner);
+  const snapshot = capturePublicationState(owner);
+  const { writer: writerV2, annotations: annotationsState, legacyElements, formFieldValues } = snapshot;
+  const session = owner.session;
+  const assertCurrent = () => {
+    if (!isPublicationStateCurrent(snapshot)) throw new Error('The document changed during archival source composition.');
+  };
 
   let deferredNativeEdits: DeferredNativeAnnotationEdit[] | undefined;
   let workingBytes: Uint8Array | null = session.workingBytes
@@ -128,7 +134,9 @@ export async function composeArchivalSourcePdf(
     throw new Error('No working PDF is loaded for archival export.');
   }
 
-  if (options.flattenAnnotations && session.workingBytes && session.documentKey) {
+  if (session.workingBytes && session.documentKey) {
+    const customBookmarks = await loadPublicationBookmarks(session.documentKey);
+    assertCurrent();
     const canAuthorizeNative =
       annotationsState.hydratedDocumentKey === session.documentKey &&
       annotationsState.nativeIntegrity.documentKey === session.documentKey &&
@@ -136,26 +144,42 @@ export async function composeArchivalSourcePdf(
 
     if (canAuthorizeNative) {
       const auth = await getVerifiedNativeAuthorization();
-      const committed = await composeCommittedPdf({
+      assertCurrent();
+      const compose = options.flattenAnnotations ? composeCommittedPdf : composeEditablePdf;
+      const committed = await compose({
         baseBytes: workingBytes,
         annotations: annotationsState.annotations,
-        writerElements: legacyWriter.elements,
+        writerElements: legacyElements,
+        formFieldValues,
+        customBookmarks,
         replaceManagedAnnotations: true,
         nativeDeletionAuthorization: auth,
         preserveUnsupportedNativeEdits: true,
       });
+      assertCurrent();
       deferredNativeEdits = committed.deferredNativeEdits;
       workingBytes = new Uint8Array(committed.bytes);
     } else if (session.isReviewDirty || annotationsState.nativeDeletionTombstones.length
-      || legacyWriter.elements.length || annotationsState.annotations.some(item =>
+      || legacyElements.length || annotationsState.annotations.some(item =>
         !item.data.nativeSourceRef || item.data.nativeEditProvenance || item.data.nativeCopySource)) {
       // Do not silently omit pending markup from a labelled archival candidate.
       // The user-facing recovery exporter delivers an ordinary PDF instead.
       throw new Error('Pending native annotation recovery is incomplete; preparing a separate ordinary PDF.');
+    } else {
+      // No pending native objects need authorization. Forms and outlines still
+      // belong to this captured revision and must not disappear from archival output.
+      const metadata = await composePublicationMetadata(workingBytes, {
+        formFieldValues, customBookmarks,
+        flattenFormFields: Boolean(options.flattenAnnotations && formFieldValues),
+      });
+      if (metadata) workingBytes = metadata.bytes;
+      assertCurrent();
     }
   }
 
-  const visibleV2 = writerV2.elements.filter((el) => !el.hidden);
+  const visibleV2 = (session.workingBytes
+    ? normalizeWriterPageAnchors(writerV2.elements, session.pageGraph)
+    : writerV2.elements).filter((el) => !el.hidden);
   if (visibleV2.length > 0) {
     const lib = await pdfLib();
     const doc = await lib.PDFDocument.load(workingBytes, {
@@ -181,6 +205,7 @@ export async function composeArchivalSourcePdf(
     workingBytes = await rasterizePagesOpaqueForPdfA1b(workingBytes);
   }
 
+  assertCurrent();
   return {
     bytes: workingBytes,
     fileName: session.fileName || 'document.pdf',

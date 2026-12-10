@@ -6,6 +6,8 @@ import type { AcroFormFieldDescriptor, AcroFormFieldValue } from './types';
 export interface AcroFormState {
   documentKey: string | null;
   fields: AcroFormFieldDescriptor[];
+  /** Values in the working PDF, not the last successful disk receipt. */
+  sourceValues: Record<string, AcroFormFieldValue>;
   initialValues: Record<string, AcroFormFieldValue>;
   values: Record<string, AcroFormFieldValue>;
   dirtyFieldNames: string[];
@@ -21,6 +23,7 @@ export interface AcroFormActions {
   toggleHighlightFields: () => void;
   clearForm: () => void;
   getChangedFieldValues: () => Record<string, AcroFormFieldValue>;
+  getPublicationFieldValues: () => Record<string, AcroFormFieldValue>;
 }
 
 function valuesEqual(a: AcroFormFieldValue | undefined, b: AcroFormFieldValue | undefined): boolean {
@@ -36,6 +39,7 @@ let hydrationSeq = 0;
 export const useAcroFormStore = create<AcroFormState & AcroFormActions>((set, get) => ({
   documentKey: null,
   fields: [],
+  sourceValues: {},
   initialValues: {},
   values: {},
   dirtyFieldNames: [],
@@ -61,6 +65,7 @@ export const useAcroFormStore = create<AcroFormState & AcroFormActions>((set, ge
     set({
       documentKey,
       fields: [...extracted.fields],
+      sourceValues: initialValues,
       initialValues,
       values: { ...initialValues },
       dirtyFieldNames: [],
@@ -112,11 +117,23 @@ export const useAcroFormStore = create<AcroFormState & AcroFormActions>((set, ge
     set({
       documentKey: null,
       fields: [],
+      sourceValues: {},
       initialValues: {},
       values: {},
       dirtyFieldNames: [],
       loading: false,
     });
+  },
+
+  // Save publishes a copy and clears dirty flags, but does not replace the
+  // working PDF. Subsequent publication must still apply those source deltas.
+  getPublicationFieldValues: () => {
+    const state = get();
+    const out: Record<string, AcroFormFieldValue> = {};
+    for (const name of Object.keys(state.values)) {
+      if (!valuesEqual(state.values[name], state.sourceValues[name])) out[name] = state.values[name]!;
+    }
+    return out;
   },
 
   getChangedFieldValues: () => {

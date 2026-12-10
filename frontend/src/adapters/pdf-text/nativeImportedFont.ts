@@ -1,3 +1,4 @@
+import { getMutableSubsetResource } from '@/core/pdf-fonts/mutableSubsetResource';
 import { listLocalFonts, parseImportedFont, fontHasUsableCharacter } from '@/core/pdf-fonts/localFontLibrary';
 import { editorFontFeatures } from '@/core/pdf-fonts/editorPdfFont';
 import { inventoryNativeFont, readIdentityTrueTypeProgram, glyphAt, type NativeFontInventory } from './nativeFontInventory';
@@ -54,13 +55,20 @@ export async function findImportedNativeFont(page:Page, resource:string,
       if (mismatch || anchors<2) continue;
       let cache=embedded.get(page.doc);
       if (!cache) { cache=new Map(); embedded.set(page.doc,cache); }
-      let pending=cache.get(record.id);
-      if (!pending) {
+      const create = () => {
         page.doc.registerFontkit(kit);
-        pending=page.doc.embedFont(record.bytes,{subset:info.subset,features:editorFontFeatures});
-        cache.set(record.id,pending);
-      }
-      const font=await pending;
+        return page.doc.embedFont(record.bytes,{subset:info.subset,features:editorFontFeatures});
+      };
+      // A previously written subset must not be expanded by a retained PDF
+      // session. Existing embedded donor glyphs are resolved before this path.
+      const font = info.subset
+        ? await getMutableSubsetResource(page.doc,cache,record.id,create,font=>font)
+        : await (cache.get(record.id) ?? (() => {
+            const pending=create();
+            cache.set(record.id,pending);
+            void pending.catch(()=>{if(cache.get(record.id)===pending)cache.delete(record.id);});
+            return pending;
+          })());
       const glyphs=new Map<string,{hex:string;width:number}>();
       for (const text of missing) glyphs.set(text,{
         hex:Array.from(font.encodeText(text).asBytes(),byte=>byte.toString(16).padStart(2,'0')).join(''),

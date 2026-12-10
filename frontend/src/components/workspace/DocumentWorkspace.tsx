@@ -2386,7 +2386,7 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
   });
   const nativePreviews = useNativeAppearancePreviews(doc, pageAnnotations);
   const nativeTextItems = useNativeTextHitItems(doc, workingBytes, resolvedDocumentKey, existingTextPageId,
-    pageNumber, scale, isSelectTool && !isPlaceholderActive && !isRapidScrolling);
+    pageNumber, scale, (isSelectTool || !!selectedNativeSpan) && !isPlaceholderActive && !isRapidScrolling);
   const editingTextItems: readonly TextLayerItem[] = isSelectTool ? [...primaryNativeHitItems(nativeTextItems, selectedNativeSpan?.id), ...textItems] : textItems;
   const selectionTarget = (item: TextLayerItem, event: { clientX: number; clientY: number; altKey?: boolean }): TextLayerItem | undefined => {
     const rect = pageRef.current?.getBoundingClientRect();
@@ -2405,7 +2405,9 @@ export const PageSurface: React.FC<PageSurfaceProps> = ({
     (selectedNativeSpan ? inlineEditingTarget.nativeSpan?.id === selectedNativeSpan.id :
       !inlineEditingTarget.nativeSpan && inlineEditingTarget.sourceIndex === selectedExistingTextSourceIndex)
     ? inlineEditingTarget : null;
-  const selectedTextItem = editingTextItems.find(isSelectedTextItem) ?? null;
+  // The active tool controls hit testing, not ownership of an already selected
+  // source. Retain the exact native item for frame actions while Pan is active.
+  const selectedTextItem = (selectedNativeSpan ? nativeTextItems : editingTextItems).find(isSelectedTextItem) ?? null;
 
   React.useEffect(() => {
     const controller = new AbortController();

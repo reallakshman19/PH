@@ -121,7 +121,16 @@ export async function applyExistingTextParagraphReplacementToDocument(
   if (!Number.isFinite(availableWidth) || availableWidth < 1) {
     throw new Error('The source paragraph starts outside the visible page.');
   }
-  const requestedWidth = input.intent.reflowOptions?.columnWidthPt ?? input.paragraph.columnWidthPt;
+  const preserveSingleLine = intent.layoutMode === 'preserve-source-lines' && !intent.reflowOptions &&
+    originalLineCount === 1 && !/[\r\n]/u.test(intent.replacementText);
+  // Use real embedded-font advances for an ordinary row replacement. A
+  // guessed average character width is not permission to move a glyph to
+  // another baseline. Existing off-page handling retains an editable draft.
+  const measureSingleLine = (text:string,size:number) => embeddedFont.widthOfTextAtSize(text,size);
+  const measuredWidth = preserveSingleLine ? (measureSingleLine(intent.replacementText,finalFontSizePt) +
+    (style?.letterSpacingPt ?? 0)*Math.max(0,Array.from(intent.replacementText).length-1))*
+    (style?.horizontalScalePercent ?? 100)/100 : 0;
+  const requestedWidth = input.intent.reflowOptions?.columnWidthPt ?? Math.max(input.paragraph.columnWidthPt,measuredWidth);
 
   const reflowResult = reflowParagraphText(
     input.paragraph,
@@ -134,7 +143,8 @@ export async function applyExistingTextParagraphReplacementToDocument(
       horizontalScalePercent: style?.horizontalScalePercent ?? input.intent.reflowOptions?.horizontalScalePercent,
       letterSpacingPt: style?.letterSpacingPt ?? input.intent.reflowOptions?.letterSpacingPt,
     },
-    measureFn,
+    preserveSingleLine ? measureSingleLine : measureFn,
+    preserveSingleLine,
   );
 
   const outsidePage = reflowResult.lines.some(line => {

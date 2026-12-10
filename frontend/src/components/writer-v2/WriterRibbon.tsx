@@ -57,6 +57,7 @@ import { isDocumentSessionOwnerCurrent } from '@/core/session/mutationOwner';
 import { captureWriterPersistenceOwner, isWriterPersistenceOwnerCurrent, type WriterPersistenceOwner } from '@/core/writer-v2/persistence/writerPersistenceOwner';
 import { useWriterV2Store } from '@/core/writer-v2/writerV2Store';
 import { ensureRichTextEditing } from '@/core/writer-v2/ensureRichTextEditing';
+import { resolveOwnedWriterDocumentKey } from '@/core/writer-v2/writerDocumentOwnership';
 import {
   $isTableCellNode,
   $insertTableRowAtSelection,
@@ -150,7 +151,10 @@ export const WriterRibbon: React.FC<{ visible?: boolean }> = ({ visible = true }
       && owner.writer.editingId === current.editingId && owner.writer.selectedIds === current.selectedIds;
   };
 
-  const documentFingerprint = useSessionStore((state) => state.documentKey) ?? '';
+  const sessionKey = useSessionStore(state => state.documentKey);
+  const writerKey = useWriterV2Store(state => state.currentDocumentFingerprint);
+  const blankWriter = useWriterV2Store(state => state.documentMeta?.mode === 'blankDocument');
+  const documentFingerprint = resolveOwnedWriterDocumentKey(sessionKey, writerKey, blankWriter) ?? '';
 
   // Track selection state updates in active editor
   React.useEffect(() => {

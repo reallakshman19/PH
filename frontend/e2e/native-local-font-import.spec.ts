@@ -56,6 +56,7 @@ for(const style of styles){
     const select=page.getByTestId('existing-text-span-select');
     const field=page.getByTestId('existing-text-replacement-input');
     const apply=page.getByTestId('existing-text-apply-btn');
+    // Fidelity is code-point exact, not PDF.js display/search NFKC normalization (µ → μ).
     const expected=labels.map((label,i)=>label+characters[i%characters.length]);
     for(const [i,label] of labels.entries()){
       const option=select.locator('option').filter({hasText:new RegExp('^'+label+'(?:\\s|$)')});
@@ -64,7 +65,10 @@ for(const style of styles){
       await select.selectOption(priorId);
       await field.fill(expected[i]);
       await page.getByTestId('existing-text-check-btn').click();
-      await expect(page.getByText(/Missing glyphs recovered from your matching local font/).first()).toBeVisible();
+      // A previous edit's success toast is not evidence for the current draft.
+      const inspector=page.getByTestId('existing-text-inspector');
+      await expect(inspector.getByText('Native replacement available',{exact:true})).toBeVisible();
+      await expect(inspector.getByText(/Missing glyphs recovered from your matching local font/)).toBeVisible();
       await apply.click();
       await expect(apply).toHaveText('Apply text edit');
       await expect.poll(async()=>await select.locator('option').evaluateAll((options,id)=>options.some(option=>(option as HTMLOptionElement).value===id),priorId)).toBe(false);
@@ -75,9 +79,11 @@ for(const style of styles){
       await page.getByRole('tab',{name:'File',exact:true}).click();
       const [saved]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
       const committed=new Uint8Array(await readFile((await saved.path())!));
+      const currentStreams=await decodedPage(committed,0);
+      expect(currentStreams.map(stream=>Buffer.from(stream).toString('latin1')).join('\n')).not.toContain('/PDFHubLayout');
       const reader=await getDocument({data:committed.slice()}).promise;
       try{
-        const items=(await (await reader.getPage(1)).getTextContent()).items;
+        const items=(await (await reader.getPage(1)).getTextContent({disableNormalization:true})).items;
         const row=items.filter(item=>'str' in item&&Math.abs(item.transform[5]-y(i))<0.01);
         const actual=row.map(item=>'str' in item?item.str:'').join('');
         if(actual!==expected[i]){
@@ -97,9 +103,10 @@ for(const style of styles){
     await page.getByRole('tab',{name:'File',exact:true}).click();
     const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
     const final=new Uint8Array(await readFile((await download.path())!));
+    await writeFile(testInfo.outputPath('local-font-final-'+style+'.pdf'),final);
     const read=await getDocument({data:final.slice()}).promise;
     try{
-      const items=(await (await read.getPage(1)).getTextContent()).items;
+      const items=(await (await read.getPage(1)).getTextContent({disableNormalization:true})).items;
       for(let i=0;i<labels.length;i++){
         const row=items.filter(item=>'str' in item && Math.abs(item.transform[5]-y(i))<0.01);
         expect(row.map(item=>'str' in item?item.str:'').join('')).toBe(expected[i]);
@@ -120,6 +127,6 @@ for(const style of styles){
     await open(final);
     await page.getByTitle('PDF text',{exact:true}).click();
     await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:labels[0]}).first()).toBeAttached();
-    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:new RegExp('^'+characters[0]+'(?:\\\\s|$)')}).first()).toBeAttached();
+    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:new RegExp('^'+characters[0]+'(?:\\s|$)')}).first()).toBeAttached();
   });
 }

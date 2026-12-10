@@ -7,8 +7,7 @@ import type { NativeDeletionAuthorization } from '@/core/annotations/nativeInteg
 import type { PlacedElement } from '@/core/callout/types';
 import { writeNativePdfAnnotations, type DeferredNativeAnnotationEdit } from '@/core/pdf-annotations/nativeAnnotationWriter';
 import { flattenNativePdfAnnotationsWithPageCount, type RetainedNativeAnnotation } from '@/core/pdf-annotations/flattenNativePdfAnnotations';
-import { writeCustomBookmarksToPdfOutlines } from '@/core/pdf/pdfOutlines';
-import { applyAcroFormUpdatesToPdf } from '@/core/pdf-forms/acroFormEngine';
+import { composePublicationMetadata } from './composePublicationMetadata';
 import type { AcroFormFieldValue } from '@/core/pdf-forms/types';
 import type { AppBookmark } from '@/core/bookmarks/types';
 
@@ -98,31 +97,14 @@ async function composeCommittedPdfStrict(
   nextBytes = flattened.bytes;
   let serializedPageCount: number | undefined = flattened.pageCount;
 
-  if (
-    input.flattenFormFields
-    || (input.formFieldValues && Object.keys(input.formFieldValues).length > 0)
-  ) {
-    const withForm = await applyAcroFormUpdatesToPdf(
-      nextBytes,
-      input.formFieldValues ?? {},
-      { flatten: true },
-    );
-    serializedPageCount = undefined;
-    nextBytes = new Uint8Array(
-      withForm.buffer as ArrayBuffer,
-      withForm.byteOffset,
-      withForm.byteLength,
-    );
-  }
-
-  if (input.customBookmarks && input.customBookmarks.length > 0) {
-    const outlined = await writeCustomBookmarksToPdfOutlines(nextBytes, input.customBookmarks);
-    if (outlined !== nextBytes) serializedPageCount = undefined;
-    nextBytes = new Uint8Array(
-      outlined.buffer as ArrayBuffer,
-      outlined.byteOffset,
-      outlined.byteLength,
-    );
+  const metadata = await composePublicationMetadata(nextBytes, {
+    formFieldValues: input.formFieldValues,
+    flattenFormFields: Boolean(input.flattenFormFields || Object.keys(input.formFieldValues ?? {}).length),
+    customBookmarks: input.customBookmarks,
+  });
+  if (metadata) {
+    nextBytes = metadata.bytes;
+    serializedPageCount = metadata.pageCount;
   }
 
   // Only trust a count from the pass that produced these exact bytes. A
@@ -187,28 +169,14 @@ async function composeEditablePdfStrict(
     serializedPageCount = native.pageCount;
   }
 
-  if (input.formFieldValues && Object.keys(input.formFieldValues).length > 0) {
-    const withForm = await applyAcroFormUpdatesToPdf(
-      nextBytes,
-      input.formFieldValues,
-      { flatten: false },
-    );
-    serializedPageCount = undefined;
-    nextBytes = new Uint8Array(
-      withForm.buffer as ArrayBuffer,
-      withForm.byteOffset,
-      withForm.byteLength,
-    );
-  }
-
-  if (input.customBookmarks && input.customBookmarks.length > 0) {
-    const outlined = await writeCustomBookmarksToPdfOutlines(nextBytes, input.customBookmarks);
-    if (outlined !== nextBytes) serializedPageCount = undefined;
-    nextBytes = new Uint8Array(
-      outlined.buffer as ArrayBuffer,
-      outlined.byteOffset,
-      outlined.byteLength,
-    );
+  const metadata = await composePublicationMetadata(nextBytes, {
+    formFieldValues: input.formFieldValues,
+    flattenFormFields: false,
+    customBookmarks: input.customBookmarks,
+  });
+  if (metadata) {
+    nextBytes = metadata.bytes;
+    serializedPageCount = metadata.pageCount;
   }
 
   // Only trust a count from the pass that produced these exact bytes. A
