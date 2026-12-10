@@ -77,6 +77,18 @@ for(const pattern of patterns)for(const operation of ops){
       const surface=page.locator('[data-page="1"]');
       const target=surface.getByTestId(operation==='move'?'frame-drag-body':'frame-resize-east');
       await expect(target).toBeVisible();
+      // The actual resize handle must receive the pointer. A wrapped floating
+      // action bar previously covered its center and dispatched Move instead.
+      if(operation==='resize'){
+        const actionBar=surface.getByTestId('frame-action-bar');
+        await expect(actionBar).toBeVisible();
+        await expect.poll(async()=>target.evaluate(el=>{
+          const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+          const bar=el.parentElement?.querySelector('[data-testid="frame-action-bar"]')?.getBoundingClientRect();
+          const frame=el.parentElement?.getBoundingClientRect();
+          return !!hit&&el.contains(hit)&&!!bar&&!!frame&&bar.bottom<=frame.top+1;
+        })).toBe(true);
+      }
       const box=(await target.boundingBox())!,pg=(await surface.boundingBox())!;
       const scale=pg.width/800,x=box.x+box.width/2,y=box.y+box.height/2;
       const baseline=pattern==='affine'?[.9/Math.hypot(.9,.2),.2/Math.hypot(.9,.2)]:[1,0];
@@ -84,11 +96,8 @@ for(const pattern of patterns)for(const operation of ops){
       if(operation==='move')await page.mouse.move(x+12*scale,y,{steps:10});
       else await page.mouse.move(x-38*scale*baseline[0],y+38*scale*baseline[1],{steps:10});
       await page.mouse.up();
-      if(operation==='move')await expect(page.getByText('Text frame moved',{exact:true})).toBeVisible();
-      // The resize journey can remount the selection before the transient
-      // toast is observed. Await the history commit, then prove actual PDF
-      // line geometry below rather than relying on a notification lifetime.
-      else await expect(page.getByTitle('Undo',{exact:true})).toBeEnabled();
+      await expect(page.getByText(operation==='move'?'Text frame moved':'Text frame resized',{exact:true})).toBeVisible();
+      if(operation==='resize')await expect(page.getByText('Text frame moved',{exact:true})).toHaveCount(0);
     }
     await expect(page.getByTitle('Undo',{exact:true})).toBeEnabled();
     await page.getByRole('tab',{name:'File',exact:true}).click();
