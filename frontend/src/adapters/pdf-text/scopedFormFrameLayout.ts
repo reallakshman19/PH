@@ -6,6 +6,7 @@ import type { NativeBytePatch } from '@/core/existing-text/nativeBytePatch';
 import type { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { formInvocationPath, visitNativeFormScopes, type FormScope } from './nativeFormScopes';
+import { resolveScopedFormRow } from './scopedFormRows';
 import { applyExistingFormTextPlan } from './PdfLibExistingTextForms';
 
 type Doc = import('pdf-lib').PDFDocument;
@@ -20,8 +21,10 @@ function pathKey(path: NonNullable<ExistingTextSpan['nativeSource']>['formPath']
 /** Resolve explicit physical runs in exactly one invocation. Never match
  * against display strings or a sibling occurrence. */
 export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly ExistingTextSpan[], pageIndex: number, signal?: AbortSignal) {
-  const path = spans[0]?.nativeSource?.formPath;
-  if (!path?.length || spans.some(span => span.nativeRow || !span.nativeSource
+  const sourceSpans = spans.flatMap(span => span.nativeRow
+    ? resolveScopedFormRow(document, lib, span, span.revisionId, signal) : [span]);
+  const path = sourceSpans[0]?.nativeSource?.formPath;
+  if (!path?.length || new Set(sourceSpans.map(span=>span.id)).size !== sourceSpans.length || sourceSpans.some(span => !span.nativeSource
     || pathKey(span.nativeSource.formPath) !== pathKey(path))) {
     throw Error('This frame crosses physical Form occurrences; select text in one Form.');
   }
@@ -33,7 +36,7 @@ export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly 
   if (matches.length !== 1) throw Error('The selected Form occurrence changed.');
   const scope = matches[0];
   const context = { revisionId: spans[0].revisionId, pageId: spans[0].pageId, pageIndex };
-  const runs = listScopedNativeTextSourceItems(scope.content, scope.program, context, { formPath: path });
+  const runs = listScopedNativeTextSourceItems(scope.content, scope.program, context, { formPath: path, includeWhitespace: true });
   const candidates = new Map<string, Candidate>();
   for (const candidate of scope.program.shows) {
     const record = physicalNativeTextSource(scope.content, scope.program, candidate);
@@ -43,7 +46,7 @@ export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly 
       operatorStart: record.operatorStart, operatorEnd: record.operatorEnd, formPath: path });
     candidates.set(key, candidate);
   }
-  const selected = spans.map(span => {
+  const selected = sourceSpans.map(span => {
     const key = nativeTextSourceKey(span.nativeSource!);
     const run = runs.find(item => nativeTextSourceKey(item.nativeSource!) === key);
     const candidate = candidates.get(key);
