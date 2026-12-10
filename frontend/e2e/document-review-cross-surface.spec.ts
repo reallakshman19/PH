@@ -77,9 +77,10 @@ async function guided(page:Page,surface:'guided table'|'MTO'){
     await expect(quantity).toHaveValue('6.50');
     return {review,quantity};
   }
-  const review=page.getByRole('region',{name:'Source region OCR review'});
-  await review.getByRole('radio',{name:'Ruled table'}).click();
-  await review.getByRole('button',{name:'Read this area'}).click();
+  const setup=page.getByRole('region',{name:'Region based OCR',exact:true});
+  await setup.getByRole('radio',{name:'Ruled table'}).click();
+  await setup.getByRole('button',{name:'Read this area'}).click();
+  const review=page.getByRole('region',{name:'Source region OCR review',exact:true});
   const grid=review.getByRole('table',{name:'Region table candidates'});
   await expect(grid).toContainText('6.50',{timeout:45_000});
   return {review,quantity:null};

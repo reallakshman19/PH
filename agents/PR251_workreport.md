@@ -7,14 +7,14 @@
 | PR number | 251 |
 | Branch | fix/document-color-contract-a01 |
 | Base commit | 368ce323abaaa70d458cebfafde6a9814582a348 |
-| Current HEAD | a0f64361723d3668215cb92cd50aba218aeb2a89 + report/compact-layout follow-up |
+| Current HEAD | 45c9ec31e2fdddee57461596d72c90f37c18dbfb + A02 setup route reconciliation |
 | PR status | Draft open; no merge |
-| Current stage | 2 — PR opened; A01 coding checkpoint |
-| Last completed stage | A01 theme control migration and browser scenarios committed |
+| Current stage | 3 — A02 browser matrix and inherited lint correction |
+| Last completed stage | 20 cross-surface scenarios implemented; setup route reconciled |
 | Engineering status | Six surface families migrated; paired theme controls |
-| Validation status | 22/22 reference token contrasts pass; actual app/browser CI pending |
+| Validation status | 22/22 token contrasts; 131079 regex equivalence cases; predecessor typecheck passed; successor runtime pending |
 | Current blocker | No local GitHub checkout (DNS); CI runtime pending |
-| Exact next action | Read exact-head CI logs, finish remaining live cross-surface tests and fix any defects |
+| Exact next action | Inspect successor actual 25 browser results and six workflows; correct failures before merge decision |
 ### Handover in 60 seconds
 Owner requested implementation after R01 plan. SelectBoxCopyResultPanel hardcodes white surfaces, inherits dark app text, and fails to pair input foreground/background. Existing themes.css has app and Writer tokens. Production styles/controls migrated across six families. Reference token checks passed; full browser matrix unexecuted. Risk: responsive clipping and portal/theme inheritance; verify exact browser outputs. Next native editing PR remains separate.
 ## 1. Mission and Engineering Intent
@@ -25,7 +25,7 @@ Readable engineering values are essential to reviewing signs, decimals and mater
 | A01 source RCA | Critical | VALIDATED | 1 | Screenshot and merged source |
 | Select Box theme migration | Critical | IMPLEMENTED | 1A | Paired styles and bounded scrolling |
 | Adjacent five surface audit | High | IMPLEMENTED | 1B/1C | Scoped theme migration |
-| Real browser regression | Critical | IN_PROGRESS | 2 | 5 scenarios committed, not run; full 24 configurations remain |
+| Real browser regression | Critical | IN_PROGRESS | 3 | 24 planned combinations + system switch committed; pending runtime |
 | B01/B02 native editing | Critical | DEFERRED | 1 | Separate PR |
 ## 3. Engineering Item Register
 | ID | Type | Severity/Priority | Status | Summary | Current PR? |
@@ -63,3 +63,6 @@ Exact predecessor 26d011655d140d490386a4a7001dbdc9731b6142: OCR workflow 4844762
 
 ## Stage 3B — A02 cross-surface browser matrix
 Added 20 actual-app Playwright configurations: five remaining surface families (guided table, verified OCR, MTO, Writer table, native text) × two app themes opposite system × two viewport sizes. Each opens a real generated PDF with a ruled 3×4 material grid and native note (not mocked extraction). Routes existing UI actions and checks computed foreground/background contrast, explicit field/option color scheme, real data or edits, screenshot evidence. MTO exports actual CSV; Writer edits its existing table properties; native editor changes only draft. Combined with previous four Select Box theme/viewport cases this defines 24 configurations, plus system-switch case. No runtime pass claimed; narrow workflows may expose pre-existing navigation or positioning defects and must be investigated from actual logs. Five predecessor browser tests still in flight at initial observation; all successor tests pending. No test disabled.
+
+## Stage 3C — Source-route reconciliation
+Read actual GuidedPdfOcr wrapper. Profile radio and Read this area exist in setup region, not in the subsequent Source region OCR review. Corrected new test accordingly (no weakened assertions) and paired setup surface/back/redraw controls with existing color contract. Prior Frontend CI was cancelled by branch update; no completed predecessor browser count available. Current successor runs triggered. Current full matrix 25 scenarios including live theme switch; pending execution. Next A03 exact-head test results and real UI fixes; B01 remaining native editing failures in separate PR.

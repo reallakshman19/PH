@@ -46,11 +46,11 @@ export function GuidedPdfOcr({document,page,owner,region,onBack,onRedraw,onHando
       openCompletedSourceRegionOcr({document,page,owner,region:selected,initialResult,initialLatex,initialSettings});
     }} />;
 
-  return <section aria-label="Region based OCR" className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
+  return <section aria-label="Region based OCR" className="document-review-surface flex min-h-0 flex-1 flex-col overflow-hidden p-3">
     <div className="flex shrink-0 flex-wrap items-center gap-2">
-      <button type="button" className="rounded border px-3 py-2 text-sm dark:border-slate-700" onClick={onBack}>Back to PDF</button>
+      <button type="button" className="document-review-button rounded border px-3 py-2 text-sm" onClick={onBack}>Back to PDF</button>
       <h2 ref={heading} tabIndex={-1} className="mr-auto font-semibold">Region based OCR · Page {region.pageNumber}</h2>
-      <button type="button" className="rounded border px-3 py-2 text-sm dark:border-slate-700" onClick={onRedraw}>Redraw region</button>
+      <button type="button" className="document-review-button rounded border px-3 py-2 text-sm" onClick={onRedraw}>Redraw region</button>
     </div>
     <form id={formId} onSubmit={start} className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
       <p className="text-sm">Read only the selected area. Review the result before copying it or explicitly sending it to another tool.</p>
