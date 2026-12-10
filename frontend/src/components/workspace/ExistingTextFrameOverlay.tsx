@@ -348,7 +348,7 @@ export const ExistingTextFrameOverlay: React.FC<ExistingTextFrameOverlayProps> =
           dragMode === 'move' ? 'border-blue-600 bg-blue-500/20 shadow-lg' : 'hover:border-blue-600'
         }`}
       >
-        {span && span.direction !== 'ttb' && sourceTextLayoutBasis(span.transform) && <div data-testid="frame-resize-east" aria-label="Resize text frame" role="separator" onPointerDown={e => startDrag('resize', e)} className="absolute right-0 top-0 z-10 h-full w-3 max-w-[25%] touch-none cursor-ew-resize bg-blue-500/30" />}
+        {span && span.direction !== 'ttb' && sourceTextLayoutBasis(span.transform) && <div data-testid="frame-resize-east" aria-label="Resize text frame" role="separator" onPointerDown={e => startDrag('resize', e)} className={`absolute z-10 touch-none cursor-ew-resize bg-blue-500/30 ${domW <= 12 || domH <= 4 ? "left-full ml-1 top-1/2 -translate-y-1/2 h-3 w-3" : "right-0 top-0 h-full w-3 max-w-[25%]"}`} />}
         {/* Anchor the entire action bar above the frame. A narrow text row must
             never wrap the bar down across its move/resize hit area. */}
         <div data-testid="frame-action-bar" className="absolute bottom-full mb-1 left-0 w-max whitespace-nowrap flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-medium shadow-md pointer-events-auto">
