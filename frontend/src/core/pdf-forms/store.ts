@@ -53,7 +53,7 @@ export async function prepareAcroFormPublication(owner: DocumentMutationOwner): 
   if (pending?.key === documentKey && pending.bytes === workingBytes && pending.owner
       && sourceOwnerCurrent(pending.owner)) {
     await pending.promise;
-  } else if (sameSourceLineage(owner) && useAcroFormStore.getState().documentKey !== documentKey) {
+  } else if (hydratedOwner && !sourceOwnerCurrent(hydratedOwner)) {
     await useAcroFormStore.getState().hydrateFromBytes(documentKey, workingBytes);
   }
 }
@@ -155,6 +155,9 @@ export const useAcroFormStore = create<AcroFormState & AcroFormActions>((set, ge
   // working PDF. Subsequent publication must still apply those source deltas.
   getPublicationFieldValues: () => {
     const state = get();
+    // A new session can open the exact same hash. A matching key alone must
+    // not authorize form deltas from the preceding session.
+    if (hydratedOwner && !sourceOwnerCurrent(hydratedOwner)) return {};
     const out: Record<string, AcroFormFieldValue> = {};
     for (const name of Object.keys(state.values)) {
       if (!formValuesEqual(state.values[name], state.sourceValues[name])) out[name] = state.values[name]!;
