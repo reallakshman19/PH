@@ -1,3 +1,4 @@
+import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
 import { assertOcrOutput } from './ocrOutputPolicy';
@@ -79,7 +80,7 @@ export function convertOcrDocumentToWriterElements(
 
   result.pages.forEach((rawPage, pIdx) => {
     const page = sortPageBlocksInReadingOrder(rawPage);
-    const pageIndex = page.pageIndex ?? pIdx;
+    const pageIndex = resolveOcrSourcePageIndex(page,pIdx);
     const blocks = page.blocks ?? [];
 
     blocks.forEach((block, bIdx) => {
@@ -109,7 +110,7 @@ export function convertOcrDocumentToWriterElements(
 
         elements.push({
           id: baseId,
-          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
+          docxOrder:bIdx,
           documentFingerprint: fingerprint,
           ...(page.pageId ? {pageId:page.pageId}:{}),
           pageIndex,
@@ -151,7 +152,7 @@ export function convertOcrDocumentToWriterElements(
 
         elements.push({
           id: baseId,
-          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
+          docxOrder:bIdx,
           documentFingerprint: fingerprint,
           ...(page.pageId?{pageId:page.pageId}:{}),
           pageIndex,
@@ -163,7 +164,7 @@ export function convertOcrDocumentToWriterElements(
             height: Math.max(10, rect.height ?? 20),
           },
           plainText,
-          ...(block.type==='heading'?{editorStateJson:headingEditorState(plainText,block.headingLevel??2)}:{}),
+          ...(block.type==='heading'?{editorStateJson:headingEditorState(plainText,block.headingLevel??2,block.nativeFontSizePt)}:{}),
           review: {
             status: 'open',
             priority: 'medium',
@@ -200,10 +201,12 @@ export function convertOcrDocumentToWriterElements(
 
 
 /** Ordinary Lexical heading node, shared with Writer's existing renderer. */
-function headingEditorState(text:string,level:number){
+function headingEditorState(text:string,level:number,measuredSize?:number){
+ // Explicit source measurement takes precedence over authored heading presets.
+ const style=typeof measuredSize==='number'&&Number.isFinite(measuredSize)&&measuredSize>=1&&measuredSize<=144?'font-size:'+measuredSize+'pt':'';
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[
   {type:'heading',version:1,tag:'h'+level,format:'',indent:0,direction:null,children:[
-   {type:'text',version:1,text,format:0,detail:0,mode:'normal',style:''}
+   {type:'text',version:1,text,format:0,detail:0,mode:'normal',style}
   ]}
  ]}});
 }

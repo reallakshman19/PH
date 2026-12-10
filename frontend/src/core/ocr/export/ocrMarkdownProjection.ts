@@ -1,3 +1,4 @@
+import { resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
 import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { PageGraph, PageId, PageNode } from '../../pages/types';
 import type { PdfRect } from '../../writer-v2/types';
@@ -214,16 +215,7 @@ const BULLET_LIST_RE = /^([•◦▪▫–—*\-+])\s+(.+)$/;
 const ORDERED_LIST_RE = /^(\(?\d{1,3}[.)]|\([a-zA-Z]\)|[a-zA-Z]\))\s+(.+)$/;
 const MATH_OPERATOR_RE = /[=∝≈≠≤≥±×÷√∑∫]/;
 
-export function resolvePageSourceIndex(page: OcrPageResult, fallbackIndex: number): number {
-  if (typeof page.pageIndex === 'number' && Number.isInteger(page.pageIndex) && page.pageIndex >= 0) {
-    return page.pageIndex;
-  }
-  if (typeof page.pageNumber === 'number' && Number.isInteger(page.pageNumber) && page.pageNumber >= 1) {
-    return page.pageNumber - 1;
-  }
-  return fallbackIndex;
-}
-
+export 
 export function buildPhysicalExportEntries(
   result: OcrDocumentResult | null | undefined,
 ): PhysicalExportPageEntry[] {
@@ -233,7 +225,7 @@ export function buildPhysicalExportEntries(
 
   const pageMap = new Map<number, OcrPageResult>();
   (result.pages ?? []).forEach((page, arrayIndex) => {
-    const sourceIndex = resolvePageSourceIndex(page, arrayIndex);
+    const sourceIndex = resolveOcrSourcePageIndex(page, arrayIndex);
     if (!pageMap.has(sourceIndex)) {
       pageMap.set(sourceIndex, page);
     }
@@ -2228,7 +2220,7 @@ function resolveMarkedRegionsByPage(
   const pageIndexById = new Map<PageId, number>();
   (document?.pages ?? []).forEach((page, arrayIndex) => {
     if (page.pageId) {
-      pageIndexById.set(page.pageId, resolvePageSourceIndex(page, arrayIndex));
+      pageIndexById.set(page.pageId, resolveOcrSourcePageIndex(page, arrayIndex));
     }
   });
   for (const outcome of document?.coverage?.outcomes ?? []) {

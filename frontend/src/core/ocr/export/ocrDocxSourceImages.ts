@@ -1,3 +1,4 @@
+import { resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
 import type { OcrDocumentResult,OcrAnyBlock } from '../types';
 import type { PageGraph } from '../../pages/types';
 import type { WriterElementV2 } from '../../writer-v2/types';
@@ -41,7 +42,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
    const regions=page.sourceImageRegions??[];
    if(!regions.length)continue;
    throwIfAborted(options.signal,'export source image crops');
-   const pageIndex=page.pageIndex??page.pageNumber-1;
+   const pageIndex=resolveOcrSourcePageIndex(page,index);
    // The existing graph is authoritative. Do not crop a stale page index
    // after a source reorder; text export remains available with a warning.
    if(page.pageId&&options.pageGraph&&options.pageGraph.pages.find(p=>p.pageId===page.pageId)?.currentIndex!==pageIndex){
