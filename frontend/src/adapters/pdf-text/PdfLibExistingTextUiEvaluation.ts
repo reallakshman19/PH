@@ -1,3 +1,4 @@
+import { planScopedFormRowReplacement } from './scopedFormRowReplacement';
 import { planExistingFormTextEdit } from './PdfLibExistingTextForms';
 import { extractPdfFontFromPage } from './PdfLibFontExtractor';
 import { isAffineNativeTextSpan, isRotatedNativePrefixIntent } from '@/core/existing-text/rotatedTextGeometry';
@@ -175,6 +176,17 @@ export async function evaluateExistingTextUiCapability(
     status: 'unavailable', intent, onlyEditableCorrection: true,
     reasons: ['The selected PDF Form occurrence belongs to an earlier revision.'],
   };
+  if (input.span.nativeRow && input.span.nativeSource?.formPath) {
+    try {
+      if (input.regionReflow) throw Error('Use frame resize for scoped row reflow.');
+      const row = planScopedFormRowReplacement(document,lib,prepared.page.content,input.span,intent,input.currentRevisionId,input.signal);
+      return {status:'native',intent:{...intent,nativeFontEdit:true,rowRewrite:row.first.range},
+        provenance:row.first.plan.provenance,nativeFit:row.fit,fontMetadata:row.first.plan.metadata};
+    } catch (error) {
+      if(isOperationCancelledError(error)) throw error;
+      return {status:'unavailable',intent,onlyEditableCorrection:true,reasons:[error instanceof Error?error.message:String(error)]};
+    }
+  }
   const form = planExistingFormTextEdit(document, lib, prepared.page.content, input.span, intent, input.signal);
   if (form.kind === 'editable' && input.regionReflow) return {
     status: 'unavailable', intent, onlyEditableCorrection: true,
