@@ -90,7 +90,7 @@ describe('publication keeps source deltas after verified-save bookkeeping',()=>{
     });
   }
   it('print does not bypass a previously saved form delta on the original working PDF',async()=>{
-    const source=await fixture(0),key=await lib.PDFDocument.load(source).then(()=> 'print-delta');
+    const source=await fixture(0),key='print-delta';
     useSessionStore.setState({workingBytes:source,documentKey:key,pageCount:2,fileName:'print.pdf'});
     useAnnotationStore.setState({annotations:[],nativeDeletionTombstones:[],hydratedDocumentKey:key,nativeIntegrity:{documentKey:key,status:'COMPLETE'}});
     await form().hydrateFromBytes(key,source);

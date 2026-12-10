@@ -9,12 +9,12 @@
 | Base commit | 368ce323abaaa70d458cebfafde6a9814582a348 |
 | Current HEAD | 8e014e0 plus Stage 7C; see branch HEAD |
 | PR status | Draft open |
-| Current stage | 7C — integration and lint reconciliation |
+| Current stage | 8C — mixed publication and scalability |
 | Last completed stage | Source-owned reflow and native font control correction |
-| Engineering status | 100/100 integrated native edits; publication ownership and highlight identity corrected; CI pending |
-| Validation status | Predecessor 6277 portable tests passed, 5 skipped; new head integration pending |
+| Engineering status | Native editing and highlights demonstrated; dual form baseline implemented; mixed-route verification added |
+| Validation status | a8a0a61: 4/5 workflows successful at observation; 100/100 actual native edits; 600/600 independent scale checkpoints |
 | Current blocker | Local checkout/network and browser navigation unavailable; actual CI artifacts and pinned compiled dependencies used |
-| Exact next action | Verify latest head, native reopen, highlights, shared publication and redo |
+| Exact next action | Verify latest CI and actual seven publication outputs, then recommend bounded merge |
 ### Handover in 60 seconds
 Draft PR252 remains unmerged. R02-A independently reproduced the font subset lifecycle crash and corrected it; actual WP05 output at 4ef22fe reaches edit 15 for all four styles (60/100 actual edits), with correct U+00B5 despite PDF.js compatibility normalization. All 4 actual output PDFs independently verify exact edited and untouched rows, native aliases and unchanged control streams/renders. Test readback corrected without weakening equality. R02-B1 now shares form and outline object operations and final page count between editable and flat profiles; preserves standalone APIs and independent recovery. New tests and exact-head CI pending. No claim that all seven routes or original owner PDF have passed. Next read new logs and benchmark form/outline output, remaining native edits and inherited highlights.
 ## 1. Mission and Engineering Intent
@@ -94,3 +94,6 @@ Exact a8a0a61 WP05 compiled job 148870427847 passes all 29 primary journeys incl
 
 ## Stage 8B — Source/disk form baseline and mixed-publication regression
 AcroForm store now tracks hydrated sourceValues distinct from initialValues (last verified disk/reset baseline). Shared publication derives values relative to actual working PDF; Print fast path uses the same source delta. Existing markSaved, dirty indicators and reset semantics remain unchanged. Added 12 mixed composition cases (editable/flat x three control rotations x two receipt histories), three cycles each, with real PDF bytes, native notes, outlines, form values, original source preservation and decoded control page identity. Additional Print and reset/rehydration tests. These 36 cycles are a portable composition benchmark, not seven-route browser completion. Direct disk/UI coverage to follow. No performance claim for these changes until CI. 
+
+## Stage 8C — Seven actual UI publication routes and scalability
+Added browser journey for first-destination Save (Save As), bound Save, editable download, flattened export, Writer Flatten, Print PDF and PDF/A. Uses real OPFS disk bytes, actual UI authoring and PDF object/text readback; no mocked PDF engine. Checks previously saved form value across subsequent copies, native text, Writer uniqueness, outline target and untouched source page (archival may legally re-encode). 36 portable composition cycles already added; no claim of executed new CI. Independent R02-D benchmark ran 100 checkpoints at 10,158,500 synthetic vector pages under each of cold and retained parsed contexts (600 total), using exact compiled vendor-pdf chunk SHA256 fe754d8dbd61a6dac7716066cf4079457f9fcacb7a401f3cbe00546f83c3326b identical at dd5230f and a8a0a61. P95 cold/retained ms: 10 pages 14.75/4.12; 158 pages 36.42/11.91; 500 pages 103.94/36.91. MuPDF verifies 600 markers, 1330/1330 untouched decoded page stream comparisons, 12/12 sampled control rasters, 3/3 edited-page raster comparisons. All 4 final native browser outputs independently verify 100 rows, 100 native aliases, no layout fallback, control rasters/streams equal to earlier original fixture. This is isolated full serialization vs reload, not app UI or production 158-page document speed. Retain engine; no speculative new cache. Follow-up real-browser large-document benchmark separate PR. 
