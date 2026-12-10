@@ -144,7 +144,7 @@ describe('export page-count reuse', () => {
   );
 
   it.each([composeEditablePdf, composeCommittedPdf])(
-    'recounts after a subsequent bookmark pass rewrites the bytes (%s)',
+    'uses the final bookmark serializer count without reparsing (%s)',
     async (compose) => {
       const baseBytes = await createPdf();
       const count = vi.spyOn(PdfEditAdapter, 'countPages');
@@ -155,7 +155,8 @@ describe('export page-count reuse', () => {
           writerElements: [],
           customBookmarks: [{ id: 'sheet-1', title: 'Sheet 1', pageNumber: 1, createdAt: 1 }],
         });
-        expect(count).toHaveBeenCalledExactlyOnceWith(result.bytes);
+        expect(count).not.toHaveBeenCalled();
+        expect(result.pageCount).toBe((await PDFDocument.load(result.bytes)).getPageCount());
         expect(result.pageCount).toBe(1);
       } finally {
         count.mockRestore();

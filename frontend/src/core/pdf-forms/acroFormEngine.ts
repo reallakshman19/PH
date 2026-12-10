@@ -250,11 +250,20 @@ export async function applyAcroFormUpdatesToPdf(
 
   const lib = await pdfLib();
   const doc = await lib.PDFDocument.load(pdfBytes, { updateMetadata: false });
-  const rawAcroForm = doc.catalog.lookupMaybe(lib.PDFName.of('AcroForm'), lib.PDFDict);
-  if (!rawAcroForm) {
-    return pdfBytes;
-  }
+  if (!applyAcroFormUpdatesToDocument(doc, lib, values, options)) return pdfBytes;
+  return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+}
 
+/** Reuse the existing form writer inside a caller-owned PDF context. */
+export function applyAcroFormUpdatesToDocument(
+  doc: import('pdf-lib').PDFDocument,
+  lib: Awaited<ReturnType<typeof pdfLib>>,
+  values: Readonly<Record<string, AcroFormFieldValue>>,
+  options: { flatten?: boolean } = {},
+): boolean {
+  const entries = Object.entries(values);
+  if ((!entries.length && !options.flatten) ||
+      !doc.catalog.lookupMaybe(lib.PDFName.of('AcroForm'), lib.PDFDict)) return false;
   const form = doc.getForm();
   for (const [fieldName, value] of entries) {
     const field = form.getFieldMaybe(fieldName);
@@ -313,8 +322,5 @@ export async function applyAcroFormUpdatesToPdf(
     }
   }
 
-  return doc.save({
-    useObjectStreams: false,
-    updateFieldAppearances: false,
-  });
+  return true;
 }

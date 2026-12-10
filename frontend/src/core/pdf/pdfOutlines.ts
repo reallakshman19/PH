@@ -54,10 +54,19 @@ export async function writeCustomBookmarksToPdfOutlines(
 
   const lib = await pdfLib();
   const doc = await lib.PDFDocument.load(pdfBytes, { updateMetadata: false });
+  return appendCustomBookmarksToDocument(doc, lib, bookmarks)
+    ? doc.save({ useObjectStreams: false }) : pdfBytes;
+}
+
+/** Append outlines in an existing PDF context, without a serialization boundary. */
+export function appendCustomBookmarksToDocument(
+  doc: import('pdf-lib').PDFDocument,
+  lib: Awaited<ReturnType<typeof pdfLib>>,
+  bookmarks: readonly AppBookmark[],
+): boolean {
+  if (!Array.isArray(bookmarks) || !bookmarks.length) return false;
   const pageCount = doc.getPageCount();
-  if (pageCount <= 0) {
-    return pdfBytes;
-  }
+  if (pageCount <= 0) return false;
 
   const candidateItems: PreparedOutlineBookmark[] = [];
   const candidateSeen = new Set<string>();
@@ -73,9 +82,7 @@ export async function writeCustomBookmarksToPdfOutlines(
     candidateItems.push({ title, pageIndex });
   }
 
-  if (candidateItems.length === 0) {
-    return pdfBytes;
-  }
+  if (candidateItems.length === 0) return false;
 
   const pages = doc.getPages();
   const pageRefToIndex = new Map<string, number>();
@@ -154,9 +161,7 @@ export async function writeCustomBookmarksToPdfOutlines(
   const itemsToInsert = candidateItems.filter(
     (item) => !existingKeys.has(`${item.title.toLowerCase()}@@${item.pageIndex}`),
   );
-  if (itemsToInsert.length === 0) {
-    return pdfBytes;
-  }
+  if (itemsToInsert.length === 0) return false;
 
   const newRefs: PDFRef[] = [];
   const newDicts: PDFDict[] = [];
@@ -207,5 +212,5 @@ export async function writeCustomBookmarksToPdfOutlines(
     rootDict.set(countName, lib.PDFNumber.of(newRefs.length));
   }
 
-  return doc.save({ useObjectStreams: false });
+  return true;
 }
