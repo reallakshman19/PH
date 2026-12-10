@@ -34,7 +34,9 @@ export function resolveScopedFormRowSource(document: Doc, lib: Lib, row: Existin
   const matches: { scope: FormScope; spans: ExistingTextSpan[]; records: NativeTextSourceRecord[] }[] = [];
   visitNativeFormScopes(document,lib,root,scope=>{
     const path=formInvocationPath(scope.links);
-    if(JSON.stringify(path)!==JSON.stringify(row.nativeSource!.formPath))return;
+    const expected=row.nativeSource!.formPath!;
+    if(path.length!==expected.length||!path.every((link,i)=>link.streamIndex===expected[i].streamIndex&&
+      link.streamRef===expected[i].streamRef&&link.operandStart===expected[i].operandStart&&link.formName===expected[i].formName))return;
     const canonical=buildScopedNativeTextRowItems(scope.content,context,scope.program,path)
       .find(item=>item.nativeRow && nativeTextRowId(item.nativeRow)===row.id);
     if (!canonical || canonical.text!==row.text || canonical.width!==row.advanceWidthPt ||
@@ -50,9 +52,12 @@ export function resolveScopedFormRowSource(document: Doc, lib: Lib, row: Existin
     const recordsByKey=new Map<string,NativeTextSourceRecord>();
     for(const candidate of scope.program.shows){
       const record=physicalNativeTextSource(scope.content,scope.program,candidate);
-      if(record)recordsByKey.set(nativeTextSourceKey({...context,streamIndex:record.stream.streamIndex,
+      if(record){const key=nativeTextSourceKey({...context,streamIndex:record.stream.streamIndex,
         streamRef:record.stream.streamRef,operatorIndex:record.operatorIndex,operatorStart:record.operatorStart,
-        operatorEnd:record.operatorEnd,formPath:path}),record);
+        operatorEnd:record.operatorEnd,formPath:path});
+        if(recordsByKey.has(key))throw Error('Ambiguous physical Form text show.');
+        recordsByKey.set(key,record);
+      }
     }
     const records=spans.map(span=>{
       const record=recordsByKey.get(nativeTextSourceKey(span.nativeSource!));
