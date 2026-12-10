@@ -1,3 +1,4 @@
+import { engineeringLiteralReview } from './engineeringLiteralReview';
 import { hasVerifiedImageSupplement } from '../ocrImageSupplementEvidence';
 import type { PdfRect } from '../../writer-v2/types';
 import type {
@@ -267,6 +268,7 @@ export function createTesseractJsEngine(
                 language,
                 detectTables: input.profile.detectTables,
                 minTableRows: input.profile.id === 'clean-scan' ? 3 : undefined,
+                reviewEngineeringLiterals: input.profile.domainLexicon==='engineering'||(input.profile.domainLexicon===undefined&&input.profile.id==='engineering-drawing'),
               }),
             );
           } catch (error) {
@@ -312,6 +314,7 @@ export function tesseractDataToOcrPageResult(input: {
   language: string;
   detectTables?: boolean;
   minTableRows?: number;
+  reviewEngineeringLiterals?:boolean;
 }): OcrPageResult {
   const measured = Boolean(input.page.pixelToPdfTransform);
   const recognizedNodes = collectTesseractWords(input.data, !measured);
@@ -419,7 +422,7 @@ export function tesseractDataToOcrPageResult(input: {
     ...(unlocatedText.length?{unlocatedText}:{}),
     lines,
     blocks,
-    diagnostics: unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning',code:'OCR_MIXED_IMAGE_NO_TEXT',pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[],
+    diagnostics: [...(input.reviewEngineeringLiterals?engineeringLiteralReview(words,input.page.pageIndex):[]),...(unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning',code:'OCR_MIXED_IMAGE_NO_TEXT',pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[])],
     pageNumber: input.page.pageIndex + 1,
   };
 }
@@ -1214,7 +1217,9 @@ function sanitizeOcrText(
     if (code >= 14 && code <= 31) continue;
     result += text[i];
   }
-  return result.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  // Canonical Unicode composition preserves superscripts, subscripts and
+  // compatibility symbols; search normalization is deliberately separate.
+  return result.normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
 function inferImageMimeType(

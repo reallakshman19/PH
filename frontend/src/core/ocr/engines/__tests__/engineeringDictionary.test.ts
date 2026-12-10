@@ -19,10 +19,11 @@ describe('engineeringDictionary', () => {
     expect(correctEngineeringText('psychology')).toBe('psychology');
   });
 
-  it('corrects metric dimensions and tolerance symbols', () => {
+  it('corrects metric units without guessing engineering symbols', () => {
     expect(correctEngineeringText('LENGTH 50 mrn')).toBe('LENGTH 50 mm');
-    expect(correctEngineeringText('TOLERANCE +-0.05')).toBe('TOLERANCE ±0.05');
-    expect(correctEngineeringText('PIPE O25')).toBe('PIPE Ø25');
+    expect(correctEngineeringText('TOLERANCE +-0.05')).toBe('TOLERANCE +-0.05');
+    expect(correctEngineeringText('PIPE O25')).toBe('PIPE O25');
+    expect(correctEngineeringText('012.50')).toBe('012.50');
   });
 
   it('corrects common engineering term typos', () => {

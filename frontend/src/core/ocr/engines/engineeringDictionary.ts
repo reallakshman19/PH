@@ -17,12 +17,6 @@ const UNIT_PSI_REGEX = /\b(\d+(?:\.\d+)?)\s*(?:P51|p51|Psi|psi)\b/g;
 const UNIT_PRESSURE_METRIC_REGEX = /\b(\d+(?:\.\d+)?)\s*(?:kpa|Kpa|KPA)\b/g;
 const UNIT_MPA_REGEX = /\b(\d+(?:\.\d+)?)\s*(?:mpa|Mpa|MPA)\b/g;
 
-// 4. Diameter symbol: 'O' or '0' followed by numbers in dimension context (e.g. 'O25', 'O 25')
-const DIAMETER_O_REGEX = /(?:^|\s)[O0](\d{1,4}(?:\.\d+)?)\b/g;
-
-// 5. Tolerance: '+-' or '=/' followed by number -> '±'
-const PLUS_MINUS_REGEX = /(?:\+-|=\/)\s*(\d+(?:\.\d+)?)/g;
-
 // 6. Metric units: 'mrn' -> 'mm'
 const MM_MISREAD_REGEX = /\b(\d+(?:\.\d+)?)\s*(?:mrn|rnm|mım)\b/g;
 
@@ -66,14 +60,9 @@ export function correctEngineeringText(text: string): string {
   // Metric length: 50 mrn -> 50 mm
   result = result.replace(MM_MISREAD_REGEX, '$1 mm');
 
-  // Tolerance: +-0.05 -> ±0.05
-  result = result.replace(PLUS_MINUS_REGEX, '±$1');
-
-  // Diameter: O25 -> Ø25
-  result = result.replace(DIAMETER_O_REGEX, (match, digits: string) => {
-    const prefix = match.startsWith(' ') ? ' ' : '';
-    return `${prefix}Ø${digits}`;
-  });
+  // Never convert leading zero/O into a diameter or ASCII signs into a
+  // tolerance symbol. These are distinct legitimate engineering readings.
+  // The source review projection reports ambiguous readings without edits.
 
   // Isolated misspelled engineering terms
   const tokens = result.split(/(\s+)/);
