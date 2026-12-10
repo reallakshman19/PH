@@ -90,6 +90,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
       onClick={(event) => event.stopPropagation()}
       style={{
         display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr)',
         gap: 8,
         width: 'min(760px, calc(100vw - 24px))',
         minWidth: 0,
@@ -97,7 +98,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
         overflow: 'auto',
         padding: 8,
         borderRadius: 8,
-        border: '1px solid var(--writer-border-strong)',
+        border: '1px solid var(--writer-text-muted)',
         boxShadow: '0 12px 32px rgba(15, 23, 42, 0.22)',
         pointerEvents: 'auto',
         fontSize: 12,
@@ -134,7 +135,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
       <div
         role="radiogroup"
         aria-label="Select Box Copy insert mode"
-        style={{ display: 'flex', gap: 8, alignItems: 'center' }}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}
       >
         {(['auto', 'text', 'table', 'image'] as const).map((mode) => (
           <label
@@ -176,7 +177,7 @@ export const SelectBoxCopyResultPanel: React.FC<SelectBoxCopyResultPanelProps> =
             overflow: 'auto',
             whiteSpace: 'pre-wrap',
             background: 'var(--writer-surface-subtle)',
-            border: '1px solid var(--writer-border-strong)',
+            border: '1px solid var(--writer-text-muted)',
             borderRadius: 6,
           }}
         >
@@ -341,7 +342,7 @@ function TableDraftPreview({
                   <td
                     key={cell.id}
                     style={{
-                      border: '1px solid var(--writer-border-strong)',
+                      border: '1px solid var(--writer-text-muted)',
                       padding: 2,
                     }}
                   >
@@ -417,7 +418,7 @@ function PanelButton({
         padding: '0 8px',
         fontSize: 12,
         borderRadius: 5,
-        border: '1px solid var(--writer-border-strong)',
+        border: '1px solid var(--writer-text-muted)',
         cursor: disabled ? 'not-allowed' : 'pointer',
       }}
     >
@@ -431,7 +432,7 @@ const secondaryButton: React.CSSProperties = {
   padding: '0 8px',
   fontSize: 12,
   borderRadius: 5,
-  border: '1px solid var(--writer-border-strong)',
+  border: '1px solid var(--writer-text-muted)',
   cursor: 'pointer',
 };
 
@@ -440,6 +441,6 @@ const miniButton: React.CSSProperties = {
   padding: '0 5px',
   fontSize: 11,
   borderRadius: 4,
-  border: '1px solid var(--writer-border-strong)',
+  border: '1px solid var(--writer-text-muted)',
   cursor: 'pointer',
 };

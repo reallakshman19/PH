@@ -4,33 +4,33 @@
 |---|---|
 | Mission | Fix unreadable engineering UI without changing PDF artwork or extraction |
 | Source task | Owner screenshot, Benchmark Lab page 6, Select Box Copy; roadmap R01 |
-| PR number | PENDING |
+| PR number | 251 |
 | Branch | fix/document-color-contract-a01 |
 | Base commit | 368ce323abaaa70d458cebfafde6a9814582a348 |
-| Current HEAD | Stage 1 report initialization |
-| PR status | Preparing |
-| Current stage | 1 — source audit and plan |
-| Last completed stage | Initial source inspection |
-| Engineering status | Confirmed light-background/dark-foreground mismatch |
-| Validation status | Source-level finding; browser replay pending |
-| Current blocker | None; runtime checks pending |
-| Exact next action | Migrate panel to paired existing theme tokens, audit other surfaces, add browser tests |
+| Current HEAD | a0f64361723d3668215cb92cd50aba218aeb2a89 + report/compact-layout follow-up |
+| PR status | Draft open; no merge |
+| Current stage | 2 — PR opened; A01 coding checkpoint |
+| Last completed stage | A01 theme control migration and browser scenarios committed |
+| Engineering status | Six surface families migrated; paired theme controls |
+| Validation status | 22/22 reference token contrasts pass; actual app/browser CI pending |
+| Current blocker | No local GitHub checkout (DNS); CI runtime pending |
+| Exact next action | Read exact-head CI logs, finish remaining live cross-surface tests and fix any defects |
 ### Handover in 60 seconds
-Owner requested implementation after R01 plan. SelectBoxCopyResultPanel hardcodes white surfaces, inherits dark app text, and fails to pair input foreground/background. Existing themes.css has app and Writer tokens. No production edits yet. Correct paired tokens and controls, not PDF content. Risk: portals and theme switching can separate text from surfaces; verify actual Chromium. Next native editing PR remains separate.
+Owner requested implementation after R01 plan. SelectBoxCopyResultPanel hardcodes white surfaces, inherits dark app text, and fails to pair input foreground/background. Existing themes.css has app and Writer tokens. Production styles/controls migrated across six families. Reference token checks passed; full browser matrix unexecuted. Risk: responsive clipping and portal/theme inheritance; verify exact browser outputs. Next native editing PR remains separate.
 ## 1. Mission and Engineering Intent
 Readable engineering values are essential to reviewing signs, decimals and material quantities. Reuse centralized theme, preserve source PDF artwork and extraction/export data. No separate theme engine, mocks, gates, or hardcoded alternate theme settings. Keep modules under 600 lines.
 ## 2. Mission Status
 | Work Item | Priority | Status | Stage | Evidence |
 |---|---|---|---|---|
 | A01 source RCA | Critical | VALIDATED | 1 | Screenshot and merged source |
-| Select Box theme migration | Critical | ACCEPTED | 1 | Planned |
-| Adjacent five surface audit | High | ACCEPTED | 1 | Planned |
-| Real browser regression | Critical | NOT_STARTED | 1 | 24 surface/theme/viewport configurations targeted |
+| Select Box theme migration | Critical | IMPLEMENTED | 1A | Paired styles and bounded scrolling |
+| Adjacent five surface audit | High | IMPLEMENTED | 1B/1C | Scoped theme migration |
+| Real browser regression | Critical | IN_PROGRESS | 2 | 5 scenarios committed, not run; full 24 configurations remain |
 | B01/B02 native editing | Critical | DEFERRED | 1 | Separate PR |
 ## 3. Engineering Item Register
 | ID | Type | Severity/Priority | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
-| ISS-001 | Defect | Critical | ACCEPTED | White popup with inherited light foreground in dark mode | Yes |
+| ISS-001 | Defect | Critical | IMPLEMENTED | White popup with inherited light foreground in dark mode | Yes |
 | RISK-001 | Risk | High | INVESTIGATING | Other controls/portals may break color pairing | Yes |
 | DEC-001 | Decision | High | ACCEPTED | Use existing semantic tokens; no global inversion | Yes |
 | QST-001 | Question | High | INVESTIGATING | Actual dark/light/system switch behavior | Yes |
@@ -45,3 +45,15 @@ Migrated MTO, guided Region OCR, OCR Table Review, Verified Table and Writer Tab
 
 ## Stage 1C — Native editor UI controls
 Opt-in native text inspector, inline input and reflow controls share the existing review surface/field tokens. Inline editor displays readable UI text independently of the authored color used in the mutation command; original source, style selection and SVG preview remain unchanged. Stronger accessible control boundary and focus pair. Six surface families audited at source level; complete live matrix remains pending. Existing oversized legacy files receive scoped class-only edits; new modules remain below 600 lines. No changes to PDF mutation or recognition.
+
+## Stage 2 — PR #251 opened; rename living report
+PR https://github.com/reallakshman19/PH/pull/251 opened draft from a0f64361723d3668215cb92cd50aba218aeb2a89. Production changes are scoped to UI and styles, plus browser tests. Follow-up bounds grid min-content and wraps mode radios; control/grid borders use stronger contrast token. No actual workflow/core changes. Existing authored PDF rendering, table colors and native mutation ownership remain untouched.
+### Source-level falsifiers (executed from exact committed theme token values)
+| ID | Result | Evidence |
+|---|---|---|
+| C1 | PASS (reference) | Light/dark heading and field foreground pairs 19.99/19.09 and 17.85/16.30 |
+| C2 | PASS (reference) | Preview and muted text pairs >=4.76:1; semantic status pairs >=6.37:1 |
+| C3 | PASS (reference) | Focus and field boundary pairs >=4.76:1; no hardcoded white Select Box background |
+| G1 | PASS (source) | 22/22 planned token pairs meet 4.5:1 text / 3:1 control target, explicit app dark scope and opt-in classes |
+| G2 | PASS (scope) | Git diff confirms no core or workflow changes; PDF and exports not exercised locally |
+Five actual browser scenarios committed: four combinations of explicit app theme opposite OS and desktop public benchmark / narrow actual generated PDF; one live system switch. Assertions include computed contrasts, signed edited cell clipboard, source canvas pixel equality and screenshots. Browser runs not claimed. D:\ unavailable in this runtime; Chromium and Node installed but git clone/ls-remote fails DNS. Full 24-configuration matrix and actual artifact/source fidelity remain pending. PR remains unmerged. Next A02 live tests and correction, then B01 native editing (18 inherited failures + 2 lint errors). No artificial gates.
