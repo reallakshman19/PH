@@ -86,3 +86,105 @@ test('removing native fills on page six preserves the continuous viewport across
     await trace.dispose();
   }
 });
+
+
+// Exercise the same mutation and viewport paths at both desktop widths and
+// through each real layout selector. Keep the original page-six regression.
+for (const width of [1080,1440]) {
+  for (const mode of ['Continuous','Single','Two-Page'] as const) {
+    test('fill mutation continuity: '+mode+' at '+width+'px', async ({page})=>{
+      test.setTimeout(120_000);
+      await page.setViewportSize({width,height:1000});
+      const doc=await PDFDocument.create();
+      const font=await doc.embedFont('Helvetica');
+      for(let i=0;i<4;i++){
+        const sheet=doc.addPage([612,792]);
+        sheet.drawText('Native text page '+(i+1),{x:90,y:692,font,size:12});
+        if(i===1){
+          const key=PDFName.of('Contents'), text=sheet.node.lookup(key,PDFArray).asArray();
+          const fill=doc.context.register(doc.context.flateStream('q 1 1 0 rg 80 685 150 16 re f 80 650 150 16 re f Q\n'));
+          sheet.node.set(key,doc.context.obj([fill,...text]));
+        }
+      }
+      await stubNativeFilePickers(page);
+      await page.goto('./');
+      const chooser=page.waitForEvent('filechooser');
+      await page.getByRole('button',{name:'Browse Files',exact:true}).click();
+      await (await chooser).setFiles({name:'fill-mode-matrix.pdf',mimeType:'application/pdf',buffer:Buffer.from(await doc.save())});
+      await page.getByRole('button',{name:/^Page 2\b/}).click();
+      await page.getByRole('tab',{name:'View',exact:true}).click();
+      await page.getByRole('button',{name:mode,exact:true}).click();
+      const viewport=page.getByRole('region',{name:'PDF viewport'});
+      const surface=page.locator('[data-page="2"]');
+      const toggle=surface.getByTestId('native-page-fills-toggle');
+      const hits=surface.getByTestId('native-page-fill-hit');
+      const select=async()=>{
+        if(await toggle.getAttribute('aria-pressed')!=='true')await toggle.click();
+        await hits.first().click();
+      };
+      // Observe both axes and the physical page slot for the entire edit.
+      // Setup gestures and browser scroll-into-view are outside measurement.
+      const measure=async(button:ReturnType<typeof page.getByRole>, verify:()=>Promise<void>)=>{
+        await button.scrollIntoViewIfNeeded();
+        const trace=await viewport.evaluateHandle(host=>{
+          const slot=host.querySelector('[data-workspace-page-slot="2"]');
+          if(!slot)throw Error('Page slot missing');
+          const s={host,slot,top:host.scrollTop,left:host.scrollLeft,y:slot.getBoundingClientRect().top,
+            x:slot.getBoundingClientRect().left,max:0,detached:false,frames:0,running:true,raf:0};
+          const sample=()=>{
+            if(!s.running)return;
+            s.frames++;
+            if(!host.isConnected||!slot.isConnected)s.detached=true;
+            else s.max=Math.max(s.max,Math.abs(host.scrollTop-s.top),Math.abs(host.scrollLeft-s.left),
+              Math.abs(slot.getBoundingClientRect().top-s.y),Math.abs(slot.getBoundingClientRect().left-s.x));
+            s.raf=requestAnimationFrame(sample);
+          };
+          s.raf=requestAnimationFrame(sample);
+          return s;
+        });
+        try{
+          await button.click();
+          await verify();
+          await expect(surface.locator('canvas')).toBeVisible();
+          const result=await trace.evaluate(s=>{
+            s.running=false;cancelAnimationFrame(s.raf);
+            return {detached:s.detached||!s.host.isConnected||!s.slot.isConnected,frames:s.frames,max:Math.max(s.max,
+              Math.abs(s.host.scrollTop-s.top),Math.abs(s.host.scrollLeft-s.left),
+              Math.abs(s.slot.getBoundingClientRect().top-s.y),Math.abs(s.slot.getBoundingClientRect().left-s.x))};
+          });
+          expect(result.detached).toBe(false);
+          expect(result.frames).toBeGreaterThan(0);
+          expect(result.max).toBeLessThanOrEqual(2);
+        }finally{
+          await trace.evaluate(s=>{s.running=false;cancelAnimationFrame(s.raf);}).catch(()=>undefined);
+          await trace.dispose();
+        }
+      };
+      await expect(toggle).toHaveText('Page fills (2)');
+      await select();
+      await surface.getByLabel('Fill color').fill('#00ff00');
+      await measure(surface.getByRole('button',{name:'Apply color',exact:true}),async()=>{
+        await expect(toggle).toHaveText('Page fills (2)');
+        if(await toggle.getAttribute('aria-pressed')!=='true')await toggle.click();
+        await expect(hits.first()).toHaveAttribute('data-fill-color','#00ff00');
+      });
+      await select();
+      const originalLeft=await hits.first().evaluate(el=>parseFloat((el as HTMLElement).style.left));
+      await surface.getByLabel('Move X in PDF points').fill('12');
+      await surface.getByLabel('Move Y in PDF points').fill('0');
+      await measure(surface.getByRole('button',{name:'Move',exact:true}),async()=>{
+        await expect(toggle).toHaveText('Page fills (2)');
+        if(await toggle.getAttribute('aria-pressed')!=='true')await toggle.click();
+        await expect.poll(()=>hits.first().evaluate(el=>parseFloat((el as HTMLElement).style.left))).toBeGreaterThan(originalLeft+1);
+      });
+      await select();
+      await measure(surface.getByRole('button',{name:'Remove fill',exact:true}),async()=>{
+        await expect(toggle).toHaveText('Page fills (1)');
+      });
+      await page.getByTitle('Undo',{exact:true}).click();
+      await expect(toggle).toHaveText('Page fills (2)');
+      await page.getByTitle('Redo',{exact:true}).click();
+      await expect(toggle).toHaveText('Page fills (1)');
+    });
+  }
+}
