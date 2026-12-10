@@ -8,17 +8,17 @@
 | PR number | #250 |
 | Branch | fix/stable-pdf-revision-viewport |
 | Base commit | b13642639ebdc76086496bf2b5d98955cc682e8a |
-| Current HEAD | a31045866e5b9fbc8bf119e3c76550baa8f8a449 (material VS-02B candidate) |
+| Current HEAD | 803725940020da660897209260cb6c35f0a035cf (material VS-02C candidate) |
 | PR status | DRAFT OPEN |
-| Current stage | 4 — VS-02B layout continuity |
-| Last completed stage | Stage 3; actual page-six viewport regression passed |
-| Engineering status | Shared same-layout and same-spread corrections implemented; complete cross-tool matrix pending |
-| Validation status | Page-six browser regression passed at 826a22a; latest helper and controls passed; new full CI pending |
+| Current stage | 5 — VS-02C raster continuity |
+| Last completed stage | Stage 4: all seven actual viewport journeys passed |
+| Engineering status | Fill continuity validated; zoom raster replacement implemented; other tool matrix incomplete |
+| Validation status | 7 actual viewport journeys passed at ec7955e; new 72 isolated Chromium raster publications, 5/5 controls; latest full CI pending |
 | Current blocker | None |
-| Exact next action | Check latest six browser matrix cases, then content/overlay and structural anchor regression |
+| Exact next action | Verify the original zoom regression and new four-zoom pixel test; extend native text and annotation motion measurement |
 
 ### Handover in 60 seconds
-The same-layout viewport repair has passed the real page-six regression at 826a22a: three fill removals, two-pixel displacement tolerance and retained scroll host, plus Undo/Redo attachment. Stage 4 adds same-spread activation continuity, canonical canvas CSS size, zoom-scoped paint identity and revision-safe passive thumbnails. Six new fill matrix cases authored across three view modes and two desktop widths, 18 mutations plus history actions; latest CI pending. Known 14 font and 4 Pan/reflow failures remain valid until investigated. No old revision pixels intentionally served as placeholders; blank-frame mitigation and other overlay/Writer/engineering routes remain to be proved. No merge. Exact next action: inspect latest browser and lint results; extend coverage across content/overlay and structural paths.
+All seven compiled viewport journeys passed at ec7955e (three page-six removals, plus 18 fill edits across three modes/two widths and history checks). The portable suite found one genuine zoom placeholder regression. Material head 8037259 separates same-source visual continuity from exact-scale completion and publishes zoom replacements through scheduler-owned detached canvases. Exact helper strict compiled; 72 real Chromium canvas publications from six MuPDF PDF rasters and five falsifiers passed. The full hook and application are not yet validated on this new head. Four-zoom pixel browser test authored; original rapid-scroll regression unchanged. No stale-revision raster reused. Native text and 21 annotation tool displacement checks, structural changes and independent Writer/engineering workspaces still pending. Highest risk: cancelled renders and full-app rendering lifecycle; 14 inherited font and 4 Pan/reflow failures remain open. Next: inspect actual exact-head CI, then extend content/overlay measurement and structural anchor testing. No merge.
 
 ## 1. Mission and Engineering Intent
 A local paint edit must not move other page positions or invalidate the reader's navigation. Separate view geometry from current PDF renderer availability. No changes to source PDF or persistence semantics. Scope: workspace lifecycle, viewport navigation and regression tests; no private owner file publication. Non-goal: new render engine or masking the problem by increasing delays.
@@ -43,6 +43,7 @@ A local paint edit must not move other page positions or invalidate the reader's
 | ISS-007 | Defect | P1 | IMPLEMENTED | Canvas intrinsic dimensions and zoom readiness | Yes |
 | ISS-008 | Defect | P2 | IMPLEMENTED | Two unnecessary regex escapes fail lint | Yes |
 | RISK-002 | Risk | P1 | ACCEPTED | Neutral/current-revision preview can still flash during load; measure paint blank intervals | Yes |
+| ISS-009 | Defect | P1 | IMPLEMENTED | Scale-dependent cleanup clears completed raster; zoom readiness conflates current source and resolution | Yes |
 
 ## Stage 1
 Source inspection completed. Introduce pure geometry continuity helper; keep the existing viewport and measured virtual list during eligible revision loads using noninteractive geometry placeholders (no old PDF source bound to new revision); update existing scroll tracking without unnecessary scrollToIndex. Use PageGraph dimensions on surface mount. Author five geometry falsifiers and an actual multi-page fill-removal browser regression. CI pending. No production merge.
@@ -64,3 +65,5 @@ Stage 4 implementation: 3f74b1a (spread selection, canonical CSS canvas, zoom-sc
 
 ## Stage 5 — VS-02C raster continuity and viewport regression reconciliation
 Exact head ec7955e: WP05 focused source/build successful (148801348951); compiled browser 148801348398 completed all seven viewport journeys, original plus six matrix cases, with no viewport failures (20 native group passes, 14 inherited font failures). Frontend release 148801535898: 6240 portable pass, 5 skipped, 1 failed: usePageRenderer.rapidScroll test requiring no placeholder on a zoom change after paint. ISS-009: scale-dependent render cleanup purges the visible canvas and paint readiness now turns on placeholder during zoom, conflicting with stable display contract. Correct by separating same-source visual continuity from exact-scale readiness, render zoom replacement into a bounded scheduler-owned detached canvas, publish only after current successful completion; purge on physical source change or unmount. Do not reuse previous revision raster. Retain original rapid-scroll regression unchanged. Add actual browser zoom paint test with pixel sample and revision changes, not simulated adapter. Scope does not include known unrelated font/reflow repair. No merge.
+
+Stage 5 material commits f7a86b7 (source-scoped raster continuity, detached zoom replacement, exact paint marker), 8037259 (real pixel browser regression and existing focused workflow integration). Exact pageRasterContinuity.ts blob 7a00e00563d96ef6dea33b6c8204ba052f8f3089 compiled strictly. Real local Chromium 144 (Linux; D: not available) published 72 actual rasters drawn from six independently rendered synthetic PDF scales (0.5,0.75,1,1.25,1.5,2); pixel and full encoded canvas equality verified. C1 revision and proxy mismatch, C2 page mismatch, C3 cancelled replacement preserves image, G1 successful same-source zoom and resolution separation, G2 empty/self replacement leaves original raster and missing identity is rejected: 5/5. This exercises the actual helper with real canvas and PDF raster, not the entire hook/PDF.js scheduler. New browser test measures sampled center paint across four real zoom actions; original test unchanged. Latest CI pending. A failed or cancelled detached replacement cannot be published, but no guarantee yet for full browser flicker, memory cost or source-revision blank frames. No merge. Next 1: instrument 20 existing native move/edit cycles and 21 registered annotation types; verify original portable zoom and new pixel test. Next 2: 11 structural operations and at least 60 physical page-anchor cases, then Writer/CAD/MTO/OCR transitions. Reuse existing test paths rather than add duplicate command pipelines.
