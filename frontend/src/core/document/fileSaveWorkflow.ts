@@ -25,7 +25,7 @@ import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft, readDisputed
 import { writerRecoveryStorage } from '@/core/writer-v2/persistence/writerRecoveryStorage';
 import { resolveHistoryJournalStore as resolveRecoveryHistoryStore } from '@/core/document-history/journal/registry';
 import { capturePublicationState, isPublicationStateCurrent, loadPublicationBookmarks } from './publicationState';
-import { useAcroFormStore } from '@/core/pdf-forms/store';
+import { prepareAcroFormPublication, useAcroFormStore } from '@/core/pdf-forms/store';
 import { composeCommittedPdf, composeEditablePdf } from '@/core/document/commitPipeline';
 import { enqueueDocumentOperation } from '@/core/commands/documentOperationQueue';
 import {
@@ -131,6 +131,8 @@ export async function buildCurrentFlattenedPdf(options: { preserveFileAttachment
   if (session.isEncryptedSource) return {
     bytes: workingBytes, warnings: ['Password-protected source retained unchanged; pending edits were not applied.'],
   };
+  await prepareAcroFormPublication(owner);
+  assertDocumentMutationOwner(owner);
   let writer: ReturnType<typeof captureWriterOutputSnapshot> | null = null;
   if (session.writerRecoveryBlocked) warnings.push('Embedded Writer layer could not be restored; original source retained.');
   else if (writerState.elements.length || writerState.assetRecords.length) {
@@ -226,6 +228,8 @@ export async function performEditablePdfSave(
         addToast({ type: 'info', title: 'Source copy — pending edits retained', message });
         return false;
       }
+      await prepareAcroFormPublication(owner);
+      assertDocumentMutationOwner(owner);
       const writerState = useWriterV2Store.getState();
       let writer: ReturnType<typeof captureWriterOutputSnapshot> | null = null;
       let writerRecoveryNeeded = false;

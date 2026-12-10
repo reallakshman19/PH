@@ -7,6 +7,7 @@
  * clearing editable annotations (`Docs/SAVE_SEMANTICS.md`).
  */
 
+import { prepareAcroFormPublication } from '@/core/pdf-forms/store';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { composeCommittedPdf, composeEditablePdf } from '@/core/document/commitPipeline';
 import { capturePublicationState, isPublicationStateCurrent, loadPublicationBookmarks } from '@/core/document/publicationState';
@@ -113,6 +114,8 @@ export async function composeArchivalSourcePdf(
 ): Promise<ArchivalSourceBuildResult> {
   const owner = captureDocumentMutationOwner();
   await flushWriterEditorForSave();
+  assertDocumentMutationOwner(owner);
+  await prepareAcroFormPublication(owner);
   assertDocumentMutationOwner(owner);
   const snapshot = capturePublicationState(owner);
   const { writer: writerV2, annotations: annotationsState, legacyElements, formFieldValues } = snapshot;

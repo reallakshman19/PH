@@ -3,7 +3,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { Bookmark, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useShallow } from 'zustand/react/shallow';
-import { useSessionStore } from '@/core/session/store';
+import { getDocumentSessionGeneration, useSessionStore } from '@/core/session/store';
+import { warn } from '@/core/logger/service';
 import { PdfRendererAdapter } from '@/adapters/pdf-renderer/PdfRendererAdapter';
 import {
   acquireActivePdfDocumentLease,
@@ -97,17 +98,18 @@ const BookmarksSidebar: React.FC = () => {
     activeRevisionId,
   ]);
 
+  const generation = useSessionStore(() => getDocumentSessionGeneration());
   React.useEffect(() => {
-    const load = async () => {
-      if (!documentKey) {
-        setCustomBookmarks([]);
-        return;
-      }
-      const bookmarks = await loadAppBookmarks(documentKey);
-      setCustomBookmarks(bookmarks);
-    };
-    void load();
-  }, [documentKey]);
+    let cancelled = false;
+    setCustomBookmarks([]);
+    if (documentKey) {
+      void loadAppBookmarks(documentKey).then(bookmarks => {
+        if (!cancelled && getDocumentSessionGeneration() === generation
+          && useSessionStore.getState().documentKey === documentKey) setCustomBookmarks(bookmarks);
+      }).catch(error => warn('session', 'Unable to load custom bookmarks', { documentKey, reason: String(error) }));
+    }
+    return () => { cancelled = true; };
+  }, [documentKey, generation]);
 
   const persistCustomBookmarks = async (next: AppBookmark[]) => {
     setCustomBookmarks(next);

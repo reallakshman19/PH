@@ -11,6 +11,8 @@ export type AcroFormFieldValue = string | boolean | string[];
 
 export interface AcroFormWidgetDescriptor {
   readonly widgetId: string;
+  /** Physical indirect object in the hydrated source PDF. */
+  readonly sourceRef?: string;
   readonly pageNumber: number;
   readonly rect: Rect;
   readonly onValue?: string;
@@ -18,6 +20,8 @@ export interface AcroFormWidgetDescriptor {
 
 export interface AcroFormFieldDescriptor {
   readonly name: string;
+  /** Physical indirect field object, not the displayed name. */
+  readonly sourceRef?: string;
   readonly kind: AcroFormFieldKind;
   readonly readOnly: boolean;
   readonly required: boolean;

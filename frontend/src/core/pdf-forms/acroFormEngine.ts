@@ -118,6 +118,7 @@ function extractWidgetRectangles(
 
     descriptors.push({
       widgetId: `${fieldName}::${widgetIndex}`,
+      ...(widgetRefKey ? { sourceRef: widgetRefKey } : {}),
       pageNumber: pageEntry.pageNumber,
       rect: viewRect,
       ...(resolvedOnValue !== undefined ? { onValue: resolvedOnValue } : {}),
@@ -163,6 +164,7 @@ export async function extractPdfFormFields(
         if (widgets.length === 0) continue;
         fields.push({
           name,
+          sourceRef: field.ref.toString(),
           kind: 'text',
           readOnly,
           required,
@@ -176,6 +178,7 @@ export async function extractPdfFormFields(
         if (widgets.length === 0) continue;
         fields.push({
           name,
+          sourceRef: field.ref.toString(),
           kind: 'checkbox',
           readOnly,
           required,
@@ -188,6 +191,7 @@ export async function extractPdfFormFields(
         const selected = field.getSelected();
         fields.push({
           name,
+          sourceRef: field.ref.toString(),
           kind: 'dropdown',
           readOnly,
           required,
@@ -200,6 +204,7 @@ export async function extractPdfFormFields(
         if (widgets.length === 0) continue;
         fields.push({
           name,
+          sourceRef: field.ref.toString(),
           kind: 'option-list',
           readOnly,
           required,
@@ -219,6 +224,7 @@ export async function extractPdfFormFields(
         if (widgets.length === 0) continue;
         fields.push({
           name,
+          sourceRef: field.ref.toString(),
           kind: 'radio',
           readOnly,
           required,

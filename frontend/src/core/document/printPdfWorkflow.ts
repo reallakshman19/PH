@@ -2,7 +2,7 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { buildCurrentFlattenedPdf } from '@/core/document/fileSaveWorkflow';
 import { downloadBlob } from '@/core/document/download';
 import { info } from '@/core/logger/service';
-import { useAcroFormStore } from '@/core/pdf-forms/store';
+import { prepareAcroFormPublication, useAcroFormStore } from '@/core/pdf-forms/store';
 import { useSessionStore } from '@/core/session/store';
 import { captureDocumentMutationOwner, isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 import { useCalloutStore } from '@/core/callout/store';
@@ -58,6 +58,9 @@ export async function resolveDefaultPrintablePdfBytes(signal?: AbortSignal): Pro
 
   const fileName = session.fileName || 'document.pdf';
   signal?.throwIfAborted();
+  if (!session.isEncryptedSource) await prepareAcroFormPublication(owner);
+  signal?.throwIfAborted();
+  if (!isDocumentMutationOwnerCurrent(owner)) throw new Error('The document changed during print preparation.');
   const annotations = useAnnotationStore.getState();
   const nativeReady = Boolean(session.documentKey)
     && annotations.hydratedDocumentKey === session.documentKey
