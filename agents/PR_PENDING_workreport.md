@@ -42,3 +42,6 @@ Paired existing popover and Writer tokens across the panel, text preview, editab
 
 ## Stage 1B — Engineering review surfaces
 Migrated MTO, guided Region OCR, OCR Table Review, Verified Table and Writer Table Properties to paired existing theme surface and control classes. Source crop and positioned output-grid artwork remain unchanged. Existing large Writer component receives scoped class changes only. ISS-002 forced white Writer table panel and ISS-003 unpaired review selects/inputs implemented; runtime pending. Native editor and tests next.
+
+## Stage 1C — Native editor UI controls
+Opt-in native text inspector, inline input and reflow controls share the existing review surface/field tokens. Inline editor displays readable UI text independently of the authored color used in the mutation command; original source, style selection and SVG preview remain unchanged. Stronger accessible control boundary and focus pair. Six surface families audited at source level; complete live matrix remains pending. Existing oversized legacy files receive scoped class-only edits; new modules remain below 600 lines. No changes to PDF mutation or recognition.

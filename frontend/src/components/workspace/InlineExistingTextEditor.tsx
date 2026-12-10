@@ -815,7 +815,7 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
         <textarea
           ref={textareaRef}
           data-testid="inline-existing-text-textarea"
-          className="h-full w-full resize-none rounded border-2 border-blue-500 bg-white p-1.5 font-sans shadow-md outline-none dark:border-blue-400 dark:bg-slate-900 dark:text-slate-100"
+          className="document-review-field h-full w-full resize-none rounded border-2 p-1.5 font-sans shadow-md"
           wrap="off"
           style={{
             fontSize: Math.max(bounds.fontSize, 11),
@@ -832,14 +832,14 @@ export const InlineExistingTextEditor: React.FC<InlineExistingTextEditorProps> =
           data-testid="inline-existing-text-input"
           aria-label={widening ? 'Wider replacement text' : 'Replacement text'}
           type="text"
-          className={`h-full w-full rounded border-2 border-blue-500 bg-white px-1.5 font-sans shadow-md outline-none dark:border-blue-400 dark:bg-slate-900 dark:text-slate-100 ${
+          className={`document-review-field h-full w-full rounded border-2 px-1.5 font-sans shadow-md ${
             isBold ? 'font-bold' : ''
           } ${isItalic ? 'italic' : ''}`}
           style={{
             fontFamily: selectedFont?.css,
             fontSize: Math.max(fontSize, 11),
             lineHeight: `${height}px`,
-            color: textColor ?? undefined,
+            // Use readable UI colors while retaining the authored color in the mutation style.
             textAlign: align === 'justify' ? 'left' : align,
           }}
           value={text}

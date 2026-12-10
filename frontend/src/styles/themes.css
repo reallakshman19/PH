@@ -142,14 +142,14 @@
 .document-review-field option {
   background-color: var(--writer-surface);
   color: var(--writer-text);
-  border-color: var(--writer-border-strong);
+  border-color: var(--writer-text-muted);
 }
 .document-review-field { color-scheme: light; }
 .document-review-muted { color: var(--writer-text-muted); }
 .document-review-button {
   color: var(--writer-text);
   background-color: var(--writer-surface-subtle);
-  border-color: var(--writer-border-strong);
+  border-color: var(--writer-text-muted);
   color-scheme: light;
 }
 .document-review-button:not(:disabled):hover { background-color: var(--writer-surface-muted); }
@@ -158,7 +158,7 @@
 .document-review-button:focus-visible,
 .document-review-surface input[type="radio"]:focus-visible,
 .document-review-surface input[type="checkbox"]:focus-visible {
-  outline: 2px solid var(--writer-accent-border);
+  outline: 2px solid hsl(var(--primary));
   outline-offset: 1px;
 }
 .document-review-surface input[type="radio"],
