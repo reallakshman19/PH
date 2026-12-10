@@ -3,6 +3,7 @@ import { PDFDocument, StandardFonts, PDFName, PDFArray, PDFRawStream, decodePDFR
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { readFile } from 'node:fs/promises';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { measureViewportMotion } from './fixtures/viewportMotion';
 
 test.use({ viewport: { width: 1440, height: 1050 }, serviceWorkers: 'block' });
 
@@ -50,7 +51,7 @@ async function streams(bytes: Uint8Array, index: number) {
 }
 
 for (const operation of ['move', 'edit'] as const) {
-  test('ten native ' + operation + ' commits with individual saved PDF readback', async ({ page }) => {
+  test('ten native ' + operation + ' commits with individual saved PDF readback', async ({ page },testInfo) => {
     test.setTimeout(240_000);
     const source = await fixture();
     const untouched = await streams(source, 1);
@@ -72,8 +73,12 @@ for (const operation of ['move', 'edit'] as const) {
       if (operation === 'edit') {
         const replacement = labels[i].replace('SOURCE', 'EDIT');
         await field.fill(replacement);
-        await field.press('Enter');
-        await expect(page.getByText('Text replaced natively', {exact: true}).last()).toBeVisible();
+        await measureViewportMotion(page,testInfo,{pageNumber:1,label:'native-edit-'+i},async()=>{
+          await field.press('Enter');
+          await expect(page.getByText('Text replaced natively', {exact: true}).last()).toBeVisible();
+          await expect(items.nth(i)).not.toHaveAttribute('data-existing-text-native-id', id);
+          await expect(surface.locator('canvas[data-raster-current]')).toHaveAttribute('data-raster-current','true');
+        });
         expected[i].text = replacement;
       } else {
         await field.press('Escape');
@@ -86,8 +91,12 @@ for (const operation of ['move', 'edit'] as const) {
         await page.mouse.move(drag.x + drag.width / 2, drag.y + drag.height / 2);
         await page.mouse.down();
         await page.mouse.move(drag.x + drag.width / 2 + dx, drag.y + drag.height / 2, {steps: 9});
-        await page.mouse.up();
-        await expect(page.getByText('Text frame moved', {exact: true}).last()).toBeVisible();
+        await measureViewportMotion(page,testInfo,{pageNumber:1,label:'native-move-'+i},async()=>{
+          await page.mouse.up();
+          await expect(page.getByText('Text frame moved', {exact: true}).last()).toBeVisible();
+          await expect(items.nth(i)).not.toHaveAttribute('data-existing-text-native-id', id);
+          await expect(surface.locator('canvas[data-raster-current]')).toHaveAttribute('data-raster-current','true');
+        });
         expected[i].x += 12;
       }
       await expect(items.nth(i)).not.toHaveAttribute('data-existing-text-native-id', id);

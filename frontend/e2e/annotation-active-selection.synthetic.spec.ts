@@ -1,10 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { measureViewportMotion } from './fixtures/viewportMotion';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test('retains a non-first active native note after Select page and partial delete', async ({ page }) => {
+test('retains a non-first active native note after Select page and partial delete', async ({ page },testInfo) => {
   const doc = await PDFDocument.create();
   const sheet = doc.addPage([400, 500]);
   const sourceNotes = [
@@ -42,18 +43,24 @@ test('retains a non-first active native note after Select page and partial delet
   await showMetadata();
   await expect(metadataId).toHaveText(activeId);
 
-  await page.keyboard.press('Delete');
-  await expect(notes).toHaveCount(2);
+  await measureViewportMotion(page,testInfo,{pageNumber:1,label:'native-note-partial-delete',retainRaster:true},async()=>{
+    await page.keyboard.press('Delete');
+    await expect(notes).toHaveCount(2);
+  });
   await expect(notes.filter({ hasText: 'Only deletable' })).toHaveCount(0);
   await expect(notes.filter({ hasText: 'First locked' })).toBeVisible();
   await expect(notes.filter({ hasText: 'Active locked' })).toBeVisible();
   await expect(metadataId).toHaveText(activeId);
 
-  await page.keyboard.press('Control+z');
-  await expect(notes).toHaveCount(3);
-  await expect(notes.filter({ hasText: 'Only deletable' })).toBeVisible();
-  await page.keyboard.press('Control+Shift+z');
-  await expect(notes).toHaveCount(2);
+  await measureViewportMotion(page,testInfo,{pageNumber:1,label:'native-note-undo',retainRaster:true},async()=>{
+    await page.keyboard.press('Control+z');
+    await expect(notes).toHaveCount(3);
+    await expect(notes.filter({ hasText: 'Only deletable' })).toBeVisible();
+  });
+  await measureViewportMotion(page,testInfo,{pageNumber:1,label:'native-note-redo',retainRaster:true},async()=>{
+    await page.keyboard.press('Control+Shift+z');
+    await expect(notes).toHaveCount(2);
+  });
 
   await page.getByRole('tab', { name: 'File' }).click();
   const [download] = await Promise.all([
