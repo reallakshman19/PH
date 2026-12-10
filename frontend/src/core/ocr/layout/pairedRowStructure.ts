@@ -1,0 +1,118 @@
+import type { OcrTableBlock, OcrWord, PdfRect, OcrAffineTransform } from '../types';
+import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
+import { invertAffineMatrix } from '../../cad-geometry/matrix';
+
+interface Input {
+ words: readonly OcrWord[];
+ pageIndex: number;
+ coordinateOrigin?: 'top-left' | 'bottom-left';
+ viewportTransform?: OcrAffineTransform;
+ minRows?: number;
+ minGutterWidth?: number;
+}
+type Item = {word:OcrWord; box:PdfRect};
+type Pair = {left:Item[];right:Item[];l:PdfRect;r:PdfRect;y:number;height:number};
+const right=(b:PdfRect)=>b.x+b.width;
+const bottom=(b:PdfRect)=>b.y+b.height;
+const center=(b:PdfRect)=>b.x+b.width/2;
+const mid=(b:PdfRect)=>b.y+b.height/2;
+const median=(v:number[])=>{const a=v.slice().sort((x,y)=>x-y);return a[Math.floor(a.length/2)]??0;};
+const union=(boxes:readonly PdfRect[]):PdfRect=>{
+ const x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));
+ return {x,y,width:Math.max(...boxes.map(right))-x,height:Math.max(...boxes.map(bottom))-y};
+};
+const text=(items:Item[])=>items.map(i=>i.word.text.trim()).join(' ').trim();
+const valid=(b:PdfRect)=>[b.x,b.y,b.width,b.height].every(Number.isFinite)&&b.width>0&&b.height>0;
+
+/** Relationships are inferred before XY-cut. Uses physical word/run evidence
+ * rather than a heading vocabulary, a numeric-only predicate or a second OCR.
+ * A stable short-key lane and consistently paired value lane distinguish
+ * key/value schedules from independent prose columns. Uncertain regions stay
+ * in the established recognition path. All coordinates return to source space. */
+export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
+ const inverse=input.viewportTransform?invertAffineMatrix([...input.viewportTransform]):undefined;
+ if(input.viewportTransform&&!inverse)return [];
+ const display=(b:PdfRect):PdfRect=>input.viewportTransform?projectRectWithAffineTransform(b,input.viewportTransform):
+  input.coordinateOrigin==='top-left'?b:{...b,y:-bottom(b)};
+ const restore=(b:PdfRect):PdfRect=>inverse?projectRectWithAffineTransform(b,inverse):
+  input.coordinateOrigin==='top-left'?b:{...b,y:-bottom(b)};
+ const items=input.words.filter(w=>w.text.trim()&&valid(w.bbox)).map(word=>({word,box:display(word.bbox)}))
+  .filter(i=>valid(i.box)).sort((a,b)=>mid(a.box)-mid(b.box)||a.box.x-b.box.x||a.word.id.localeCompare(b.word.id));
+ const rows:Item[][]=[];
+ for(const item of items){
+  const last=rows.at(-1),anchor=last?.[0];
+  if(last&&anchor&&Math.abs(mid(item.box)-mid(anchor.box))<=.35*Math.min(item.box.height,anchor.box.height))last.push(item);
+  else rows.push([item]);
+ }
+ const bands:Pair[][]=[];let band:Pair[]=[];
+ const flush=()=>{if(band.length)bands.push(band);band=[];};
+ for(const row of rows){
+  const pair=asPair(row,input.minGutterWidth);
+  if(!pair){flush();continue;}
+  const prev=band.at(-1);
+  if(prev){
+   const pitch=pair.y-prev.y,h=median([pair.height,prev.height]);
+   const historical=band.length>1?median(band.slice(1).map((r,i)=>r.y-band[i].y)):pitch;
+   if(pitch<.65*h||pitch>3.2*h||pitch<.65*historical||pitch>1.5*historical)flush();
+  }
+  band.push(pair);
+ }
+ flush();
+ const tables:OcrTableBlock[]=[];
+ for(const group of bands){
+  if(group.length<Math.max(3,input.minRows??3))continue;
+  const h=median(group.map(p=>p.height));
+  const aligned=(lane:PdfRect[],factor:number)=>[ (b:PdfRect)=>b.x,center,right ].some(anchor=>{
+   const values=lane.map(anchor),m=median(values);
+   return values.every(x=>Math.abs(x-m)<=factor*h);
+  });
+  if(!aligned(group.map(p=>p.l),.6)||!aligned(group.map(p=>p.r),1.1))continue;
+  // A gutter must be witnessed across the entire band, not independently guessed per row.
+  const lEnd=Math.max(...group.map(p=>right(p.l))),rStart=Math.min(...group.map(p=>p.r.x));
+  if(rStart-lEnd<Math.max(input.minGutterWidth??0,1.5*h))continue;
+  const keys=group.map(p=>text(p.left).toLocaleLowerCase());
+  if(new Set(keys).size!==keys.length)continue;
+  // At least two thirds of the rows must exhibit asymmetry or an explicit
+  // key marker; symmetric short text columns alone are insufficient.
+  if(group.filter(p=>text(p.right).length>=1.6*text(p.left).length||/[:=]$/.test(text(p.left))).length*3<group.length*2)continue;
+  const words=group.flatMap(p=>[...p.left,...p.right]).map(i=>i.word);
+  if(new Set(words.map(w=>w.id)).size!==words.length)continue;
+  const edge=(lEnd+rStart)/2,outer=union(group.flatMap(p=>[p.l,p.r]));
+  const id='paired-rows-'+input.pageIndex+'-'+words[0].id;
+  const native=words.every(w=>w.source==='native-pdf');
+  const rows=group.map((p,i)=>{
+   // Midpoint boundaries retain measured row pitch and shared column edges.
+   const top=i===0?outer.y:(bottom(group[i-1].l)>bottom(group[i-1].r)?bottom(group[i-1].l):bottom(group[i-1].r));
+   const here=Math.min(p.l.y,p.r.y),start=i===0?outer.y:(top+here)/2;
+   const end=i===group.length-1?bottom(outer):(Math.max(bottom(p.l),bottom(p.r))+Math.min(group[i+1].l.y,group[i+1].r.y))/2;
+   return {id:id+':r'+i,cells:[p.left,p.right].map((cell,j)=>{
+    const x=j===0?outer.x:edge,x2=j===0?edge:right(outer);
+    return {id:id+':r'+i+':c'+j,text:text(cell),confidence:Math.min(...cell.map(i=>i.word.confidence)),
+     bbox:restore({x,y:start,width:x2-x,height:end-start}),rowSpan:1,colSpan:1,
+     ...(native?{sourceRunIds:cell.map(i=>i.word.id)}:{})};
+   })};
+  });
+  const rect=restore(outer);
+  tables.push({id,pageIndex,type:'table',rect,bbox:rect,wordIds:words.map(w=>w.id),rows,
+   confidence:Math.min(...words.map(w=>w.confidence)),text:rows.map(r=>r.cells.map(c=>c.text).join('\t')).join('\n'),
+   ...(native?{source:'native-pdf'}:{}),verificationStatus:'draft',
+   readingWarnings:['Paired borderless rows inferred from repeated source alignment and compact key/value evidence.']});
+ }
+ return tables;
+}
+
+function asPair(row:Item[],minGutter?:number):Pair|undefined{
+ if(row.length<2)return;
+ const sorted=row.slice().sort((a,b)=>a.box.x-b.box.x||a.word.id.localeCompare(b.word.id));
+ const h=median(sorted.map(i=>i.box.height));
+ const gaps=sorted.slice(1).map((i,j)=>({index:j+1,gap:i.box.x-right(sorted[j].box)})).sort((a,b)=>b.gap-a.gap);
+ const cut=gaps[0];
+ if(!cut||cut.gap<Math.max(minGutter??0,1.5*h)||gaps[1]?.gap>=cut.gap*.75)return;
+ const left=sorted.slice(0,cut.index),rightItems=sorted.slice(cut.index),key=text(left),value=text(rightItems);
+ // Compact identifiers, labels and field keys; normal sentences do not
+ // become keys merely because a separate text column begins at the same Y.
+ if(key.length>24||key.split(/\s+/).length>3||!/[\p{L}\p{N}]/u.test(key)||/[.!?]$/.test(key)||!value||value.length>160)return;
+ const l=union(left.map(i=>i.box)),r=union(rightItems.map(i=>i.box));
+ if(Math.abs(mid(l)-mid(r))>.5*h||l.width>Math.max(4*h,r.width*1.25))return;
+ return {left,right:rightItems,l,r,y:(mid(l)+mid(r))/2,height:h};
+}

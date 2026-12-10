@@ -7,6 +7,7 @@ import { readNativeFontTypography } from './nativeStandard14Typography';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
 import { recoverCaptionedBorderlessTables } from './nativeCaptionedBorderlessTables';
+import { recoverPairedRowTables } from '../ocr/layout/pairedRowStructure';
 import { buildNativeProseLayout } from './nativeProseLayout';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 import { invertAffineMatrix } from '../cad-geometry/matrix';
@@ -56,8 +57,12 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  let prose=complete?buildNativeProseLayout(measured,tableBlocks,transform,pageIndex):{
   blocks:[...(fallback?.blocks??[]),...tableBlocks],lines:fallback?.lines??[],words:fallback?.words??[],
  };
- if(complete&&prose.blocks.some(block=>block.type==='caption')){
-  const borderless=recoverCaptionedBorderlessTables(measured,prose.blocks,transform,pageIndex,viewport.width,viewport.height);
+ if(complete){
+  const paired=recoverPairedRowTables({words:measured,pageIndex,viewportTransform:transform});
+  const pairOwners=new Set(paired.flatMap(table=>table.wordIds??[]));
+  const remaining=measured.filter(w=>!pairOwners.has(w.id));
+  const remainingProse=paired.length?buildNativeProseLayout(remaining,[...tableBlocks,...paired],transform,pageIndex):prose;
+  const borderless=[...paired,...recoverCaptionedBorderlessTables(remaining,remainingProse.blocks,transform,pageIndex,viewport.width,viewport.height)];
   if(borderless.length){
    const owners=new Map<string,string>();for(const table of borderless)for(const id of table.wordIds??[])owners.set(id,table.id);
    tableWords.push(...measured.filter(w=>owners.has(w.id)).map(w=>({id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf' as const,blockId:owners.get(w.id)})));

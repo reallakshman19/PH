@@ -1,5 +1,6 @@
 import type { OcrAffineTransform, OcrAnyBlock, OcrLine, OcrWord } from '../types';
 import { detectOcrTables } from '../tables/ocrTableDetector';
+import { unionBoundingBoxes } from '../search/ocrSearchIndexEngine';
 import { detectOcrEquationCandidates } from './ocrEquationCandidates';
 
 export function structureRecognizedOcrPage(input: {
@@ -38,8 +39,10 @@ export function structureRecognizedOcrPage(input: {
       const line = linesById.get(id);
       return !line || !line.wordIds.length || line.wordIds.some((wordId) => !claimed.has(wordId));
     });
-    const text = wordIds.map((id) => wordsById.get(id)?.text ?? '').filter(Boolean).join(' ');
-    return [{ ...block, wordIds, lineIds, text }];
+    const retained=wordIds.flatMap(id=>wordsById.get(id)??[]);
+    const text = retained.map(word=>word.text).filter(Boolean).join(' ');
+    const rect=retained.length?unionBoundingBoxes(retained.map(word=>word.bbox)):block.rect;
+    return [{ ...block, wordIds, lineIds, text,rect,bbox:rect,nativeTextRuns:undefined }];
   });
   return [...prose, ...equations, ...tables];
 }

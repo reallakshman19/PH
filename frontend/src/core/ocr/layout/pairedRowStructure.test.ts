@@ -1,0 +1,46 @@
+import {describe,it,expect} from 'vitest';
+import type {OcrWord} from '../types';
+import {recoverPairedRowTables} from './pairedRowStructure';
+import {detectOcrTables} from '../tables/ocrTableDetector';
+import {structureRecognizedOcrPage} from './ocrRecognizedStructure';
+
+const labels=['A/G','APS','B/G','CA','CS','OD','PL','SP'];
+const definitions=['ABOVE GROUND','AMAL PRODUCTION STATION','BELOW GROUND','CORROSION ALLOWANCE','CARBON STEEL','OUTSIDE DIAMETER','PIPELINE','SPECIFICATION (PDO)'];
+const widths=[77.8,137,79.4,121.8,74.2,93.5,42.8,101.8];
+const ys=[89.2,106.3,123.4,140.6,156.8,173,190.2,207.7];
+const word=(id:string,text:string,x:number,y:number,width:number):OcrWord=>({id,pageIndex:3,text,normalizedText:text,confidence:.97,bbox:{x,y,width,height:9.4}});
+const fixture=()=>labels.flatMap((s,i)=>[word('k'+i,s,179-s.length*2.8,ys[i],s.length*5.6),word('v'+i,definitions[i],361-widths[i]/2,ys[i],widths[i])]);
+const expected=labels.map((label,i)=>[label,definitions[i]]);
+const matrix=(t:ReturnType<typeof recoverPairedRowTables>[number])=>t.rows.map(r=>r.cells.map(c=>c.text));
+describe('shared paired-row source intelligence',()=>{
+ it('CF1: captionless centered, text-only table retains all eight associations and original owners',()=>{
+  const w=fixture().map(x=>({...x,source:'native-pdf' as const}));
+  const t=recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left'});
+  expect(t).toHaveLength(1);expect(matrix(t[0])).toEqual(expected);
+  expect(t[0].wordIds).toHaveLength(16);expect(new Set(t[0].wordIds).size).toBe(16);
+  expect(t[0].rows.flatMap(r=>r.cells.flatMap(c=>c.sourceRunIds??[]))).toHaveLength(16);
+ });
+ it('CF2: independent prose columns must not become paired tables',()=>{
+  const w=ys.flatMap((y,i)=>[word('l'+i,'The independent column continues with narrative '+i,30,y,180),word('r'+i,'Another independent paragraph continues here '+i,290,y,180)]);
+  expect(recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left'})).toEqual([]);
+ });
+ it('CF3: native coordinate projection preserves row order and geometry',()=>{
+  const w=fixture().map(x=>({...x,bbox:{...x.bbox,y:792-x.bbox.y-x.bbox.height}}));
+  const t=recoverPairedRowTables({words:w,pageIndex:3,viewportTransform:[1,0,0,-1,0,792]});
+  expect(t).toHaveLength(1);expect(matrix(t[0])).toEqual(expected);
+  expect(t[0].rows[0].cells[0].bbox.y).toBeGreaterThan(t[0].rows[7].cells[0].bbox.y);
+ });
+ it('GF1: header/footer are excluded and raster tokens are grouped through shared detector',()=>{
+  const w=[word('heading','ABBREVIATIONS',290,60,86),...fixture().flatMap(v=>v.id.startsWith('v')&&v.text.includes(' ')?v.text.split(' ').map((s,i,a)=>word(v.id+'-'+i,s,v.bbox.x+i*v.bbox.width/a.length,v.bbox.y,v.bbox.width/a.length-2)):[v]),word('footer','Document reference',93,750,181),word('page','Page 4 of 16',486,750,51)];
+  const t=detectOcrTables({words:w,pageWidth:612,pageHeight:792,pageIndex:3,coordinateOrigin:'top-left'});
+  const paired=t.filter(x=>x.id.startsWith('paired-rows-'));expect(paired).toHaveLength(1);expect(matrix(paired[0])).toEqual(expected);
+  expect(paired[0].wordIds).not.toContain('heading');expect(paired[0].wordIds).not.toContain('footer');
+  expect(t.flatMap(x=>x.wordIds??[]).length).toBe(new Set(t.flatMap(x=>x.wordIds??[])).size);
+ });
+ it('GF2: partially consumed prose retains only its remaining evidence and measured bounds',()=>{
+  const w=[...fixture(),word('heading','ABBREVIATIONS',290,60,86)];
+  const blocks=structureRecognizedOcrPage({pageIndex:3,width:612,height:792,words:w,lines:[],detectTables:true,coordinateOrigin:'top-left',
+   blocks:[{id:'prose',type:'paragraph',rect:{x:100,y:60,width:330,height:170},text:w.map(x=>x.text).join(' '),wordIds:w.map(x=>x.id)}]});
+  const prose=blocks.find(x=>x.id==='prose');expect(prose?.wordIds).toEqual(['heading']);expect(prose?.rect).toEqual(w.at(-1)?.bbox);expect(prose?.text).toBe('ABBREVIATIONS');
+ });
+});

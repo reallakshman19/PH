@@ -1,3 +1,4 @@
+import { recoverPairedRowTables } from '../layout/pairedRowStructure';
 import { measuredColumnGutters, type ColumnBoundary } from './ocrColumnGutters';
 import type { PdfRect } from '../../writer-v2/types';
 import type {
@@ -53,18 +54,20 @@ export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
   }
 
   // 1. Group words into horizontal row bands based on vertical overlap
-  const rows = clusterWordsIntoRows(words, coordinateOrigin);
+  const paired = minColumns <= 2 ? recoverPairedRowTables({words,pageIndex,coordinateOrigin,minRows,minGutterWidth}) : [];
+  const pairedIds=new Set(paired.flatMap(table=>table.wordIds??[]));
+  const rows = clusterWordsIntoRows(words.filter(word=>!pairedIds.has(word.id)), coordinateOrigin);
   if (rows.length < minRows) {
-    return [];
+    return paired;
   }
 
   // 2. Identify potential table clusters among consecutive rows
   const tableClusters = findTableClusters(rows, minRows);
   if (tableClusters.length === 0) {
-    return [];
+    return paired;
   }
 
-  const detectedTables: OcrTableBlock[] = [];
+  const detectedTables: OcrTableBlock[] = [...paired];
 
   for (let clusterIndex = 0; clusterIndex < tableClusters.length; clusterIndex++) {
     const clusterRows = tableClusters[clusterIndex];
