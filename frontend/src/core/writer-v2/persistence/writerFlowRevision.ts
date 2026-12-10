@@ -26,7 +26,7 @@ export function rekeyPdfFlowWriterRevision(
   current: WriterV2StoreState, previousKey: string | null, nextKey: string, pageCount: number,
   elements: WriterElementV2[],
 ): Partial<WriterV2StoreState> | null {
-  if (!ownsPdfOverlayRevision(current, previousKey) || !current.documentMeta
+  if (!ownsPdfOverlayRevision(current, previousKey) || current.documentMeta?.mode !== 'pdfOverlay'
       || elements.some(element => element.documentFingerprint !== previousKey && element.documentFingerprint !== nextKey)) return null;
   return {
     currentDocumentFingerprint: nextKey,
