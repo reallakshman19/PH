@@ -1,3 +1,4 @@
+import { editRuns } from '../../../packages/table-pro/src/content.js';
 import type { PdfRect } from '../writer-v2/types';
 import type { PageId } from '../pages/types';
 import type {
@@ -409,6 +410,7 @@ export function applyOcrCorrectionsToDocument(
               return {
                 ...cell,
                 text: cellCorrection.correctedText,
+                ...(cell.runs ? {runs:editRuns(cell.text,cell.runs,cellCorrection.correctedText)} : {}),
               };
             }),
           })),
