@@ -67,7 +67,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
 
   return (
     <div
-      className="rounded border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950"
+      className="document-review-surface rounded border border-slate-200 p-3 dark:border-slate-800"
       data-testid="ocr-table-review-panel"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -121,7 +121,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
                   className="border-b border-r border-slate-200 bg-slate-50 p-1 text-left font-medium dark:border-slate-800 dark:bg-slate-900"
                 >
                   <input
-                    className="w-full rounded border border-slate-300 bg-white px-1 py-0.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="document-review-field w-full rounded border px-1 py-0.5 text-xs"
                     value={column.label}
                     data-testid="ocr-table-column-label"
                     onChange={(event) => {
@@ -162,7 +162,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
                       data-low-confidence={lowConfidence ? 'true' : 'false'}
                     >
                       <textarea
-                        className="min-h-12 w-full resize-y rounded border border-slate-300 bg-white px-1 py-0.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                        className="document-review-field min-h-12 w-full resize-y rounded border px-1 py-0.5 text-xs"
                         value={cell.text}
                         data-testid="ocr-table-cell-input"
                         onChange={(event) => {
@@ -179,12 +179,12 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
                         }}
                       />
 
-                      <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+                      <div className="document-review-muted mt-1 flex items-center justify-between text-[10px]">
                         <span>
                           {Math.round(cell.confidence * 100)}%
                         </span>
                         {cell.edited ? (
-                          <span className="font-medium text-blue-600">
+                          <span className="font-medium text-blue-700 dark:text-blue-300">
                             edited
                           </span>
                         ) : null}
@@ -199,7 +199,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
       </div>
 
       <div className="mt-3 flex items-center justify-between gap-2">
-        <div className="text-[11px] text-slate-500">
+        <div className="document-review-muted text-[11px]">
           {model.rows.length} rows × {model.columns.length} columns
         </div>
 

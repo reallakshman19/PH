@@ -121,7 +121,7 @@ function TableDraftTextInput({
       {tools.map(tool=><button key={tool.label} type="button" className="rounded border px-1 text-xs"
         aria-label={'Cell text '+tool.label} onMouseDown={e=>e.preventDefault()} onClick={()=>format(tool.style)}>{tool.label}</button>)}
     </div>
-    <textarea ref={field} rows={3} className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+    <textarea ref={field} rows={3} className="document-review-field w-full rounded border px-2 py-1 text-xs"
       value={draft} onChange={event=>{
         const next=event.currentTarget.value;
         const nextRuns = draftRuns ? editRuns(draft, draftRuns, next) : undefined;
@@ -222,7 +222,7 @@ function TableDraftNumberInput({
       min={min}
       max={max}
       step={step}
-      className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
+      className="document-review-field mt-1 w-full rounded border px-2 py-1 text-xs"
       value={draft}
       onChange={(event) =>
         setDraft(event.currentTarget.value)
@@ -791,21 +791,21 @@ export const WriterTablePropertiesPanel: React.FC<
 
   return (
     <aside
-      className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm"
+      className="document-review-surface rounded-lg border p-3 shadow-sm"
       aria-label="Table properties"
       data-writer-table-properties="true"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-slate-900">
+          <h3 className="text-sm font-semibold">
             Table Properties
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs document-review-muted">
             {tableData.rows.length} rows × {tableData.columns.length} columns
           </p>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-slate-700">
+        <label className="flex items-center gap-2 text-xs">
           <input
             type="checkbox"
             checked={tableData.hasHeaderRow !== false}
@@ -823,10 +823,10 @@ export const WriterTablePropertiesPanel: React.FC<
         return data ? { rows: tableRowsForCsv(data) } : undefined;
       }} />
       <div className="mb-3 grid grid-cols-2 gap-2">
-        <label className="text-xs text-slate-600">
+        <label className="text-xs document-review-muted">
           Row
           <select
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
+            className="document-review-field mt-1 w-full rounded border px-2 py-1 text-xs"
             value={selectedCell.rowIndex}
             onChange={(event) =>
               setSelectedCell((current) => ({
@@ -843,10 +843,10 @@ export const WriterTablePropertiesPanel: React.FC<
           </select>
         </label>
 
-        <label className="text-xs text-slate-600">
+        <label className="text-xs document-review-muted">
           Column
           <select
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
+            className="document-review-field mt-1 w-full rounded border px-2 py-1 text-xs"
             value={selectedCell.columnIndex}
             onChange={(event) =>
               setSelectedCell((current) => ({
@@ -958,7 +958,7 @@ export const WriterTablePropertiesPanel: React.FC<
           </Button>
         </div>
 
-        <p className="mt-2 text-[11px] text-slate-500">
+        <p className="mt-2 text-[11px] document-review-muted">
           Selected cells: {selectedCellCount}
         </p>
       </PanelSection>
@@ -1028,7 +1028,7 @@ export const WriterTablePropertiesPanel: React.FC<
 
       <PanelSection title="Fill and padding" icon={PaintBucket}>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-slate-600">
+          <label className="text-xs document-review-muted">
             Fill
             <TableDraftColorInput
               value={normalizeColorInput(
@@ -1040,7 +1040,7 @@ export const WriterTablePropertiesPanel: React.FC<
             />
           </label>
 
-          <label className="text-xs text-slate-600">
+          <label className="text-xs document-review-muted">
             Padding
             <TableDraftNumberInput
               value={
@@ -1061,10 +1061,10 @@ export const WriterTablePropertiesPanel: React.FC<
 
       <PanelSection title="Border" icon={Grid}>
         <div className="grid grid-cols-3 gap-2">
-          <label className="text-xs text-slate-600">
+          <label className="text-xs document-review-muted">
             Style
             <select
-              className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
+              className="document-review-field mt-1 w-full rounded border px-2 py-1 text-xs"
               value={currentStyle.borders?.top?.style ?? 'single'}
               onChange={(event) => {
                 void setBorder({
@@ -1080,7 +1080,7 @@ export const WriterTablePropertiesPanel: React.FC<
             </select>
           </label>
 
-          <label className="text-xs text-slate-600">
+          <label className="text-xs document-review-muted">
             Color
             <TableDraftColorInput
               value={normalizeColorInput(
@@ -1094,7 +1094,7 @@ export const WriterTablePropertiesPanel: React.FC<
             />
           </label>
 
-          <label className="text-xs text-slate-600">
+          <label className="text-xs document-review-muted">
             Width
             <TableDraftNumberInput
               value={
@@ -1116,7 +1116,7 @@ export const WriterTablePropertiesPanel: React.FC<
 
       <PanelSection title="Column width" icon={Columns3}>
         <div className="flex items-end gap-2">
-          <label className="flex-1 text-xs text-slate-600">
+          <label className="flex-1 text-xs document-review-muted">
             Width
             <TableDraftNumberInput
               value={
@@ -1138,13 +1138,13 @@ export const WriterTablePropertiesPanel: React.FC<
             />
           </label>
 
-          <span className="pb-1 text-xs text-slate-500">
+          <span className="pb-1 text-xs document-review-muted">
             pt
           </span>
         </div>
       </PanelSection>
 
-      <div className="mt-3 rounded bg-slate-50 p-2 text-xs text-slate-500">
+      <div className="mt-3 rounded bg-[var(--writer-surface-subtle)] p-2 text-xs document-review-muted">
         Selected cell: row {selectedCell.rowIndex + 1}, column {selectedCell.columnIndex + 1}
       </div>
     </aside>
@@ -1162,7 +1162,7 @@ function PanelSection({
 }) {
   return (
     <section className="mb-3">
-      <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-700">
+      <div className="mb-1 flex items-center gap-1 text-xs font-medium">
         <Icon className="h-3.5 w-3.5" />
         {title}
       </div>

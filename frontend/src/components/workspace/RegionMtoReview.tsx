@@ -7,7 +7,7 @@ import { buildReviewedMtoTables, checkedMtoGeometry, reviewMtoRows, suggestedMto
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 
-const button='rounded border px-2 py-1 disabled:opacity-50';
+const button='document-review-button rounded border px-2 py-1 disabled:opacity-50';
 
 function MaterialCrop({image}:{image:Uint8Array}) {
   const attach=useCallback((node:HTMLImageElement|null)=>{
@@ -99,7 +99,7 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
     onLoaded();
   }
 
-  return <section aria-label="Material table review" className="min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">
+  return <section aria-label="Material table review" className="document-review-surface min-h-0 flex-1 space-y-2 overflow-auto p-3 text-xs">
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className={button} onClick={onBack}>{independent?'Back to PDF':'Back to Source Regions'}</button>
       {independent&&<button type="button" className={button} onClick={onRedraw}>Redraw region</button>}
@@ -116,7 +116,7 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
     {status&&<p role="status">{status}</p>}
     {error&&<p role="alert">{error}</p>}
     {review&&review.tables.length>1&&<label>Detected material tables
-      <select aria-label="Detected material table" value={preview?.id} onChange={event=>{
+      <select className="document-review-field rounded border p-1" aria-label="Detected material table" value={preview?.id} onChange={event=>{
         const next=review.tables.find(table=>table.id===event.target.value);
         if(!next)return;
         setSelectedTable(next.id);setSelection(undefined);setEdits({});setError('');
@@ -129,7 +129,7 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
       <details><summary>View source crop</summary><MaterialCrop image={preview.image} /></details>
       <div className="flex flex-wrap gap-2">
         {EDITABLE_MTO_FIELDS.map(field=><label key={field}>{field[0].toUpperCase()+field.slice(1)} column
-          <select className="ml-1 rounded border p-1 dark:bg-slate-900" value={columns[field]} onChange={e=>{
+          <select className="document-review-field ml-1 rounded border p-1" value={columns[field]} onChange={e=>{
             setColumns({...columns,[field]:Number(e.target.value)});
             setEdits(previous=>Object.fromEntries(Object.entries(previous).map(([key,value])=>{
               const next={...value};delete next[field];return [key,next];
@@ -160,7 +160,7 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
               checked={checked.includes(row.rowNumber)} onChange={event=>setSelection({basis:objects,checked:event.target.checked?[...checked,row.rowNumber]:checked.filter(n=>n!==row.rowNumber)})}/></td>
             <th scope="row" className="border px-2 py-1">{row.rowNumber}</th>
             {EDITABLE_MTO_FIELDS.map(field=><td className="border px-2 py-1" key={field}>
-              <input type="text" className="min-w-20 rounded border px-1 py-1 dark:bg-slate-900"
+              <input type="text" className="document-review-field min-w-20 rounded border px-1 py-1"
                 aria-label={`${field[0].toUpperCase()+field.slice(1)} row ${row.rowNumber}`} value={row.fields[field].value}
                 onChange={event=>{
                   const value=event.target.value;
@@ -181,7 +181,7 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
       <details><summary>View source crop</summary><MaterialCrop image={preview.image} /></details>
       <div className="flex flex-wrap gap-2">
         {([{key:'tag',name:'Tag column'},{key:'description',name:'Description column'},{key:'quantity',name:'Quantity column'}] as const).map(({key,name})=>
-          <label key={key}>{name} <select className="rounded border p-1 dark:bg-slate-900" value={columns[key]} onChange={e=>{
+          <label key={key}>{name} <select className="document-review-field rounded border p-1" value={columns[key]} onChange={e=>{
             setColumns({...columns,[key]:Number(e.target.value)});
             setSelection({basis:objects,checked:[]});
           }}>

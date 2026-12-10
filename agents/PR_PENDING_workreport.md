@@ -39,3 +39,6 @@ Observed owner screenshot: pale title, preview and editable cell text on white p
 
 ## Stage 1A — Select Box production implementation
 Paired existing popover and Writer tokens across the panel, text preview, editable inputs, table lines, labels, controls, statuses, focus and busy state. Bounded popup width/height, overflow and page-relative horizontal positioning for narrower viewports. No PDF appearance or data path changes. Shared opt-in document-review classes added in existing theme stylesheet. Adjacent surface audit and real app tests next; no runtime claims.
+
+## Stage 1B — Engineering review surfaces
+Migrated MTO, guided Region OCR, OCR Table Review, Verified Table and Writer Table Properties to paired existing theme surface and control classes. Source crop and positioned output-grid artwork remain unchanged. Existing large Writer component receives scoped class changes only. ISS-002 forced white Writer table panel and ISS-003 unpaired review selects/inputs implemented; runtime pending. Native editor and tests next.
