@@ -14,8 +14,9 @@ export function capturePublicationState(owner: DocumentMutationOwner = captureDo
   const legacyElements = useCalloutStore.getState().elements;
   const form = useAcroFormStore.getState();
   const writer = useWriterV2Store.getState();
-  const formFieldValues = form.documentKey === owner.session.documentKey && owner.session.documentKey && form.dirtyFieldNames.length
-    ? form.getChangedFieldValues() : undefined;
+  const delta = form.documentKey === owner.session.documentKey && owner.session.documentKey
+    ? form.getPublicationFieldValues() : undefined;
+  const formFieldValues = delta && Object.keys(delta).length ? delta : undefined;
   return { owner, annotations, legacyElements, form, writer, formFieldValues };
 }
 export type PublicationState = ReturnType<typeof capturePublicationState>;
@@ -29,6 +30,7 @@ export function isPublicationStateCurrent(snapshot: PublicationState): boolean {
     && annotations.nativeDeletionTombstones === snapshot.annotations.nativeDeletionTombstones
     && useCalloutStore.getState().elements === snapshot.legacyElements
     && form.documentKey === snapshot.form.documentKey
+    && form.sourceValues === snapshot.form.sourceValues
     && form.values === snapshot.form.values
     && form.dirtyFieldNames === snapshot.form.dirtyFieldNames
     && writer.currentDocumentFingerprint === snapshot.writer.currentDocumentFingerprint

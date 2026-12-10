@@ -38,7 +38,7 @@ function pendingOutput() {
   return writer.elements.some(element => !element.hidden)
     || Boolean(writer.editingId)
     || useCalloutStore.getState().elements.length > 0
-    || (form.documentKey === session.documentKey && form.dirtyFieldNames.length > 0)
+    || (form.documentKey === session.documentKey && Object.keys(form.getPublicationFieldValues()).length > 0)
     || annotations.nativeDeletionTombstones.length > 0
     || annotations.annotations.some(annotation => !annotation.data.nativeSourceRef
       || Boolean(annotation.data.nativeEditProvenance || annotation.data.nativeCopySource));
