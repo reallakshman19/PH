@@ -68,7 +68,14 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   const sourcePage=source.result.pages.find(p=>p.pageIndex===entry.sourcePageIndex);
   const page=layoutPages.find(p=>p.pageIndex===entry.sourcePageIndex)??entry.page;
   const setup=sourceDocxPageSetup(page);
-  return setup?{...setup,...(sourcePage?furniture.get(sourcePage)?.setup:{})}:undefined;
+  if(!setup)return undefined;
+  const furnitureSetup=sourcePage?furniture.get(sourcePage)?.setup:undefined;
+  const footer=furnitureSetup?.sourceDocxFooter;
+  // Reserve the measured footer band plus one line of clearance, not the
+  // generic 72pt margin. Source body retains its original editable text.
+  const marginBottom=footer&&footer.top>0&&footer.bottom<=setup.height&&footer.bottom>footer.top?
+   Math.min(setup.marginBottom,Math.max(36,setup.height-footer.top+(footer.fontSize??footer.bottom-footer.top))):setup.marginBottom;
+  return {...setup,...furnitureSetup,marginBottom};
  }):undefined;
  const orderedLayoutPages=new Map(layoutPages.map(p=>[p.pageIndex,sortPageBlocksInReadingOrder(p)]));
  const sourceRects=options.preserveSourcePageGeometry?new Map(elements.flatMap(element=>{

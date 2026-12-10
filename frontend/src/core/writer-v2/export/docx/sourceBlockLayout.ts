@@ -1,16 +1,16 @@
 import type {PortableExportBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
-export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number}
+export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number}
 /** Keep native Word flow editable. Apply measured horizontal indentation and
  * table width; vertical gaps are only between consecutive nonoverlapping
  * measured blocks, never invented absolute positioning. */
 export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,SourceBlockRect>,setups:readonly (WriterPageSetupV2|undefined)[]):PortableExportBlock[]{
  let previous:{page:number;bottom:number;extraLeading:number}|undefined;
  const seen=new Set<string>();
- const firstBody=new Map<number,number>();
+ const bodyRects=new Map<number,PdfRect[]>();
  for(const block of blocks){
   if(block.type==='image'||block.type==='pageBreak'||!block.elementId||block.pageIndex===undefined)continue;
-  const r=rects.get(block.elementId);if(r)firstBody.set(block.pageIndex,Math.min(firstBody.get(block.pageIndex)??Infinity,r.y));
+  const r=rects.get(block.elementId);if(r){const list=bodyRects.get(block.pageIndex)??[];list.push(r);bodyRects.set(block.pageIndex,list);}
  }
  return blocks.map(block=>{
   if(block.type==='pageBreak'){previous=undefined;return block;}
@@ -19,13 +19,16 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   seen.add(block.elementId);
   const usable=s.width-s.marginLeft-s.marginRight;
   const left=Math.max(0,Math.min(usable,r.x-s.marginLeft));
-  // Only image placements wholly above the first measured body block can be
-  // positioned independently of body flow. Other images remain inline.
-  if(block.type==='image'&&!block.caption&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=(firstBody.get(block.pageIndex)??0)&&r.y+r.height<=s.height){
+  // An independently placed image may occupy a vertical band anywhere on
+  // the source sheet. Do not float images that share a body-text band or
+  // have a caption; editable flow remains the safe fallback for those.
+  const body=bodyRects.get(block.pageIndex)??[];
+  if(block.type==='image'&&!block.caption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height)){
    return {...block,sourceAnchor:{x:r.x,y:r.y},sourceIndent:undefined,sourceBefore:undefined};
   }
   const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom-previous.extraLeading):Math.max(0,r.y-s.marginTop);
-  previous={page:block.pageIndex,bottom:r.y+r.height,extraLeading:0};
+  const advances=previous?.page!==block.pageIndex||r.y+r.height>=previous.bottom;
+  if(advances)previous={page:block.pageIndex,bottom:r.y+r.height,extraLeading:0};
   if(block.type==='paragraph'||block.type==='heading'){
    const available=usable-left;
    // A reconstructed source line already has a physical width. Word rounds
@@ -41,8 +44,9 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    const linePoints=r.linePitch??singlePitch??block.typography?.linePoints;
    // A line box includes leading outside the source ink envelope. Account
    // for it once in the next gap, rather than progressively adding it.
-   if(linePoints&&r.lineCount&&r.lineInkHeight)previous.extraLeading=Math.max(0,linePoints*r.lineCount-r.height);
-   return {...block,sourceRightIndent:reserve>0?available-width:undefined,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:Math.max(0,available-width),before:gap,after:0,linePoints}};
+   if(advances&&previous&&linePoints&&r.lineCount&&r.lineInkHeight)previous.extraLeading=Math.max(0,linePoints*r.lineCount-r.height);
+   const hanging=r.hangingBodyX!==undefined&&r.hangingBodyX>r.x&&r.hangingBodyX<r.x+width?r.hangingBodyX-r.x:undefined;
+   return {...block,sourceRightIndent:reserve>0?available-width:undefined,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left:left+(hanging??0),right:Math.max(0,available-width),before:gap,after:0,linePoints,...(hanging!==undefined?{firstLine:-hanging,tabStops:[{position:left+hanging,alignment:'left' as const,leader:'none' as const}]}:{})}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{

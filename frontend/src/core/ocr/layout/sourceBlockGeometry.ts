@@ -1,5 +1,6 @@
 import type {OcrPageResult,OcrAnyBlock,PdfRect} from '../types';
 import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
+import {isSourceNoteMarker} from '../nativeOcrTextRuns';
 import type {SourceBlockRect} from '../../writer-v2/export/docx/sourceBlockLayout';
 /** Physical reading lanes and measured baseline pitch. A text bounding box
  * is an ink envelope, not the width of a Word paragraph. Use adjacent source
@@ -18,7 +19,11 @@ export function measureSourceBlockGeometry(page:OcrPageResult,block:OcrAnyBlock,
  const pitches=lines.slice(1).map((r,i)=>r.y-lines[i].y);
  const median=pitches.slice().sort((a,b)=>a-b)[Math.floor(pitches.length/2)];
  const linePitch=pitches.length&&median>0&&pitches.every(p=>Math.abs(p-median)<=median*.2)&&lines.every(r=>r.height<=median)?median:undefined;
+ const first=(block.lineIds??[]).flatMap(id=>linesById.get(id)??[])[0];
+ const byWord=new Map((page.words??[]).map(w=>[w.id,w]));
+ const firstWords=(first?.wordIds??[]).flatMap(id=>byWord.get(id)??[]).map(w=>({w,box:projectRectWithAffineTransform(w.bbox,transform)})).sort((a,b)=>a.box.x-b.box.x);
+ const bodyStart=firstWords.length>=2&&isSourceNoteMarker(firstWords[0].w.text,block.nativeTextRuns?.[0]?.fontFamily)&&block.text?.includes('\t')?firstWords[1].box.x:undefined;
  const measuredLines=lines.length&&lines.every(l=>l.width>0&&l.height>0&&Number.isFinite(l.height));
  return {...rect,...(neighbors.length?{laneRight:Math.min(...neighbors)}:{}),...(linePitch?{linePitch}:{}),
-  ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height))}:{})};
+  ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height))}:{}),...(bodyStart!==undefined?{hangingBodyX:bodyStart}:{})};
 }

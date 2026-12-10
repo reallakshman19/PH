@@ -50,6 +50,8 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
   };
   const oversized: OcrWord[] = [];
   for (const word of nativeWords) {
+    const owners=scanOwners.get(word.id);
+    if(owners?.size&&[...owners].every(id=>duplicateBlockIds.has(id))){suppressed.push(word);return false;}
     const wordKeys = keys(word.bbox);
     if (!wordKeys.length) oversized.push(word);
     for (const key of wordKeys) {
@@ -59,6 +61,11 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     }
   }
   const duplicateTables=native.geometryProvenance==='pdf-user-space-v2'?equivalentMixedTableOwners(native.blocks,scan?.blocks??[]):new Set();
+  const duplicateBlockIds=new Set([...duplicateTables].map(b=>b.id));
+  const scanOwners=new Map<string,Set<string>>();
+  const addOwner=(wordId:string,blockId:string)=>{const owners=scanOwners.get(wordId)??new Set<string>();owners.add(blockId);scanOwners.set(wordId,owners);};
+  for(const b of scan?.blocks??[])for(const id of b.wordIds??[])addOwner(id,b.id);
+  for(const w of scan?.words??[])if(w.blockId)addOwner(w.id,w.blockId);
   const suppressed: OcrWord[] = [];
   const conflictingReadings = new Set<string>();
   const words = (scan?.words ?? []).filter((word) => {
@@ -100,16 +107,16 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
         lineIds: block.lineIds?.filter((id) => linesById.has(id)),
       }];
     }
-    if (!affectedBlockIds.has(block.id) && !block.lineIds?.some((id) => affectedLineIds.has(id))) return [block];
+    if (!affectedBlockIds.has(block.id) && !block.lineIds?.some((id) => affectedLineIds.has(id))&&!block.wordIds?.some(id=>suppressedIds.has(id))) return [block];
     const keptLines = (block.lineIds ?? []).flatMap((id) => linesById.get(id) ?? []);
-    const keptWords = wordsByBlock.get(block.id)??[];
+    const keptWords = [...new Map([...(block.wordIds??[]).flatMap(id=>wordsById.get(id)??[]),...(wordsByBlock.get(block.id)??[])].map(w=>[w.id,w])).values()];
     if (!keptLines.length && !keptWords.length) return [];
     const bbox = unionBoundingBoxes(keptLines.length ? keptLines.map((line) => line.bbox) : keptWords.map((word) => word.bbox));
     return [{
       ...block, bbox, rect: bbox,
       text: keptLines.length ? keptLines.map((line) => line.text).join('\n') : keptWords.map((word) => word.text).join(' '),
       lineIds: keptLines.map((line) => line.id),
-      wordIds: keptWords.map((word) => word.id),
+      wordIds: keptWords.map((word) => word.id),nativeTextRuns:undefined,
     }];
   });
 

@@ -2,6 +2,7 @@ import type {SourceScene} from '../../cad-geometry/sourceScene';
 import type {NativeTableRun} from '../../document-source/nativeTableRuns';
 import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
 import type {OcrAffineTransform,OcrTableBlock,PdfRect} from '../types';
+import {nativeRulingSegments} from '../tables/nativeRulingProjection';
 import type {WriterTableCellStyle} from '../../writer-v2/types';
 const right=(r:PdfRect)=>r.x+r.width,bottom=(r:PdfRect)=>r.y+r.height;
 const area=(r:PdfRect)=>r.width*r.height;
@@ -24,6 +25,15 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
  });
  const byId=new Map(words.map(w=>[w.id,w]));
  const lines=scene.paths.flatMap(path=>{
+  if((path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')&&path.fillColor&&/^#[0-9a-f]{6}$/i.test(path.fillColor)&&(path.fillAlpha===undefined||path.fillAlpha===1)){
+   if(path.subpaths.length!==1)return [];
+   return path.subpaths.flatMap(sub=>{
+    const xs=sub.points.map(p=>p.x),ys=sub.points.map(p=>p.y);
+    const width=Math.min(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
+    if(!Number.isFinite(width)||width<=0)return [];
+    return nativeRulingSegments([{...path,subpaths:[sub]}],scene.region).map(line=>({...line,color:path.fillColor!,width,style:'single' as const}));
+   });
+  }
   if(!path.strokeColor||!/^#[0-9a-f]{6}$/i.test(path.strokeColor)||!Number.isFinite(path.strokeWidth)||path.strokeWidth<=0||path.strokeAlpha!==undefined&&path.strokeAlpha!==1||path.clips?.length||!/stroke/i.test(path.paintingOp))return [];
   const segments:{x1:number;y1:number;x2:number;y2:number;color:string;width:number;style:'single'|'dashed'}[]=[];
   for(const sub of path.subpaths){
@@ -66,6 +76,15 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
   if(complete&&transform){
    const rects=runs.map(w=>projectRectWithAffineTransform(w.bbox,transform));
    const left=Math.min(...rects.map(r=>r.x))-b.x,remaining=right(b)-Math.max(...rects.map(right));
+   const top=Math.min(...rects.map(r=>r.y))-b.y,below=bottom(b)-Math.max(...rects.map(bottom));
+   const fontHeight=Math.max(tolerance,...rects.map(r=>r.height));
+   // A tall merged form cell can carry its label near the bottom; recover
+   // the actual vertical role only when the measured margins distinguish it.
+   if(top>=-tolerance&&below>=-tolerance&&top+below>fontHeight){
+    if(Math.abs(top-below)<=fontHeight*.5)style.verticalAlign='middle';
+    else if(top>=below+fontHeight&&below<=fontHeight)style.verticalAlign='bottom';
+    else if(below>=top+fontHeight&&top<=fontHeight)style.verticalAlign='top';
+   }
    if(left>=-tolerance&&remaining>=-tolerance){
     const evidence=Math.max(tolerance,first?.height??0);
     if(Math.abs(left-remaining)<=evidence*.25)style.alignment='center';

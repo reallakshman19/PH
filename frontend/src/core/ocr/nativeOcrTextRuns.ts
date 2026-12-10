@@ -62,6 +62,11 @@ export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},pl
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[node]}});
 }
 
+/** Explicit source note marker, including the documented legacy Symbol bullet. */
+export function isSourceNoteMarker(text:string,fontFamily?:string){
+ const value=text.trim();return /^[*•†‡⁎]$/u.test(value)||(value==='\uF0B7'&&fontFamily==='Symbol');
+}
+
 /** Use a native list only for explicit Unicode bullet evidence, never infer
  * numbering, indentation or replace engineering dashes/signs. */
 export function explicitBulletItems(text:string){
