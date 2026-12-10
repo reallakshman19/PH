@@ -555,7 +555,7 @@ export async function commitDocumentMutation(
       useToastStore.getState().addToast({type:'info',title:'Writer asset storage warning',message:'The editable images remain available in this session. Save an editable PDF before closing. '+String(error),duration:15000});
     }
     assertDocumentMutationOwner(owner);
-    if(useWriterV2Store.getState().elements!==writerSnapshot.elements||useWriterV2Store.getState().assetRecords!==writerSnapshot.assetRecords)throw new DocumentMutationTransactionError('prepare','Writer changed during asset preparation; retain the computed output separately.');
+    if(!implicitWriterTransfer&&(useWriterV2Store.getState().elements!==writerSnapshot.elements||useWriterV2Store.getState().assetRecords!==writerSnapshot.assetRecords))throw new DocumentMutationTransactionError('prepare','Writer changed during asset preparation; retain the computed output separately.');
   }
   const engineeringSnapshot=useEngineeringStore.getState();
   const historyState = useHistoryStore.getState();
