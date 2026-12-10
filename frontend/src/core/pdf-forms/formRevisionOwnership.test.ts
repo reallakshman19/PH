@@ -185,10 +185,10 @@ describe('physical AcroForm ownership across native revisions', () => {
     const source = await fixture('OLD'); await open(source);
     forms().setFieldValue('tag', 'OLD USER');
     const next = await change(source, nativePaint);
+    const other = await fixture('OTHER');
     commit(next);
     const prior = forms().hydrateFromBytes(key(next), next);
     expect(forms().documentKey).toBe(key(source));
-    const other = await fixture('OTHER');
     session().openDocument({ documentKey: key(other), bytes: other, fileName: 'other.pdf', pageCount: 2 });
     const latest = forms().hydrateFromBytes(key(other), other);
     expect(forms().getPublicationFieldValues()).toEqual({});
