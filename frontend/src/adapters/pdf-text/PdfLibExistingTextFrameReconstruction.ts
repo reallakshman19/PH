@@ -12,7 +12,7 @@ import type {
 } from '@/core/existing-text/frameManipulationTypes';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { calculateFrameResizeReflow, sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
-import { resolveScopedFormFrame, writeScopedFormFrame } from './scopedFormFrameLayout';
+import { resolveScopedFormFrame, scopedFrameContains, writeScopedFormFrame } from './scopedFormFrameLayout';
 import { extractPdfFontFromPage, extractResourceFonts } from './PdfLibFontExtractor';
 import { resolveBestMatchingStandard14Font } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
@@ -254,8 +254,10 @@ export async function applyResizeTextFrameToDocument(
       x <= Math.min(crop.x + crop.width, media.x + media.width) && y <= Math.min(crop.y + crop.height, media.y + media.height);
     if (baselines.some(({ line, x, y }) => {
       const width = measure(line, realFontSize);
-      return !visible(x, y) || !visible(x + basis.baseline.x * width, y + basis.baseline.y * width);
-    })) throw new Error('The resized text would extend outside the visible PDF page. Its original was kept.');
+      const endX = x + basis.baseline.x * width, endY = y + basis.baseline.y * width;
+      return !visible(x, y) || !visible(endX, endY)
+        || Boolean(scoped && (!scopedFrameContains(scoped, x, y) || !scopedFrameContains(scoped, endX, endY)));
+    })) throw new Error('The resized text would extend outside the visible PDF page or source Form. Its original was kept.');
     const lines = baselines.map(({ line, x, y }) =>
       `${basis.matrix.map(n).join(' ')} ${n(x)} ${n(y)} Tm\n${font.encodeText(line)} Tj`);
     const draw = (alias: import('pdf-lib').PDFName) =>
