@@ -1,5 +1,5 @@
 import { getExistingTextPageProgram } from './existingTextPageProgram';
-import { findNativeTextSource, isNativeTextSourceIdentity, listNativeTextSourceItems, nativeTextSourceKey,
+import { findNativeTextSource, isNativeTextSourceIdentity, listScopedNativeTextSourceItems, nativeTextSourceKey, physicalNativeTextSource,
   type NativeTextSourceIdentity } from './nativeTextSourceCatalog';
 import type { ExistingTextContentStreamReadResult } from './provenanceTypes';
 import type { ExistingTextPageContext, ExistingTextSourceItem, ExistingTextFragmentRange } from './types';
@@ -39,12 +39,21 @@ export function isNativeTextRow(value: unknown): value is readonly NativeTextRow
  * joins, a gap of at least one fifth em is represented as inferred space.
  * Kerning can overlap the prior advance, but must progress beyond its last
  * actual glyph origin. Coincident shows are separate selectable rows. */
-function buildNativeTextRowItems(
+export function buildScopedNativeTextRowItems(
   content: ExistingTextContentStreamReadResult, context: ExistingTextPageContext,
+  program: NonNullable<ReturnType<typeof getExistingTextPageProgram>>,
+  formPath?: NativeTextSourceIdentity['formPath'],
 ): ExistingTextSourceItem[] {
-  const program = getExistingTextPageProgram(content);
-  if (!program) return [];
-  const runs = listNativeTextSourceItems(content, context, { includeWhitespace: true });
+  const runs = listScopedNativeTextSourceItems(content, program, context, { includeWhitespace: true, formPath });
+  const scopedRecords = formPath ? new Map(program.shows.flatMap(candidate => {
+    const record = physicalNativeTextSource(content, program, candidate);
+    return record ? [[nativeTextSourceKey({ ...context, streamIndex:record.stream.streamIndex,
+      streamRef:record.stream.streamRef, operatorIndex:record.operatorIndex,
+      operatorStart:record.operatorStart,operatorEnd:record.operatorEnd,formPath }),record] as const] : [];
+  })) : null;
+  const recordFor = (source: NativeTextSourceIdentity) => scopedRecords
+    ? scopedRecords.get(nativeTextSourceKey(source))
+    : findNativeTextSource(content, program, context, source);
   const result: ExistingTextSourceItem[] = [];
   let members: ExistingTextSourceItem[] = [];
   let rowText = '';
@@ -76,8 +85,8 @@ function buildNativeTextRowItems(
       const across = ((rx - x) * -b + (ry - y) * a) / sx;
       const progress = ((rx - px) * a + (ry - py) * b) / sx;
       const gap = progress - prior.width;
-      const previous = findNativeTextSource(content, program, context, prior.nativeSource!);
-      const current = findNativeTextSource(content, program, context, run.nativeSource!);
+      const previous = recordFor(prior.nativeSource!);
+      const current = recordFor(run.nativeSource!);
       const lastGlyph = previous?.candidate.placement?.glyphOriginsPt?.[1];
       const before = previous?.candidate.placement?.operationIndex;
       const after = current?.candidate.placement?.operationIndex;
@@ -110,6 +119,10 @@ export function listNativeTextRowItems(content: ExistingTextContentStreamReadRes
   if (!catalog) { catalog = new Map(); rowCatalogs.set(content, catalog); }
   const key = JSON.stringify([context.revisionId, context.pageId, context.pageIndex]);
   let rows = catalog.get(key);
-  if (!rows) { rows = buildNativeTextRowItems(content, context); catalog.set(key, rows); }
+  if (!rows) {
+    const program = getExistingTextPageProgram(content);
+    rows = program ? buildScopedNativeTextRowItems(content, context, program) : [];
+    catalog.set(key, rows);
+  }
   return rows;
 }
