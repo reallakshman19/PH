@@ -1,3 +1,4 @@
+import { editNativeTextRuns } from './nativeOcrTextRuns';
 import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 import { editRuns } from '../../../packages/table-pro/src/content.js';
 import type { PdfRect } from '../writer-v2/types';
@@ -291,8 +292,10 @@ export function applyOcrCorrectionsToDocument(
   const pages = document.pages.map((page, arrayIndex) => {
     const pageIndex = resolveOcrSourcePageIndex(page,arrayIndex);
     const pageApplied=new Map<string,OcrCorrection>();
-    const matching=(targetId:string,type:OcrCorrectionTargetType)=>{
+    const stale:OcrDiagnostic[]=[];
+    const matching=(targetId:string,type:OcrCorrectionTargetType,text:string)=>{
       const c=getMatchingTargetCorrection(correctionsByTarget,document.documentFingerprint,pageIndex,targetId,type,page.pageId);
+      if(c&&c.originalText!==text&&c.correctedText!==text){stale.push({level:'warning',code:'INVALID_OCR_RESULT',pageIndex,targetId,correctionId:c.id,message:'Saved correction no longer matches the source reading; original reading retained for review.'});return undefined;}
       if(c){pageApplied.set(c.id,c);applied.set(c.id,c);}return c;
     };
     const rawWords = page.words ?? [];
@@ -303,7 +306,7 @@ export function applyOcrCorrectionsToDocument(
     const correctedWordsById = new Map<string, string>();
 
     const words = rawWords.map((word) => {
-      const correction = matching(word.id,'word');
+      const correction = matching(word.id,'word',word.text);
 
       if (!correction) return word;
 
@@ -323,7 +326,7 @@ export function applyOcrCorrectionsToDocument(
     const correctedLinesById = new Map<string, string>();
 
     const lines = rawLines.map((line, lineIdx) => {
-      const explicitLineCorrection = matching(line.id,'line');
+      const explicitLineCorrection = matching(line.id,'line',line.text);
       if (explicitLineCorrection) {
         explicitLineCorrections.set(line.id, explicitLineCorrection);
         correctedLineOriginals.set(line.id, line.text);
@@ -379,7 +382,7 @@ export function applyOcrCorrectionsToDocument(
     const updatedLineById = new Map(lines.map((line) => [line.id, line]));
 
     const blocks = rawBlocks.map((block) => {
-      const correction = matching(block.id,'block');
+      const correction = matching(block.id,'block',block.text??'');
 
       if (block.type === 'table') {
         return {
@@ -388,7 +391,7 @@ export function applyOcrCorrectionsToDocument(
           rows: (block.rows ?? []).map((row) => ({
             ...row,
             cells: (row.cells ?? []).map((cell) => {
-              const cellCorrection = matching(cell.id,'tableCell');
+              const cellCorrection = matching(cell.id,'tableCell',cell.text);
 
               if (!cellCorrection) return cell;
 
@@ -407,6 +410,7 @@ export function applyOcrCorrectionsToDocument(
         return {
           ...block,
           text: correction.correctedText,
+          ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(block.text??'',block.nativeTextRuns,correction.correctedText)}:{}),
         };
       }
 
@@ -458,6 +462,7 @@ export function applyOcrCorrectionsToDocument(
       return {
         ...block,
         text: nextBlockText,
+        ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(block.text??'',block.nativeTextRuns,nextBlockText)}:{}),
       };
     });
 
@@ -480,6 +485,7 @@ export function applyOcrCorrectionsToDocument(
       diagnostics: [
         ...(page.diagnostics ?? []),
         ...appliedDiagnostics,
+        ...stale,
       ],
     };
   });

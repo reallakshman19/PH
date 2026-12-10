@@ -1,4 +1,5 @@
 import { describe,expect,it } from 'vitest';
+import { mkdir,writeFile } from 'node:fs/promises';
 import { PDFDocument,StandardFonts } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
@@ -54,6 +55,8 @@ describe('generated native engineering PDF corpus: 12 documents, 24 source pages
    const prose=direct(body,'p').map(text).join(' ');
    for(let p=0;p<2;p++)expect(prose.split('SOURCE CONTROL '+n+' PAGE '+p)).toHaveLength(2);
    expect(JSON.stringify(pages)).toBe(before);
+   const folder='test-results/docx-mega/native-'+(n+1);await mkdir(folder,{recursive:true});
+   await Promise.all([writeFile(folder+'/source.pdf',input),writeFile(folder+'/editable.docx',out.bytes),writeFile(folder+'/expected.json',JSON.stringify(expected)),...expected.map((rows,index)=>writeFile(folder+'/table-'+(index+1)+'.csv',formatTableCsv(rows)))]);
   }finally{await doc.destroy();}
  },30000);
 });

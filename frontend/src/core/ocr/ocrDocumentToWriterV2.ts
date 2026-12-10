@@ -1,3 +1,5 @@
+import { throwIfAborted } from '../cancellation/operationCancellation';
+import { sourceTextEditorState } from './nativeOcrTextRuns';
 import { indexOcrSourcePages } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
@@ -59,6 +61,21 @@ export function convertOcrDocumentToWriterElements(
   result: OcrDocumentResult,
   options: OcrWriterConversionOptions = {},
 ): OcrDocumentToWriterConversionResult {
+  const steps=projectOcrDocument(result,options);
+  let step=steps.next();while(!step.done)step=steps.next();return step.value;
+}
+export async function convertOcrDocumentToWriterElementsAsync(result:OcrDocumentResult,options:OcrWriterConversionOptions={},signal?:AbortSignal){
+  throwIfAborted(signal,'prepare OCR reconstruction');
+  const steps=projectOcrDocument(result,options);
+  let step=steps.next();
+  while(!step.done){
+    if(signal)await new Promise<void>(resolve=>setTimeout(resolve,0));
+    throwIfAborted(signal,'reconstruct OCR pages');
+    step=steps.next();
+  }
+  return step.value;
+}
+function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversionOptions):Generator<void,OcrDocumentToWriterConversionResult,void>{
   assertOcrOutput(result);
   if (!result || !result.pages || result.pages.length === 0) {
     return {
@@ -85,7 +102,10 @@ export function convertOcrDocumentToWriterElements(
   const sourceEquations=new Map<string,string>();
   const {byIndex,duplicates,alternatives}=indexOcrSourcePages(result.pages);
   if(duplicates.length)warnings.push('Duplicate physical OCR page records detected: '+[...new Set(duplicates)].map(i=>i+1).join(', ')+'. Equivalent records coalesced; conflicting records require source review.');
+  let firstPage=true;
   for(const [pageIndex,rawPage] of byIndex){
+    if(!firstPage)yield;
+    firstPage=false;
     const page = sortPageBlocksInReadingOrder(rawPage);
     const blocks = page.blocks ?? [];
 
@@ -159,6 +179,7 @@ export function convertOcrDocumentToWriterElements(
           if(block.latexVerified===true && isLinearSourceEquation(plainText))sourceEquations.set(baseId,plainText);
           else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
         }
+        const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading');
         elements.push({
           id: baseId,
           docxOrder:bIdx,
@@ -173,7 +194,7 @@ export function convertOcrDocumentToWriterElements(
             height: Math.max(10, rect.height ?? 20),
           },
           plainText,
-          ...(block.type==='heading'?{editorStateJson:headingEditorState(plainText,block.headingLevel??2,block.nativeFontSizePt)}:{}),
+          ...(editorStateJson?{editorStateJson}:{}),
           review: {
             status: 'open',
             priority: 'medium',
@@ -210,17 +231,6 @@ export function convertOcrDocumentToWriterElements(
   };
 }
 
-
-/** Ordinary Lexical heading node, shared with Writer's existing renderer. */
-function headingEditorState(text:string,level:number,measuredSize?:number){
- // Explicit source measurement takes precedence over authored heading presets.
- const style=typeof measuredSize==='number'&&Number.isFinite(measuredSize)&&measuredSize>=1&&measuredSize<=144?'font-size:'+measuredSize+'pt':'';
- return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[
-  {type:'heading',version:1,tag:'h'+level,format:'',indent:0,direction:null,children:[
-   {type:'text',version:1,text,format:0,detail:0,mode:'normal',style}
-  ]}
- ]}});
-}
 
 /** A verified Unicode linear expression can enter Word as an editable math run.
  * Do not claim a structural LaTeX conversion for unknown syntax. */

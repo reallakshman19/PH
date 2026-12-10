@@ -185,6 +185,7 @@ export function exportOcrToJson(
           type: b.type,
           ...(b.headingLevel?{headingLevel:b.headingLevel}:{}),
           ...(b.nativeFontSizePt?{nativeFontSizePt:b.nativeFontSizePt}:{}),
+          ...(b.nativeTextRuns?.length&&b.nativeTextRuns.map(r=>r.text).join('')===b.text?{nativeTextRuns:b.nativeTextRuns}:{}),
           ...(b.wordIds?{wordIds:b.wordIds}:{}),
           text: b.text ?? '',
           confidence: b.confidence ?? 1.0,

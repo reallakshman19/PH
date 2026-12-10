@@ -1,0 +1,41 @@
+import type { NativeOcrTextRun,OcrBaseBlock } from './types';
+/** Source text is authoritative; only valid measured font sizes are serialized. */
+export function compactNativeTextRuns(runs:readonly NativeOcrTextRun[]):NativeOcrTextRun[]{
+ const out:NativeOcrTextRun[]=[];
+ for(const run of runs){
+  if(!run.text)continue;
+  const size=run.fontSizePt;
+  const fontSizePt=typeof size==='number'&&Number.isFinite(size)&&size>=1&&size<=144?size:undefined;
+  const last=out.at(-1);
+  if(last&&last.fontSizePt===fontSizePt)last.text+=run.text;
+  else out.push({text:run.text,...(fontSizePt!==undefined?{fontSizePt}:{})});
+ }
+ return out;
+}
+/** Preserve unaffected prefix/suffix runs for text corrections. New text
+ * inherits adjacent measured size, not a guessed source font or geometry. */
+export function editNativeTextRuns(original:string,runs:readonly NativeOcrTextRun[]|undefined,text:string):NativeOcrTextRun[]|undefined{
+ if(!runs?.length||runs.map(r=>r.text).join('')!==original)return undefined;
+ let start=0,end=0;
+ while(start<original.length&&start<text.length&&original[start]===text[start])start++;
+ while(end<original.length-start&&end<text.length-start&&original[original.length-1-end]===text[text.length-1-end])end++;
+ function slice(a:number,b:number){
+  let offset=0;const result:NativeOcrTextRun[]=[];
+  for(const run of runs!){
+   const from=Math.max(0,a-offset),to=Math.min(run.text.length,b-offset);
+   if(to>from)result.push({...run,text:run.text.slice(from,to)});
+   offset+=run.text.length;
+  }
+  return result;
+ }
+ const adjacent=slice(Math.max(0,start-1),start)[0]??slice(start,start+1)[0];
+ return compactNativeTextRuns([...slice(0,start),{text:text.slice(start,text.length-end),fontSizePt:adjacent?.fontSizePt},...slice(original.length-end,original.length)]);
+}
+export function sourceTextEditorState(block:OcrBaseBlock,plainText:string,heading:boolean):string|undefined{
+ const valid=block.nativeTextRuns?.length&&block.nativeTextRuns.map(r=>r.text).join('')===plainText;
+ if(!heading&&!valid)return undefined;
+ const runs=compactNativeTextRuns(valid?block.nativeTextRuns!:[{text:plainText,fontSizePt:block.nativeFontSizePt}]);
+ const node={type:heading?'heading':'paragraph',version:1,...(heading?{tag:'h'+(block.headingLevel??2)}:{}),
+  format:'',indent:0,direction:null,children:runs.map(r=>({type:'text',version:1,text:r.text,format:0,detail:0,mode:'normal',style:r.fontSizePt===undefined?'':'font-size:'+r.fontSizePt+'pt'}))};
+ return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[node]}});
+}

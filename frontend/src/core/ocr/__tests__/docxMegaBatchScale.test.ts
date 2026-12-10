@@ -12,17 +12,26 @@ async function inspect(source:OcrDocumentResult){
  expect(xml.match(/<w:br\s+w:type="page"\s*\/>/g)?.length??0).toBe(source.pages.length-1);
  const actual=Array.from(xml.matchAll(new RegExp(source.documentFingerprint+'-\\d{4}','g')),m=>m[0]);
  expect(actual).toEqual(source.pages.map(p=>p.blocks[0].text));
- console.info('DOCX_SCALE',source.documentFingerprint,source.pages.length,Math.round(performance.now()-started),out.bytes.length);
+ process.stdout.write('DOCX_SCALE '+JSON.stringify({tag:source.documentFingerprint,pages:source.pages.length,elapsedMs:Math.round(performance.now()-started),docxBytes:out.bytes.length})+'\n');
  return actual;
 }
 describe('industrial Word publication scale (structured source, not OCR recognition timing)',()=>{
  for(const count of [10,158,500])it('cold/warm publication '+count+' pages',async()=>{
   const source=doc(count,'SCALE'+count),before=JSON.stringify(source);
-  const a=await inspect(source),b=await inspect(source);expect(b).toEqual(a);expect(JSON.stringify(source)).toBe(before);
- },60000);
+  for(let repeat=0;repeat<3;repeat++){
+   const a=await inspect(source),b=await inspect(source);expect(b).toEqual(a);expect(JSON.stringify(source)).toBe(before);
+  }
+ },120000);
  it('two concurrent conversions never mix their source text',async()=>{
   const [a,b]=await Promise.all([inspect(doc(10,'ALPHA')),inspect(doc(10,'BRAVO'))]);
   expect(a.every(s=>s.startsWith('ALPHA'))).toBe(true);expect(b.every(s=>s.startsWith('BRAVO'))).toBe(true);
+ });
+ it('cancels during cooperative OCR projection and recovers independently',async()=>{
+  const signal=new AbortController();const source=doc(158,'MIDSTOP');
+  const pending=exportOcrDocumentDocx(source,undefined,{signal:signal.signal});
+  const timer=setTimeout(()=>signal.abort(),0);
+  try{await expect(pending).rejects.toMatchObject({code:'OPERATION_CANCELLED'});}finally{clearTimeout(timer);}
+  await inspect(doc(10,'MIDRECOVER'));
  });
  it('cancel and recover independently after a pre-aborted request',async()=>{
   const signal=new AbortController();signal.abort();

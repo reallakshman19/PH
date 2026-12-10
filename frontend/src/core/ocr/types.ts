@@ -127,6 +127,8 @@ export interface OcrLine {
   rect?: PdfRect;
 }
 
+export interface NativeOcrTextRun {text:string; fontSizePt?:number}
+
 export interface OcrBaseBlock {
   id: string;
   pageId?: PageId;
@@ -145,6 +147,8 @@ export interface OcrBaseBlock {
   verificationStatus?: 'unverified' | 'draft' | 'confirmed';
   /** Measured native typography; semantic classification remains editable. */
   nativeFontSizePt?:number;
+  /** Native measured inline text segments. Concatenation must equal block.text. */
+  nativeTextRuns?: NativeOcrTextRun[];
   headingLevel?:1|2|3|4|5|6;
   source?: string;
 }

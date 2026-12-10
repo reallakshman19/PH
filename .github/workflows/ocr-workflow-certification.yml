@@ -28,5 +28,11 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm run certify:writer-v2-ocr:static
-      - run: pnpm exec vitest run src/components/ocr/__tests__/OcrWorkflowShell.test.tsx src/components/ocr/__tests__/OcrPanel.test.tsx src/components/ocr/__tests__/OcrPanelWriterConnected.test.tsx src/components/ocr/__tests__/OcrRunControls.test.tsx src/components/ocr/__tests__/OcrPageScopeControl.test.tsx src/components/ocr/__tests__/useOcrRunWorkflow.test.tsx src/components/ocr/__tests__/OcrReviewWorkspace.test.tsx src/components/ocr/search/__tests__/OcrSearchBox.test.tsx src/components/ocr/__tests__/OcrSearchablePdfExportPanel.test.tsx src/components/callout/__tests__/CalloutOverlayOcrRegion.test.tsx src/core/ocr/__tests__/ocrStore.test.ts src/core/ocr/__tests__/docxIrTableTransfer.test.ts src/core/ocr/__tests__/docxIrSourceSemantics.test.ts src/core/ocr/__tests__/docxIrIntegratedPublication.test.ts src/core/ocr/__tests__/docxMegaBatchFoundation.test.ts src/core/ocr/__tests__/docxMegaBatchScale.test.ts src/core/document-source/docxMegaBatchNativeCorpus.test.ts --pool=forks --maxWorkers=1
+      - run: pnpm exec vitest run src/components/ocr/__tests__/OcrWorkflowShell.test.tsx src/components/ocr/__tests__/OcrPanel.test.tsx src/components/ocr/__tests__/OcrPanelWriterConnected.test.tsx src/components/ocr/__tests__/OcrRunControls.test.tsx src/components/ocr/__tests__/OcrPageScopeControl.test.tsx src/components/ocr/__tests__/useOcrRunWorkflow.test.tsx src/components/ocr/__tests__/OcrReviewWorkspace.test.tsx src/components/ocr/search/__tests__/OcrSearchBox.test.tsx src/components/ocr/__tests__/OcrSearchablePdfExportPanel.test.tsx src/components/callout/__tests__/CalloutOverlayOcrRegion.test.tsx src/core/ocr/__tests__/ocrStore.test.ts src/core/ocr/__tests__/docxIrTableTransfer.test.ts src/core/ocr/__tests__/docxIrSourceSemantics.test.ts src/core/ocr/__tests__/docxIrIntegratedPublication.test.ts src/core/ocr/__tests__/docxMegaBatchFoundation.test.ts src/core/ocr/__tests__/docxMegaBatchScale.test.ts src/core/document-source/docxMegaBatchNativeCorpus.test.ts src/core/ocr/__tests__/docxNativeInlineTypography.test.ts --pool=forks --maxWorkers=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docx-mega-native-corpus
+          path: frontend/test-results/docx-mega/
+          if-no-files-found: ignore
       - run: pnpm run build

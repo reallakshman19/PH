@@ -26,11 +26,12 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  signal.throwIfAborted();
  const owned=new Map<string,string>();
  for(const table of tables)for(const id of table.wordIds??[])owned.set(id,table.id);
- const tableWords:OcrWord[]=nativeTableRuns(content.items,pageIndex).filter(w=>owned.has(w.id)).map(w=>({
+ const sourceRuns=nativeTableRuns(content.items,pageIndex);
+ const tableWords:OcrWord[]=sourceRuns.filter(w=>owned.has(w.id)).map(w=>({
   id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf',blockId:owned.get(w.id),
  }));
  const items=content.items.flatMap((item,index)=>'str' in item&&!owned.has('native-run-'+pageIndex+'-'+index)?[item]:[]);
- const measured=nativeTableRuns(content.items,pageIndex).filter(w=>!owned.has(w.id));
+ const measured=sourceRuns.filter(w=>!owned.has(w.id));
  // Unsupported nonempty source text remains on the established extraction
  // path, rather than silently disappearing from the new structure.
  const complete=measured.length===items.filter(item=>item.str.trim()).length;

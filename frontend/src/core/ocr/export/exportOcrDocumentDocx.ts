@@ -2,7 +2,7 @@ import { throwIfAborted } from '../../cancellation/operationCancellation';
 import { indexOcrSourcePages, sourcePageAlternativeText } from '../ocrPageSourceIndex';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import type { OcrDocumentResult } from '../types';
-import { convertOcrDocumentToWriterElements } from '../ocrDocumentToWriterV2';
+import { convertOcrDocumentToWriterElementsAsync } from '../ocrDocumentToWriterV2';
 import { buildPhysicalExportEntries,formatCoverageMarker } from './ocrMarkdownProjection';
 import { exportWriterDocx } from '../../writer-v2/export/writerDocxExporter';
 import { collectOcrDocxSourceImages,type OcrDocxSourceOptions } from './ocrDocxSourceImages';
@@ -19,7 +19,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  throwIfAborted(options.signal,'project Word source');
  const entries=buildPhysicalExportEntries(canonical);
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
- const conversion=convertOcrDocumentToWriterElements(source.result);
+ const conversion=await convertOcrDocumentToWriterElementsAsync(source.result,{},options.signal);
  const elements=[...conversion.elements,...source.images].flatMap(element=>{
   const pageIndex=ordinal.get(element.pageIndex);
   return pageIndex===undefined?[]:[{...element,pageIndex}];
