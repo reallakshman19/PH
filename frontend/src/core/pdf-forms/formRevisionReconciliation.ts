@@ -46,7 +46,10 @@ export function reconcileFormRevision(fields: readonly AcroFormFieldDescriptor[]
         || !samePhysicalField(prior, field)) continue;
       const current = previous.values[name], receipt = previous.initialValues[name];
       if (current === undefined || receipt === undefined) continue;
-      if (!formValuesEqual(field.value, previous.sourceValues[name]) && !formValuesEqual(field.value, current)) continue;
+      // A native revision may materialize the last verified disk receipt,
+      // while a newer unsaved user draft must remain independent of it.
+      if (!formValuesEqual(field.value, previous.sourceValues[name])
+        && !formValuesEqual(field.value, current) && !formValuesEqual(field.value, receipt)) continue;
       values[name] = clone(current);
       initialValues[name] = clone(receipt);
       carried.add(name);
