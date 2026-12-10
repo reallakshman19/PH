@@ -46,7 +46,7 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
   tables=getCachedNativeEvidence<OcrTableBlock[]>(page,key)??await nativeEvidenceExecution.read(page,key,'interactive',async work=>{
    work.throwIfAborted();
    const run=(request:NativeTableStructureRequest)=>runNativeEvidenceWorker(()=>new Worker(new URL('./nativeTableStructure.worker.ts',import.meta.url),{type:'module'}),request,work,()=>inspectNativeTableStructure(request));
-   const request={scene,transform,words,pageIndex:page.pageNumber-1};
+   const request={scene,transform,words,pageIndex:page.pageNumber-1,imageBounds};
    let structure=await run(request);
    if(structure.unresolved.length&&document){
     try{const sourceBytes=await raceWithAbort(document.getData(),work,'read original bytes for ambiguous native glyph placement');structure=await run({...request,sourceBytes});}

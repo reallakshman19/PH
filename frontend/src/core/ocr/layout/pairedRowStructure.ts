@@ -11,7 +11,7 @@ interface Input {
  minGutterWidth?: number;
 }
 type Item = {word:OcrWord; box:PdfRect};
-type Pair = {left:Item[];right:Item[];l:PdfRect;r:PdfRect;y:number;height:number};
+type Pair = {left:Item[];right:Item[];l:PdfRect;r:PdfRect;y:number;height:number;delimiter?:Item};
 const right=(b:PdfRect)=>b.x+b.width;
 const bottom=(b:PdfRect)=>b.y+b.height;
 const center=(b:PdfRect)=>b.x+b.width/2;
@@ -73,14 +73,18 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
   // Do not supersede the established caption-led numeric matrix recognizer.
   const numeric=(s:string)=>/^[+−-]?\d+(?:[.,]\d+)?(?:\s*[%°])?$/u.test(s.trim());
   if(group.filter(p=>numeric(text(p.right))).length*2>=group.length)continue;
+  const delimiterRows=group.filter(p=>p.delimiter);
+  // A separator lane is physical evidence only when consistently aligned.
+  if(delimiterRows.length&&(delimiterRows.length!==group.length||!aligned(delimiterRows.map(p=>p.delimiter!.box),.5)))continue;
   const keys=group.map(p=>text(p.left).toLocaleLowerCase());
   if(new Set(keys).size!==keys.length)continue;
   // At least two thirds of the rows must exhibit asymmetry or an explicit
   // key marker; symmetric short text columns alone are insufficient.
-  if(group.filter(p=>text(p.right).length>=1.6*text(p.left).length||/[:=]$/.test(text(p.left))).length*3<group.length*2)continue;
-  const words=group.flatMap(p=>[...p.left,...p.right]).map(i=>i.word);
+  if(group.filter(p=>text(p.right).length>=1.6*text(p.left).length||!!p.delimiter||/[:=]$/.test(text(p.left))).length*3<group.length*2)continue;
+  const words=group.flatMap(p=>[...p.left,...(p.delimiter?[p.delimiter]:[]),...p.right]).map(i=>i.word);
   if(new Set(words.map(w=>w.id)).size!==words.length)continue;
-  const edge=(lEnd+rStart)/2,outer=union(group.flatMap(p=>[p.l,p.r]));
+  const delimiterEnd=delimiterRows.length?Math.max(...delimiterRows.map(p=>right(p.delimiter!.box))):lEnd;
+  const edge=(Math.max(lEnd,delimiterEnd)+rStart)/2,outer=union(group.flatMap(p=>[p.l,p.r]));
   const id='paired-rows-'+input.pageIndex+'-'+words[0].id;
   const native=words.every(w=>w.source==='native-pdf');
   const rows=group.map((p,i)=>{
@@ -88,7 +92,7 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
    const top=i===0?outer.y:(bottom(group[i-1].l)>bottom(group[i-1].r)?bottom(group[i-1].l):bottom(group[i-1].r));
    const here=Math.min(p.l.y,p.r.y),start=i===0?outer.y:(top+here)/2;
    const end=i===group.length-1?bottom(outer):(Math.max(bottom(p.l),bottom(p.r))+Math.min(group[i+1].l.y,group[i+1].r.y))/2;
-   return {id:id+':r'+i,cells:[p.left,p.right].map((cell,j)=>{
+   return {id:id+':r'+i,cells:[[...p.left,...(p.delimiter?[p.delimiter]:[])],p.right].map((cell,j)=>{
     const x=j===0?outer.x:edge,x2=j===0?edge:right(outer);
     return {id:id+':r'+i+':c'+j,text:text(cell),confidence:Math.min(...cell.map(i=>i.word.confidence)),
      bbox:restore({x,y:start,width:x2-x,height:end-start}),rowSpan:1,colSpan:1,
@@ -108,14 +112,18 @@ function asPair(row:Item[],minGutter?:number):Pair|undefined{
  if(row.length<2)return;
  const sorted=row.slice().sort((a,b)=>a.box.x-b.box.x||a.word.id.localeCompare(b.word.id));
  const h=median(sorted.map(i=>i.box.height));
- const gaps=sorted.slice(1).map((i,j)=>({index:j+1,gap:i.box.x-right(sorted[j].box)})).sort((a,b)=>b.gap-a.gap);
+ const markers=sorted.filter((i,index)=>index>0&&index<sorted.length-1&&/^[:=]$/.test(i.word.text.trim()));
+ const delimiter=markers.length===1?markers[0]:undefined;
+ const candidates=delimiter?sorted.filter(i=>i!==delimiter):sorted;
+ const gaps=candidates.slice(1).map((i,j)=>({index:j+1,gap:i.box.x-right(candidates[j].box)})).sort((a,b)=>b.gap-a.gap);
  const cut=gaps[0];
  if(!cut||cut.gap<Math.max(minGutter??0,1.5*h)||(gaps[1]?.gap??0)>=Math.max(minGutter??0,1.5*h))return;
- const left=sorted.slice(0,cut.index),rightItems=sorted.slice(cut.index),key=text(left),value=text(rightItems);
+ const left=candidates.slice(0,cut.index),rightItems=candidates.slice(cut.index),key=text(left),value=text(rightItems);
+ if(delimiter&&(delimiter.box.x<right(left.at(-1)!.box)||right(delimiter.box)>rightItems[0].box.x))return;
  // Compact identifiers, labels and field keys; normal sentences do not
  // become keys merely because a separate text column begins at the same Y.
  if(key.length>24||key.split(/\s+/).length>3||!/\p{L}/u.test(key)||/[.!?]$/.test(key)||!value||value.length>160)return;
  const l=union(left.map(i=>i.box)),r=union(rightItems.map(i=>i.box));
  if(Math.abs(mid(l)-mid(r))>.5*h||l.width>Math.max(4*h,r.width*1.25))return;
- return {left,right:rightItems,l,r,y:(mid(l)+mid(r))/2,height:h};
+ return {left,right:rightItems,l,r,y:(mid(l)+mid(r))/2,height:h,delimiter};
 }

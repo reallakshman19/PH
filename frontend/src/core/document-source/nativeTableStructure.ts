@@ -9,7 +9,7 @@ export type NativeTableStructureRequest=Omit<NativeTableStructureInput,'words'> 
 /** Existing topology kernel supplies physical owners; an internal axis inside
  * a merged header is not a cell boundary. Use only measured run overlap. */
 export async function inspectNativeTableStructure(input:NativeTableStructureRequest){
- const {scene,transform}=input,{components,tolerance}=nativeTableComponents(scene);
+ const {scene,transform}=input,{components,tolerance}=nativeTableComponents(scene,input.imageBounds);
  const crossing=new Set<string>();
  const words=input.words.map(word=>({word,box:projectRectWithAffineTransform(word.bbox,transform)}));
  const locate=(a:number[],v:number)=>a.findIndex((x,i)=>i<a.length-1&&v>=x&&v<a[i+1]);

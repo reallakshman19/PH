@@ -1,4 +1,4 @@
-import { applySourceBlockLayout } from './docx/sourceBlockLayout';
+import { applySourceBlockLayout,type SourceBlockRect } from './docx/sourceBlockLayout';
 import { throwIfAborted } from '../../cancellation/operationCancellation';
 import type { WriterPageSetupV2 } from '../types';
 import type {
@@ -24,7 +24,7 @@ export interface WriterDocxExporterInput {
   /** Explicit physical page scope for a reconstructed source document. */
   sourcePageCount?:number;
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
-  sourceRects?:ReadonlyMap<string,import('../types').PdfRect>;
+  sourceRects?:ReadonlyMap<string,SourceBlockRect>;
   sourceEquations?: ReadonlyMap<string,string>;
   sourceRepeatHeaders?:ReadonlySet<string>;
   sourceTableContinuations?:readonly SourceTableContinuation[];

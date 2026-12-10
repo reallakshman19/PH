@@ -1,9 +1,10 @@
 import type {PortableExportBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
+export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number}
 /** Keep native Word flow editable. Apply measured horizontal indentation and
  * table width; vertical gaps are only between consecutive nonoverlapping
  * measured blocks, never invented absolute positioning. */
-export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,PdfRect>,setups:readonly (WriterPageSetupV2|undefined)[]):PortableExportBlock[]{
+export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,SourceBlockRect>,setups:readonly (WriterPageSetupV2|undefined)[]):PortableExportBlock[]{
  let previous:{page:number;bottom:number}|undefined;
  const seen=new Set<string>();
  return blocks.map(block=>{
@@ -16,11 +17,17 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom):Math.max(0,r.y-s.marginTop);
   previous={page:block.pageIndex,bottom:r.y+r.height};
   if(block.type==='paragraph'||block.type==='heading'){
-   const width=Math.max(1,Math.min(usable-left,r.width+Math.min(8,r.height*.25)));
-   return {...block,typography:{firstLine:undefined,line:undefined,linePoints:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:Math.max(0,usable-left-width),before:gap,after:0}};
+   const width=Math.max(1,Math.min(usable-left,r.laneRight===undefined?usable-left:Math.max(r.width,r.laneRight-r.x)));
+   const linePoints=r.linePitch??block.typography?.linePoints;
+   return {...block,typography:{firstLine:undefined,line:undefined,linePoints:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:Math.max(0,usable-left-width),before:gap,after:0,linePoints}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
-  if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left};
+  if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
+   const paragraphs=cell.children.filter(c=>c.type==='paragraph');
+   const height=paragraphs.reduce((total,p)=>total+Math.max(1,...p.children.map(c=>c.style.fontSize??cell.style?.fontSize??11))*Math.max(1,p.children.map(c=>c.text).join('').split('\n').length),0);
+   const padding=Number.isFinite(row.minHeight)&&!cell.rowSpan?Math.min(cell.style?.padding??6,Math.max(0,(row.minHeight!-height)/2)):cell.style?.padding;
+   return {...cell,style:{...cell.style,padding},children:cell.children};
+  })}))};
   return block;
  });
 }

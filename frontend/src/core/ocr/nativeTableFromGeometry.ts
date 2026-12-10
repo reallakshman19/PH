@@ -8,7 +8,8 @@ import { partitionRuledComponents,type RuledComponent } from '../../../packages/
 import { composeMeasuredCell,type MeasuredCellRun } from '../../../packages/table-pro/src/nativeCellContent.js';
 import type { NativeTableRun } from '../document-source/nativeTableRuns';
 import { occupancy } from '../../../packages/table-pro/src/core.js';
-import { hasStraightRuleEvidence, isBoundedStraightRuleGrid } from './tables/ocrStraightRuleGeometry';
+import { imageFreeRuledBands } from './tables/imageFreeRuledBands';
+import { ruleCoverage, hasStraightRuleEvidence, isBoundedStraightRuleGrid } from './tables/ocrStraightRuleGeometry';
 import type { OcrAffineTransform,OcrTableBlock,OcrWord,PdfRect } from './types';
 
 /** Adapt existing PDF vector extraction and existing Table Pro reconstruction.
@@ -36,15 +37,16 @@ export function nativeTableFromScene(input:{scene:SourceScene;transform:OcrAffin
 
 /** Discover disconnected physical grids independently. Selection limits
  * returned entities, not the identity or topology of a complete table. */
-export interface NativeTableStructureInput {scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number;selection?:PdfRect;components?:RuledComponent[];preserveDraft?:boolean}
-export function nativeTableComponents(scene:SourceScene){
+export interface NativeTableStructureInput {scene:SourceScene;transform:OcrAffineTransform;words:readonly OcrWord[];pageIndex:number;selection?:PdfRect;components?:RuledComponent[];preserveDraft?:boolean;imageBounds?:readonly PdfRect[]}
+export function nativeTableComponents(scene:SourceScene,imageBounds:readonly PdfRect[]=[]){
  const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
- return {tolerance,components:partitionRuledComponents(nativeRulingSegments(scene.paths,scene.region),tolerance)};
+ const components=partitionRuledComponents(nativeRulingSegments(scene.paths,scene.region),tolerance);
+ return {tolerance,components:imageFreeRuledBands(components,imageBounds,tolerance)};
 }
 export function nativeTablesFromScene(input:NativeTableStructureInput):OcrTableBlock[]{
  const {scene,transform,words,pageIndex}=input;
  const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
- const components=input.components??nativeTableComponents(scene).components;
+ const components=input.components??nativeTableComponents(scene,input.imageBounds).components;
  const within=(outer:PdfRect,inner:PdfRect)=>inner.x>=outer.x-tolerance&&inner.y>=outer.y-tolerance
   &&inner.x+inner.width<=outer.x+outer.width+tolerance&&inner.y+inner.height<=outer.y+outer.height+tolerance;
  const projected=words.map(word=>({word,box:projectRectWithAffineTransform(word.bbox,transform)}));
@@ -87,7 +89,7 @@ export function ruledTableFromGeometry(input:{
     ||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
   // Choose the native reading first only for a coherent, unambiguous grid.
   // Otherwise the existing OCR/review path remains available, not disabled.
-  if(input.preferNative&&(!tolerance||(!input.preserveDraft&&result.warnings.length)||!hasStraightRuleEvidence(lines,x,y,region,tolerance)))return;
+  if(input.preferNative&&(!tolerance||(!input.preserveDraft&&result.warnings.length)||(!hasStraightRuleEvidence(lines,x,y,region,tolerance)&&!hasNativeCellRuleEvidence(lines,x,y,[...bounds.values()],tolerance))))return;
   const confidenceByCell=new Map<string,number>();
   const sourceRunsByCell=new Map<string,string[]>();
   const measuredByCell=new Map<string,MeasuredCellRun[]>();
@@ -118,4 +120,16 @@ export function ruledTableFromGeometry(input:{
   return {id:stableId,type:'table',pageIndex:input.pageIndex,rect:{x:x[0],y:y[0],width:x.at(-1)!-x[0],height:y.at(-1)!-y[0]},bbox:{x:x[0],y:y[0],width:x.at(-1)!-x[0],height:y.at(-1)!-y[0]},rows,
     wordIds:[...new Set(input.words.map(w=>(w as Partial<NativeTableRun>).parentRunId??w.id))],source:input.source,
     ...(result.warnings.length?{readingWarnings:result.warnings}:{}),verificationStatus:raster||result.warnings.length?'draft':undefined};
+}
+
+/** Multi-section forms have short internal rules (e.g. a revision or serial
+ * number lane) that should not be judged by total form height. Validate the
+ * actual perimeter of each reconstructed master cell instead. */
+function hasNativeCellRuleEvidence(lines:readonly SourceLine[],x:number[],y:number[],cells:readonly {r0:number;r1:number;c0:number;c1:number}[],tolerance:number){
+ if(!cells.length||x.length<3||y.length<3)return false;
+ const covered=(horizontal:boolean,at:number,start:number,end:number)=>ruleCoverage(lines,horizontal,at,start,end,tolerance)>=.75;
+ return cells.every(c=>{
+  const l=x[c.c0],r=x[c.c1+1],t=y[c.r0],b=y[c.r1+1];
+  return [l,r,t,b].every(Number.isFinite)&&r>l&&b>t&&covered(true,t,l,r)&&covered(true,b,l,r)&&covered(false,l,t,b)&&covered(false,r,t,b);
+ });
 }

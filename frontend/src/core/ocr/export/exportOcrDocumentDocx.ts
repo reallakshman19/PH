@@ -1,6 +1,7 @@
 import { throwIfAborted } from '../../cancellation/operationCancellation';
 import { indexOcrSourcePages, sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
 import { inferRunningFurniture } from '../layout/runningFurniture';
+import { measureSourceBlockGeometry } from '../layout/sourceBlockGeometry';
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
@@ -73,9 +74,12 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const sourceRects=options.preserveSourcePageGeometry?new Map(elements.flatMap(element=>{
   const entry=entries[element.pageIndex],page=entry?.page;
   if(!page?.viewportTransform||element.id.startsWith('source-')&&element.type!=='imageBox')return [];
-  const measured=element.type==='imageBox'?page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]:
-   orderedLayoutPages.get(entry.sourcePageIndex)?.blocks[element.docxOrder??-1]?.rect;
-  return measured?[[element.id,projectRectWithAffineTransform(measured,page.viewportTransform)] as const]:[];
+  const sourcePage=orderedLayoutPages.get(entry.sourcePageIndex);
+  const sourceBlock=sourcePage?.blocks[element.docxOrder??-1];
+  const measured=element.type==='imageBox'?page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]:sourceBlock?.rect;
+  if(!measured)return [];
+  const projected=projectRectWithAffineTransform(measured,page.viewportTransform);
+  return [[element.id,sourceBlock&&sourcePage&&element.type!=='imageBox'?measureSourceBlockGeometry(sourcePage,sourceBlock,projected):projected] as const];
  })):undefined;
  if(furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
