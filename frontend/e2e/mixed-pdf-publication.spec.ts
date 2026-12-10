@@ -86,6 +86,7 @@ test('all seven mixed PDF publication routes preserve native edits, Writer, form
   await expect(page.locator('[data-page="1"] [data-annotation-type="comment"]')).toHaveCount(1);
   await setWriter(page,'WRITER-ONE');
 
+  let expectedNativeText = 'EDITED ROW';
   async function check(route:string,bytes:Uint8Array,writer:string,flat:boolean,archival=false){
     await writeFile(info.outputPath(route+'.pdf'),bytes);
     const doc=await PDFDocument.load(bytes);
@@ -104,7 +105,8 @@ test('all seven mixed PDF publication routes preserve native edits, Writer, form
     try{
       const text=(await (await read.getPage(1)).getTextContent({disableNormalization:true})).items.map(i=>'str' in i?i.str:'').join(' ');
       const other=(await (await read.getPage(2)).getTextContent()).items.map(i=>'str' in i?i.str:'').join(' ');
-      expect(text).toContain('EDITED ROW');expect(text).not.toContain('SOURCE ROW');
+      expect(text).toContain(expectedNativeText);expect(text).not.toContain('SOURCE ROW');
+      if (expectedNativeText === 'FINAL ROW') expect(text).not.toContain('EDITED ROW');
       expect(text.split(writer)).toHaveLength(2);
       if(flat)expect(text).toContain('PUBLISHED-TAG');
       expect(other).toContain('UNCHANGED CONTROL');
@@ -120,6 +122,20 @@ test('all seven mixed PDF publication routes preserve native edits, Writer, form
   await tab(page,'File');await button(page,'Save').click();
   await expect(page.getByText('Saved Successfully',{exact:true}).last()).toBeVisible();
   await check('01-save-as',await readDisk(page),'WRITER-ONE',false);
+  // The previous journey only filled forms AFTER a native edit. Exercise
+  // a native mutation AFTER a verified disk receipt, keeping live form data.
+  await page.getByTitle('PDF text',{exact:true}).click();
+  const nextOption=select.locator('option').filter({hasText:/^EDITED ROW(?:\s|$)/});
+  await expect(nextOption).toHaveCount(1);
+  const editedId=(await nextOption.getAttribute('value'))!;
+  await select.selectOption(editedId);
+  await page.getByTestId('existing-text-replacement-input').fill('FINAL ROW');
+  await page.getByTestId('existing-text-check-btn').click();
+  await expect(page.getByText('Native replacement available',{exact:true})).toBeVisible();
+  await page.getByTestId('existing-text-apply-btn').click();
+  await expect.poll(async()=>select.locator('option').evaluateAll((nodes,id)=>nodes.some(node=>(node as HTMLOptionElement).value===id),editedId)).toBe(false);
+  await expect(form).toHaveValue('PUBLISHED-TAG');
+  expectedNativeText = 'FINAL ROW';
   await setWriter(page,'WRITER-TWO',true);
   await tab(page,'File');await button(page,'Save').click();
   await expect.poll(async()=>{
