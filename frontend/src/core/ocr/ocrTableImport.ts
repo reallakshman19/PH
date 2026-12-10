@@ -2,6 +2,7 @@ import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import type { PdfRect, WriterTableData, WriterTableCellStyle } from '../writer-v2/types';
 import type { OcrTableBlock, OcrTableCell, OcrAffineTransform } from './types';
 import { fromIndexedTable, type IndexedCell } from '../../../packages/table-pro/src/reconstruction.js';
+import { runsFor } from '../../../packages/table-pro/src/content.js';
 import { occupancy } from '../../../packages/table-pro/src/core.js';
 
 export interface OcrTableImportResult {
@@ -115,7 +116,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
         if(b.r0!==r||b.c0!==c)return {id:unique(undefined,'covered-'+r+'-'+c),text:'',mergedInto:{rowIndex:b.r0-offset,columnIndex:b.c0}};
         const source=assigned.get(owner),id=unique(source?.id,'ocr-cell-'+r+'-'+c);
         if(source)sources.set(id,source);
-        return {id,text:result.table.cells[owner].text,rowSpan:b.r1>b.r0?b.r1-b.r0+1:undefined,
+        return {id,text:result.table.cells[owner].text,...(source?.runs?{runs:runsFor(result.table.cells[owner].text,source.runs)}:{}),rowSpan:b.r1>b.r0?b.r1-b.r0+1:undefined,
           colSpan:b.c1>b.c0?b.c1-b.c0+1:undefined,
           style:source&&source.confidence<.7?{backgroundColor:'#FEF3C7'}:undefined};
       })};

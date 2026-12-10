@@ -143,6 +143,9 @@ export interface OcrBaseBlock {
   latex?: string;
   latexVerified?: boolean;
   verificationStatus?: 'unverified' | 'draft' | 'confirmed';
+  /** Measured native typography; semantic classification remains editable. */
+  nativeFontSizePt?:number;
+  headingLevel?:1|2|3|4|5|6;
   source?: string;
 }
 
@@ -153,6 +156,7 @@ export interface OcrBlock extends OcrBaseBlock {
 export interface OcrTableBlock extends OcrBaseBlock {
   type: 'table';
   rows: OcrTableRow[];
+  readingWarnings?: string[];
 }
 
 export interface OcrTableRow {
@@ -162,6 +166,10 @@ export interface OcrTableRow {
 
 export interface OcrTableCell {
   id: string;
+  /** Measured native run identities; scoped to the immutable page revision. */
+  sourceRunIds?: string[];
+  /** Source text with measured script formatting; concatenated runs equal text. */
+  runs?: import('../../../packages/table-pro/src/content.js').TextRun[];
   text: string;
   confidence: number;
   bbox: PdfRect;
@@ -182,6 +190,10 @@ export type OcrAffineTransform = readonly [
 
 export interface OcrPageResult {
   status: OcrPageStatus;
+  /** Source ownership and order already established by common page structure. */
+  structureReadingOrder?:boolean;
+  /** Verified PDF-user-space painted image footprints, not decoded asset IDs. Distinct placements are retained. */
+  sourceImageRegions?: PdfRect[];
   /** Bounding boxes are in fixed unrotated source PDF user space. */
   geometryProvenance?: 'pdf-user-space-v2';
   /** Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]` mapping PDF user space to top-origin display space. */

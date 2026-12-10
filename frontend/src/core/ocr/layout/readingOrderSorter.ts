@@ -118,7 +118,7 @@ export function sortPageBlocksInReadingOrder(
   page: OcrPageResult,
   options: ReadingOrderSortOptions = {},
 ): OcrPageResult {
-  if (!page.blocks || page.blocks.length <= 1) {
+  if (page.structureReadingOrder || !page.blocks || page.blocks.length <= 1) {
     return page;
   }
 

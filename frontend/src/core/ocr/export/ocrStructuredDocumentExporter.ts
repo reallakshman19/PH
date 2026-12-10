@@ -1,3 +1,5 @@
+import { tableRowsForCsv } from '../../writer-v2/table-pro/tableCsv';
+import { importOcrTable } from '../ocrTableImport';
 import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { OcrCorrection } from '../ocrCorrections';
 import type { OcrRegion } from '../ocrRegionModel';
@@ -179,6 +181,9 @@ export function exportOcrToJson(
           id: b.id ?? `block-${entry.sourcePageIndex}-${bIdx}`,
           readingOrderIndex: bIdx,
           type: b.type,
+          ...(b.headingLevel?{headingLevel:b.headingLevel}:{}),
+          ...(b.nativeFontSizePt?{nativeFontSizePt:b.nativeFontSizePt}:{}),
+          ...(b.wordIds?{wordIds:b.wordIds}:{}),
           text: b.text ?? '',
           confidence: b.confidence ?? 1.0,
           bbox: {
@@ -193,16 +198,24 @@ export function exportOcrToJson(
           const t = b as OcrTableBlock;
           const rows = (t.rows ?? []).map((r) =>
             (r.cells ?? []).map((c) => ({
+              id:c.id,
               text: c.text ?? '',
+              ...(c.rowSpan?{rowSpan:c.rowSpan}:{}),
+              ...(c.colSpan?{colSpan:c.colSpan}:{}),
+              ...(c.runs?{runs:c.runs}:{}),
+              ...(c.sourceRunIds?{sourceRunIds:c.sourceRunIds}:{}),
               confidence: c.confidence ?? 1.0,
               bbox: c.bbox ?? { x: 0, y: 0, width: 0, height: 0 },
             })),
           );
+          let columnCount=rows.length>0?Math.max(...rows.map(r=>r.length)):0;
+          try{if(rows.length)columnCount=importOcrTable(t,{viewportTransform:page?.viewportTransform}).data.columns.length;}catch{/* Preserve physical source rows in JSON even if logical import is unavailable. */}
           return {
             ...base,
+            ...(t.readingWarnings?.length?{readingWarnings:t.readingWarnings}:{}),
             tableData: {
               rowCount: rows.length,
-              columnCount: rows.length > 0 ? Math.max(...rows.map((r) => r.length)) : 0,
+              columnCount,
               rows,
             },
           };
@@ -271,7 +284,7 @@ export function exportOcrToPlainText(
       const blocks = page.blocks ?? [];
       for (const block of blocks) {
         if (block.type === 'table') {
-          const textTable = formatTableBlockToPlainText(block as OcrTableBlock, alignColumns);
+          const textTable = formatTableBlockToPlainText(block as OcrTableBlock, alignColumns,page.viewportTransform);
           if (textTable) {
             parts.push(textTable);
           }
@@ -299,12 +312,12 @@ export function exportOcrToPlainText(
 /**
  * Formats a table block into aligned plain text with space gutters.
  */
-function formatTableBlockToPlainText(table: OcrTableBlock, align: boolean): string {
+function formatTableBlockToPlainText(table: OcrTableBlock, align: boolean,transform?:import('../types').OcrAffineTransform): string {
   if (!table.rows || table.rows.length === 0) return '';
 
-  const matrix = table.rows.map((row) =>
-    (row.cells ?? []).map((c) => (c.text ?? '').trim()),
-  );
+  let matrix:string[][];
+  try{matrix=tableRowsForCsv(importOcrTable(table,{viewportTransform:transform}).data).map(row=>row.map(cell=>cell??''));}
+  catch{matrix=table.rows.map(row=>(row.cells??[]).map(c=>c.text??''));}
 
   const colCount = Math.max(...matrix.map((r) => r.length));
   if (colCount === 0) return '';

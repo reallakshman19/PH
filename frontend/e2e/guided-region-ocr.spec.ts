@@ -1,7 +1,7 @@
 import { openEnggTools, openCanvasWorkspace } from './fixtures/enggTools';
 import { expect,test,type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { concatTransformationMatrix,degrees,PDFDocument,popGraphicsState,pushGraphicsState,StandardFonts } from 'pdf-lib';
+import { concatTransformationMatrix,degrees,PDFDocument,popGraphicsState,pushGraphicsState,StandardFonts,rgb } from 'pdf-lib';
 import JSZip from 'jszip';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
 
@@ -105,6 +105,22 @@ test('low-contrast scan uses the local OCR engine and links a number to the orig
   const token=review.getByRole('button',{name:/^18\.5 \(/});
   await token.click();
   await expect(review.locator('svg rect')).toHaveCount(1);
+});
+
+test('digital filled-rule table uses the native reading in the existing review',async({page})=>{
+  const doc=await PDFDocument.create(),s=doc.addPage([500,400]);
+  const font=await doc.embedFont(StandardFonts.Helvetica);
+  // A real digital PDF table, not a rendered screenshot or mocked OCR output.
+  for(const x of [60,210,360])s.drawRectangle({x:x-.2,y:140,width:.4,height:180,color:rgb(0,0,0),borderWidth:0});
+  for(const y of [140,200,260,320])s.drawRectangle({x:60,y:y-.2,width:300,height:.4,color:rgb(0,0,0),borderWidth:0});
+  for(const [r,row] of [['Case','Value'],['A','-1722'],['B','001']].entries())
+    for(const [c,value] of row.entries())s.drawText(value,{x:76+150*c,y:292-60*r,size:14,font});
+  const {review}=await start(page,Buffer.from(await doc.save()),'ruled-table',[.10,.17,.74,.67]);
+  const table=review.getByRole('table',{name:'Region table candidates'});
+  await expect(review.getByTestId('source-ocr-processing')).toContainText('Not required (native)',{timeout:30000});
+  await expect(table.locator('tr')).toHaveCount(3);
+  await expect(table.getByRole('button',{name:'Row 2, column 2'})).toContainText('PDF: -1722');
+  await expect(table.getByRole('button',{name:'Row 3, column 2'})).toContainText('PDF: 001');
 });
 
 test('ruled-table crop keeps native cell text on a rotated CropBox',async({page})=>{

@@ -1,9 +1,12 @@
-import { readNativePageResource } from '../document-source/nativePageRead';
+import { readNativePageOperators, nativePageImagePaint } from '../document-source/nativePageOperators';
+import { readNativePageStructure } from '../document-source/nativePageStructure';
+import { readNativePageTextContent } from '../document-source/nativePageTextContent';
 import {
   AnnotationMode,
   getDocument,
   GlobalWorkerOptions,
   OPS,
+  type PDFPageProxy,
 } from 'pdfjs-dist';
 import { maskOutsidePaintedImages, readPaintedImageBoxes } from './ocrMixedRasterMask';
 import type {
@@ -74,6 +77,7 @@ export interface PdfRasterizerDocumentLike {
   numPages: number;
   getPage: (pageNumber: number) => Promise<PdfRasterizerPageLike>;
   destroy?: () => Promise<void>;
+  getData?: () => Promise<Uint8Array>;
 }
 
 export interface PdfRasterCanvasHandle {
@@ -231,8 +235,8 @@ export async function rasterizePdfPageForOcr(
         diagnostics.push({level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:input.pageIndex,message:label+': '+String(cause)});
       };
       const [textContent,operators]=await Promise.all([
-        page.getTextContent?readNativePageResource(page,'text:normalized',()=>page.getTextContent!(),input.signal).catch(cause=>{warnNative('Native text unavailable',cause);return undefined;}):undefined,
-        page.getOperatorList?readNativePageResource(page,'operators:default',()=>page.getOperatorList!(),input.signal).catch(cause=>{warnNative('Native operator inspection unavailable',cause);return undefined;}):undefined,
+        page.getTextContent?readNativePageTextContent(page,'normalized',()=>page.getTextContent!(),input.signal,'read native OCR page text').catch(cause=>{warnNative('Native text unavailable',cause);return undefined;}):undefined,
+        page.getOperatorList?readNativePageOperators(page,'default',input.signal).catch(cause=>{warnNative('Native operator inspection unavailable',cause);return undefined;}):undefined,
       ]);
       const items=Array.isArray(textContent?.items)?textContent.items:[];
       const nativeTextLength=items.reduce((acc:number,item:unknown)=>acc+(typeof (item as {str?:unknown})?.str==='string'?(item as {str:string}).str.trim().length:0),0);
@@ -244,15 +248,24 @@ export async function rasterizePdfPageForOcr(
             // Unknown image coverage is mixed, never proof of a text-only page.
             nativePageResult=!operators||containsRasterImage(operators.fnArray)?{...native,pageType:'mixed'}:native;
             if(operators&&nativePageResult.pageType==='mixed'){
-              const imageOps=operators.fnArray.filter(isRasterImageOperator);
-              expectedImages=!operators.fnArray.includes(OPS.beginGroup)
-                &&imageOps.every(op=>op===OPS.paintImageXObject||op===OPS.paintInlineImageXObject)&&imageOps.length<=64?imageOps.length:0;
+              const paint=nativePageImagePaint(operators.fnArray);
+              expectedImages=paint.oneBoxPerPaintPossible&&paint.paintOperationCount<=64?paint.paintOperationCount:0;
             }
           }
         }catch(cause){warnNative('Native text conversion unavailable',cause);}
       }else if(textContent&&operators&&!containsVisiblePageOperators(operators.fnArray)){
         isBlank=true;
         diagnostics.push({level:'info',code:'PAGE_KNOWN_BLANK',pageIndex:input.pageIndex,message:'PDF page has no text, vector, or image content.'});
+      }
+    }
+
+    if(nativePageResult?.pageType==='bornDigital'&&document.getData&&page.view?.length===4){
+      try{
+        const structured=await readNativePageStructure(page as unknown as PDFPageProxy,{getData:()=>document.getData!()},input.signal??new AbortController().signal);
+        if(structured)nativePageResult=structured;
+      }catch(cause){
+        throwIfAborted(input.signal,'read common native document structure');
+        diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex:input.pageIndex,message:'Native structure incomplete; original extracted text retained: '+String(cause)});
       }
     }
 
@@ -375,6 +388,24 @@ export async function rasterizePdfPageForOcr(
         const top=Math.min(pdfBounds.y+pdfBounds.height,projected.y+projected.height);
         return [x,y,right,top].every(Number.isFinite)&&right>x&&top>y?[{x,y,width:right-x,height:top-y}]:[];
       }):undefined;
+      if(nativePageResult?.pageType==='mixed'&&paintedImageRegions&&paintedImageRegions.length===expectedImages&&expectedImages>0){
+        nativePageResult={...nativePageResult,sourceImageRegions:paintedImageRegions};
+        // Keep existing masked OCR and native reconciliation. Reconstruct
+        // native tables only outside measured image footprints.
+        if(canvas.maskOutsideImages&&document.getData&&page.view?.length===4){
+          try{
+            const structured=await readNativePageStructure(page as unknown as PDFPageProxy,{getData:()=>document.getData!()},input.signal??new AbortController().signal,paintedImageRegions);
+            if(structured?.blocks.some(block=>block.type==='table')){
+              nativePageResult={...structured,sourceImageRegions:paintedImageRegions,
+                diagnostics:[...(nativePageResult.diagnostics??[]),...(structured.diagnostics??[])]};
+            }
+          }catch(cause){
+            throwIfAborted(input.signal,'read mixed native table structure');
+            nativePageResult={...nativePageResult,diagnostics:[...(nativePageResult.diagnostics??[]),
+              {level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex:input.pageIndex,message:'Mixed native table reconstruction incomplete; original readings retained: '+String(cause)}]};
+          }
+        }
+      }
       if (input.region) {
         diagnostics.push({
           level: 'info',
@@ -499,23 +530,9 @@ function containsVisiblePageOperators(operators: number[]): boolean {
   return operators.some((op) => visibleOps.has(op));
 }
 
-const rasterImageOperators = new Set([
-    OPS.paintImageMaskXObject,
-    OPS.paintImageMaskXObjectGroup,
-    OPS.paintImageXObject,
-    OPS.paintInlineImageXObject,
-    OPS.paintInlineImageXObjectGroup,
-    OPS.paintImageXObjectRepeat,
-    OPS.paintImageMaskXObjectRepeat,
-    OPS.paintSolidColorImageMask,
-  ]);
-
-function isRasterImageOperator(op: number): boolean {
-  return rasterImageOperators.has(op);
-}
-
+/** Compatibility projection of common image paint evidence. */
 export function containsRasterImage(operators: number[]): boolean {
-  return operators.some(isRasterImageOperator);
+  return nativePageImagePaint(operators).hasRasterImage;
 }
 
 export function rasterizedPdfPagesToOcrEnginePageInputs(

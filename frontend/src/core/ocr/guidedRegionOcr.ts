@@ -1,8 +1,13 @@
-import { nativeTableFromGeometry, ruledTableFromGeometry } from './nativeTableFromGeometry';
-import { AnnotationMode, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
+import { readNativeDocumentTables } from '@/core/document-source/nativeDocumentTables';
+import { nativeTableFromScene, ruledTableFromGeometry } from './nativeTableFromGeometry';
+import { readNativeSourceScene } from '@/core/document-source/nativeSourceScene';
+import { classifyNativeTextPaint } from '@/core/document-source/nativeTextVisibility';
+import type { SourceScene } from '@/core/cad-geometry/sourceScene';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
-import { readNativePageResource } from '@/core/document-source/nativePageRead';
+import { readNativePageOperators } from '@/core/document-source/nativePageOperators';
+import { readNativePageTextContent } from '@/core/document-source/nativePageTextContent';
 import { createOcrRegion } from './ocrRegionModel';
 import { planOcrArea, planRuledTableArea } from './ocrAreaProcessing';
 import { useOcrStore } from './ocrStore';
@@ -39,6 +44,8 @@ export type GuidedRegionOcrResult = { sourceImage:Uint8Array; nativeWords:OcrWor
   kind:'table'; table:VerifiedTableDraft|null; nativeByCell:ReadonlyMap<string,string>;
   fallbackWords?:OcrWord[]; fallbackText?:string; viewportTransform?:OcrAffineTransform;
   nativeTable?:OcrTableBlock;
+  nativeTableDirect?:boolean;
+  nativeTables?:OcrTableBlock[];
   recoveredTable?:OcrTableBlock;
 });
 
@@ -81,8 +88,8 @@ export async function reviewGuidedOcrRegion(input:{
     try{return await read();}catch(cause){check();warnings.push(label+': '+String(cause));return undefined;}
   };
   const [textContent,operators]=forceRaster?[undefined,undefined] as const:await Promise.all([
-    readAvailable('Native text unavailable',()=>readNativePageResource(page,'text:raw',()=>page.getTextContent({disableNormalization:true}),signal)),
-    readAvailable('Native operator inspection unavailable',()=>readNativePageResource(page,'operators:no-annotations',()=>page.getOperatorList({annotationMode:AnnotationMode.DISABLE}),signal)),
+    readAvailable('Native text unavailable',()=>readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read native region text')),
+    readAvailable('Native operator inspection unavailable',()=>readNativePageOperators(page,'no-annotations',signal)),
   ]);
   check();
   const native=textContent?await readAvailable('Native text conversion incomplete',async()=>convertTextContentToOcrPageResult({
@@ -90,6 +97,18 @@ export async function reviewGuidedOcrRegion(input:{
     items:textContent.items.flatMap(item=>'str'in item&&isContainedNativeItem(item,bbox)?[item]:[]),
   })):undefined;
   const nativeWords=native?scopedOcrWords(native,bbox).words??[]:[];
+  // One scene for this recognition operation, including native/OCR fallback
+  // candidates. The worker and paint parser are shared with CAD; never
+  // reinterpret the PDF separately for every table text candidate.
+  let sceneJob:Promise<SourceScene>|undefined;
+  const nativeTableFor=async(words:readonly OcrWord[],transform:OcrAffineTransform,preferNative=false)=>{
+    if(!operators||!words.length)return undefined;
+    sceneJob??=readNativeSourceScene(page,projectRectWithAffineTransform(bbox,transform),undefined,signal,
+      {page,policy:'no-annotations',operators});
+    const scene=await sceneJob;
+    check();
+    return nativeTableFromScene({scene,transform,words,pageIndex,preferNative});
+  };
   const nativeOnly=nativeWords.length>0&&operators&&!containsRasterImage(operators.fnArray)&&profile==='clean-text'
     &&(region.imageCleanup===undefined||region.imageCleanup==='none');
   const cleanup=nativeOnly?'none':plan.raster.preprocessing.mode??'none';
@@ -105,7 +124,7 @@ export async function reviewGuidedOcrRegion(input:{
     const common={sourceImage:new Uint8Array(),nativeWords,width:region.rect.width,height:region.rect.height,warnings:[...warnings,'Native text retained; raster reading and preview unavailable.']};
     if(tablePlan){
       const transform=extractScaleOneViewportTransform(viewport);
-      const nativeTable=operators&&transform?await readAvailable('Native table geometry unavailable',async()=>nativeTableFromGeometry({operators,transform,rect:bbox,words:nativeWords,pageIndex})):undefined;
+      const nativeTable=operators&&transform?await readAvailable('Native table geometry unavailable',()=>nativeTableFor(nativeWords,transform)):undefined;
       return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,nativeTable,viewportTransform:transform};
     }
     return {...common,kind:'text',mode:'native',words:nativeWords,incomplete:true};
@@ -118,8 +137,20 @@ export async function reviewGuidedOcrRegion(input:{
     ...(cellCleanup ? {cellCleanup} : {}),
   });
   if (tablePlan) {
-    // The existing curved/ruled-table recognizer remains the first choice.
-    // If its grid is unavailable, reuse the ordinary region OCR pipeline below.
+    // Preserve explicit image cleanup/comparison and force-OCR choices. A
+    // complete, visible native grid needs no OCR recognition; the crop above
+    // is only its source preview. Mixed/ambiguous sources retain existing OCR.
+    const transform=extractScaleOneViewportTransform(viewport);
+    const hasPageRaster=operators?containsRasterImage(operators.fnArray):true;
+    if(operators&&transform&&!hasPageRaster&&!forceRaster&&!input.comparePaddle&&!tablePlan.cellPreprocessing
+      &&(region.imageCleanup===undefined||region.imageCleanup==='none')&&classifyNativeTextPaint(operators)!=='unsupported'
+      &&nativeWords.length&&nativeWords.every(word=>!/[\uFFFD\uE000-\uF8FF]/u.test(word.text))){
+      const tables=await readAvailable('Native table reading incomplete',()=>readNativeDocumentTables(page,bbox,signal,document));
+      if(tables?.some(t=>t.verificationStatus==='draft'))warnings.push('Native text has source clipping; verify readings against the crop or compare with OCR.');
+      if(tables?.length)return {...common,kind:'table',table:null,nativeByCell:new Map(),fallbackWords:nativeWords,
+        nativeTable:tables[0],nativeTables:tables,nativeTableDirect:true,viewportTransform:transform,processing:receipt('native-table','none')};
+    }
+    // Existing curved/ruled OCR and ordinary region fallback remain intact.
     let table:VerifiedTableDraft|null=null;
     try { table=await readVerifiedTable(pageInput,signal,{
       comparePaddle:input.comparePaddle,
@@ -137,15 +168,13 @@ export async function reviewGuidedOcrRegion(input:{
     let fallbackWords:OcrWord[]|undefined,fallbackText:string|undefined;
     let nativeTable:OcrTableBlock|undefined,recoveredTable:OcrTableBlock|undefined;
     let rules:Awaited<ReturnType<typeof readStraightTableRules>>=null;
-    const transform=extractScaleOneViewportTransform(viewport);
-    const hasPageRaster=operators?containsRasterImage(operators.fnArray):true;
     let fallbackEngine=nativeWords.length?'native-pdf':engineId;
     if(!table){
       fallbackWords=nativeWords;
       // Avoid OCR only when complete native text and physical rules already
       // explain a purely digital page. Mixed pages receive region OCR first.
       if(operators&&transform&&!hasPageRaster){
-        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:nativeWords,pageIndex}); }
+        try { nativeTable=await nativeTableFor(nativeWords,transform); }
         catch { /* Ordinary OCR remains available. */ }
       }
       // Use the same ordinary region OCR engine/profile. A strongly
@@ -173,7 +202,7 @@ export async function reviewGuidedOcrRegion(input:{
     }
     if(!table&&!nativeTable&&transform){
       if(operators){
-        try { nativeTable=nativeTableFromGeometry({operators,transform,rect:bbox,words:fallbackWords??nativeWords,pageIndex}); }
+        try { nativeTable=await nativeTableFor(fallbackWords??nativeWords,transform); }
         catch(cause) { check(); warnings.push('Native table geometry unavailable: '+String(cause)); }
       }
       if(!nativeTable&&rules&&fallbackWords?.length){

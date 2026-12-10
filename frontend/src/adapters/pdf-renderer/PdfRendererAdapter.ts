@@ -1,4 +1,4 @@
-import { readNativePageResource } from '@/core/document-source/nativePageRead';
+import { readNativePageOperators } from '@/core/document-source/nativePageOperators';
 import {
   AnnotationMode,
   GlobalWorkerOptions,
@@ -765,7 +765,7 @@ export class PdfRendererAdapter {
   ): Promise<CadPageVectorExtractResult> {
     throwIfAborted(signal, `extract vectors from PDF page ${page.pageNumber}`);
     const viewport = page.getViewport({ scale: 1 });
-    const opList=await readNativePageResource(page,'operators:default',()=>page.getOperatorList(),signal);
+    const opList=await readNativePageOperators(page,'default',signal);
     throwIfAborted(signal, `interpret operator list from PDF page ${page.pageNumber}`);
 
     const ocgLayerNames: Record<string, string> = {};

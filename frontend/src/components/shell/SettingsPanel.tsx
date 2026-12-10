@@ -1,4 +1,5 @@
 import { LocalFontSettings } from './LocalFontSettings';
+import { NativeEvidenceSettings } from './NativeEvidenceSettings';
 import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -85,6 +86,7 @@ export function SettingsPanel({ isMobile, onClose, fallbackFocus, mockEnabled, m
                 { id: 'workspace', label: 'Workspace', Icon: PanelsTopLeft },
                 { id: 'document', label: 'Current document', Icon: FileText },
                 { id: 'fonts', label: 'PDF fonts', Icon: Type },
+                { id: 'evidence', label: 'Document performance', Icon: Monitor },
                 { id: 'help', label: 'Shortcuts & help', Icon: CircleHelp },
               ].map(({ id, label, Icon }) => (
                 <a key={id} href={`#docplane-settings-${id}`} onClick={(event) => {
@@ -146,6 +148,10 @@ export function SettingsPanel({ isMobile, onClose, fallbackFocus, mockEnabled, m
               </section>
               <section id="docplane-settings-fonts" tabIndex={-1} className={sectionClass} aria-labelledby="docplane-settings-fonts-heading">
                 <LocalFontSettings />
+              </section>
+              <section id="docplane-settings-evidence" tabIndex={-1} className={sectionClass} aria-labelledby="docplane-settings-evidence-heading">
+                <h2 id="docplane-settings-evidence-heading" className="text-lg font-semibold">Document performance</h2>
+                <NativeEvidenceSettings />
               </section>
               <section id="docplane-settings-help" tabIndex={-1} className={sectionClass} aria-labelledby="docplane-settings-help-heading">
                 <h2 id="docplane-settings-help-heading" className="text-lg font-semibold">Shortcuts &amp; help</h2>

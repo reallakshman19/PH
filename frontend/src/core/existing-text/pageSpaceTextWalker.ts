@@ -31,7 +31,16 @@ import type {
 
 const IDENTITY: PdfContentTransform = [1, 0, 0, 1, 0, 0];
 
+export interface ExistingTextSourceGlyph {
+  text:string;
+  renderMatrix:PdfContentTransform;
+  widthPt:number;
+  sourceId:string;
+}
+
 export interface ExistingTextPageSpaceCandidate {
+  /** Optional measured glyph evidence for read-only document structure. */
+  glyphs?:ExistingTextSourceGlyph[];
   provenance: ExistingTextSimpleTextOperator;
   /** Text decoded through the font (or printable ASCII when no decoder is known). */
   text: string;
@@ -114,7 +123,7 @@ export function walkExistingTextPageSpaceShows(
   streamRefs: ReadonlyMap<number, string | null>,
   fontDecoders?: ExistingTextFontDecoders,
   includePlacement = false,
-  formOptions?: { initialState?: ExistingTextFormState; onInvoke: (invocation: ExistingTextFormInvocation) => void },
+  formOptions?: { initialState?: ExistingTextFormState; onInvoke: (invocation: ExistingTextFormInvocation) => void; includeGlyphs?:boolean },
 ): ExistingTextPageSpaceCandidate[] {
   const candidates: ExistingTextPageSpaceCandidate[] = [];
   const stack: GraphicsTextState[] = [];
@@ -327,13 +336,14 @@ export function walkExistingTextPageSpaceShows(
   }
 
   function decodePieces(
-    pieces: readonly ShowPiece[],
-  ): { text: string; advance: number | null; firstOrigin: number; lastOrigin: number } | null {
+    pieces: readonly ShowPiece[], collectGlyphs=false,
+  ): { text: string; advance: number | null; firstOrigin: number; lastOrigin: number; glyphs?:{text:string;offset:number;width:number}[] } | null {
     const fontName = state.fontResourceName;
     const fontSize = state.fontSize;
     if (!fontName || fontSize === null) return null;
     const decoder = decoderFor(fontName);
     let text = '';
+    const glyphs=collectGlyphs?[] as {text:string;offset:number;width:number}[]:undefined;
     let advance: number | null = 0;
     let firstOrigin = Infinity;
     let lastOrigin = -Infinity;
@@ -357,6 +367,7 @@ export function walkExistingTextPageSpaceShows(
           firstOrigin = Math.min(firstOrigin, advance);
           lastOrigin = Math.max(lastOrigin, advance);
           const wordSpace = decoder.codeBytes === 1 && code === 0x20 ? state.wordSpacing : 0;
+          glyphs?.push({text:decoder.toUnicode.get(code)!,offset:advance,width:width*fontSize*state.horizontalScale});
           advance += (width * fontSize + state.charSpacing + wordSpace) * state.horizontalScale;
         }
       } else {
@@ -366,7 +377,7 @@ export function walkExistingTextPageSpaceShows(
         advance = null;
       }
     }
-    return { text, advance, firstOrigin, lastOrigin };
+    return { text, advance, firstOrigin, lastOrigin,...(glyphs&&advance!==null?{glyphs}:{}) };
   }
 
   function advanceAfterShow(pieces: readonly ShowPiece[] | null): void {
@@ -393,7 +404,7 @@ export function walkExistingTextPageSpaceShows(
     if (!tmKnown || !state.ctmKnown || !fontName || !fontSize || fontSize <= 0) return null;
     const strings = pieces.filter((piece): piece is StringPiece => piece.kind === 'string');
     if (strings.length === 0) return null;
-    const decoded = decodePieces(pieces);
+    const decoded = decodePieces(pieces,formOptions?.includeGlyphs===true);
     if (!decoded || decoded.text.length === 0) return null;
 
     // Adjustments before the first string move the first glyph (as PDF.js reports it).
@@ -435,6 +446,12 @@ export function walkExistingTextPageSpaceShows(
           ],
         }
       : undefined;
+    const glyphs=state.fontBindingKnown&&[0,1,2].includes(state.renderingMode??-1)&&decoded.glyphs?.every(g=>g.width>=0&&Number.isFinite(g.width))
+      ? decoded.glyphs.map((g,index)=>{
+          const basis=multiplyTransforms(multiplyTransforms([1,0,0,1,g.offset,0],tm),state.ctm);
+          return {text:g.text,widthPt:g.width*Math.hypot(basis[0],basis[1]),sourceId:op.streamIndex+':'+operatorIndex+':'+index,
+            renderMatrix:multiplyTransforms([fontSize*state.horizontalScale,0,0,fontSize,0,state.rise],basis)};
+        }):undefined;
     const first = strings[0].operand;
     const last = strings[strings.length - 1].operand;
     const operandRange = {
@@ -473,6 +490,7 @@ export function walkExistingTextPageSpaceShows(
         text: decoded.text,
         renderMatrix,
         placement,
+        ...(glyphs?{glyphs}:{}),
       };
     }
     const array = op.operands[0];
@@ -488,6 +506,7 @@ export function walkExistingTextPageSpaceShows(
       text: decoded.text,
       renderMatrix,
       placement,
+      ...(glyphs?{glyphs}:{}),
     };
   }
 }

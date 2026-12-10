@@ -1,4 +1,8 @@
 import { getCanvasGeometryKind } from '@/core/cad-modeling/canvasPresentation';
+import type { GuidedRegionOcrResult } from '@/core/ocr/guidedRegionOcr';
+import { importOcrTable } from '@/core/ocr/ocrTableImport';
+import { tableRowsForCsv } from '@/core/writer-v2/table-pro/tableCsv';
+import type { OcrTableBlock } from '@/core/ocr/types';
 import type { VerifiedTableDraft } from '@/core/ocr/verified-table/verifiedTableTypes';
 import type { EngineeringObject } from './projectCodec';
 
@@ -28,6 +32,51 @@ export function buildMtoGrid(table: VerifiedTableDraft, nativeByCell: ReadonlyMa
     columns:table.rows[0].map((cell,index)=>toCell(cell).native||`Column ${index+1}`),
     rows:table.rows.slice(1).map(row=>row.map(toCell)),
   };
+}
+
+export type ReviewedMtoTable={id:string;grid:MtoGrid;warnings:string[]};
+
+/** Existing material field mapping consumes physical owner cells from either
+ * recognizer. Only a directly measured, unambiguous native reading can
+ * establish a Canvas tag. Raster/fallback readings remain editable candidates.
+ * Covered slots stay empty; do not duplicate merged owners into other rows. */
+function nativeMtoGrid(block:OcrTableBlock,direct:boolean):ReviewedMtoTable {
+  const {data,sources,warnings}=importOcrTable(block);
+  const lexical=tableRowsForCsv(data);
+  const trusted=direct&&block.source==='native-pdf'&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified';
+  const physical=data.rows.map((row,r)=>data.columns.map((_,c):MtoCell=>{
+    const cell=row.cells[c],value=lexical[r]?.[c]??'';
+    if(!cell||cell.mergedInto)return {native:'',candidate:''};
+    const source=sources.get(cell.id);
+    return trusted&&source?.sourceRunIds?.length?{native:value,candidate:''}:{native:'',candidate:value};
+  }));
+  const header=physical[0]??[];
+  const mergedHeader=data.rows[0]?.cells.some(cell=>cell.mergedInto||(cell.rowSpan??1)>1||(cell.colSpan??1)>1);
+  // The existing MTO workflow treats physical row 1 as the heading. Keep
+  // remaining physical rows intact, including lower tiers of a merged header.
+  const columns=data.columns.map((_,c)=>header[c]?.native||header[c]?.candidate||`Column ${c+1}`);
+  return {id:block.id,grid:{columns,rows:physical.slice(1)},warnings:[
+    ...(block.readingWarnings??[]),...warnings,
+    ...(!trusted?['Table readings are candidates; compare with the source. Candidate tags do not link to Canvas.']:[]),
+    ...(mergedHeader?['The first material-table row has merged headings. Review column mapping and select only material data rows.']:[]),
+    ...(physical.length<2?['No readable rows below the material table header.']:[]),
+  ]};
+}
+
+/** Shared consumer adapter for both linked and independent MTO review. No
+ * second recognition pass or conversion to a fabricated raster draft. */
+export function buildReviewedMtoTables(result:Extract<GuidedRegionOcrResult,{kind:'table'}>,allowCandidateHeaders:boolean):ReviewedMtoTable[] {
+  if(result.table){
+    const grid=buildMtoGrid(result.table,result.nativeByCell);
+    if(allowCandidateHeaders)grid.columns=grid.columns.map((name,index)=>
+      name===`Column ${index+1}`?result.table!.rows[0][index]?.text.trim()||name:name);
+    return [{id:'raster-table',grid,warnings:[...(result.warnings??[])]}];
+  }
+  const blocks=result.nativeTables?.length?result.nativeTables:result.nativeTable?[result.nativeTable]:result.recoveredTable?[result.recoveredTable]:[];
+  return blocks.map(block=>{
+    const table=nativeMtoGrid(block,result.nativeTableDirect===true);
+    return {...table,warnings:[...new Set([...(result.warnings??[]),...table.warnings])]};
+  });
 }
 
 export function suggestedMtoColumns(columns: readonly string[]): MtoColumns {

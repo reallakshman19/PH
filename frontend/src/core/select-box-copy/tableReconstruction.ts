@@ -4,6 +4,7 @@ import type { SelectBoxCopyResult } from './types';
 import { fromIndexedTable } from '../../../packages/table-pro/src/reconstruction.js';
 import { toWriterV2, ptToPx } from '../../../packages/table-pro/src/writer-adapter.js';
 import { rowItemSeparator } from './textGrouping';
+import { tableRowsForCsv } from '../writer-v2/table-pro/tableCsv';
 import type { WriterTableData } from '@/core/writer-v2/types';
 import type {
   SelectBoxTableResult,
@@ -62,22 +63,28 @@ export function reconstructTableFromRows(
   };
 }
 
-export function tableDataToHtml(tableData: WriterTableData): string {
-  const rows = tableData.rows.map((row, rowIndex) => {
-    const tag = tableData.hasHeaderRow && rowIndex === 0 ? 'th' : 'td';
+/** A captured table has a synthetic header only when explicitly authored.
+ * Column IDs are schema identity, never extracted text. Do not change the
+ * legacy Writer default for unrelated authored tables. */
+export function normalizeSelectBoxTableData(data:WriterTableData):WriterTableData {
+ const hasHeaderRow=data.hasHeaderRow===true;
+ return {...data,hasHeaderRow,columns:data.columns.map(c=>({...c,...(hasHeaderRow?{label:c.label??''}:{})}))};
+}
 
-    return `<tr>${row.cells
-      .map((cell) => `<${tag}>${escapeHtml(cell.text)}</${tag}>`)
-      .join('')}</tr>`;
-  });
-
-  return `<table>${rows.join('')}</table>`;
+export function tableDataToHtml(tableData:WriterTableData):string{
+ const header=tableData.hasHeaderRow===true?'<thead><tr>'+tableData.columns.map(c=>'<th>'+escapeHtml(c.label??'')+'</th>').join('')+'</tr></thead>':'';
+ const rows=tableData.rows.map(row=>'<tr>'+row.cells.filter(cell=>!cell.mergedInto).map(cell=>{
+  const rs=cell.rowSpan&&cell.rowSpan>1?' rowspan="'+cell.rowSpan+'"':'';
+  const cs=cell.colSpan&&cell.colSpan>1?' colspan="'+cell.colSpan+'"':'';
+  const escape=(s:string)=>escapeHtml(s).replaceAll('\n','<br>');
+  const content=cell.runs?.length&&cell.runs.map(r=>r.text).join('')===cell.text?cell.runs.map(r=>r.script==='super'?'<sup>'+escape(r.text)+'</sup>':r.script==='sub'?'<sub>'+escape(r.text)+'</sub>':escape(r.text)).join(''):escape(cell.text);
+  return '<td'+rs+cs+'>'+content+'</td>';
+ }).join('')+'</tr>').join('');
+ return '<table>'+header+'<tbody>'+rows+'</tbody></table>';
 }
 
 export function tableDataToTsv(tableData: WriterTableData): string {
-  return tableData.rows
-    .map((row) => row.cells.map((cell) => cell.text).join('\t'))
-    .join('\n');
+  return tableRowsForCsv(normalizeSelectBoxTableData(tableData)).map(row=>row.map(cell=>cell??'').join('\t')).join('\n');
 }
 
 function groupCellRuns(items: SelectBoxTextItem[]): Array<{ x: number; text: string }> {
