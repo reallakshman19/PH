@@ -1,3 +1,4 @@
+import { throwIfAborted } from '../../../cancellation/operationCancellation';
 import type { WriterElementV2 } from '../../types';
 import { editorStateToPdfBlocks } from '../richTextRenderer';
 import { WRITER_HEADING_SIZE } from '../../editor/writerHeadingTypography';
@@ -25,6 +26,21 @@ export function writerElementsToPortableBlocks(
   authoredBlankPageCount?: number,
   sourcePageCount?:number,
 ): WriterDocxPortableBlockResult {
+  const steps=projectWriterElements(elements,authoredBlankPageCount,sourcePageCount);
+  let step=steps.next();while(!step.done)step=steps.next();return step.value;
+}
+export async function writerElementsToPortableBlocksAsync(elements:WriterElementV2[],authoredBlankPageCount?:number,sourcePageCount?:number,signal?:AbortSignal){
+  throwIfAborted(signal,'project Word content');
+  const steps=projectWriterElements(elements,authoredBlankPageCount,sourcePageCount);
+  let step=steps.next();
+  while(!step.done){
+    await new Promise<void>(resolve=>setTimeout(resolve,0));
+    throwIfAborted(signal,'project Word pages');
+    step=steps.next();
+  }
+  return step.value;
+}
+function* projectWriterElements(elements:WriterElementV2[],authoredBlankPageCount?:number,sourcePageCount?:number):Generator<void,WriterDocxPortableBlockResult,void>{
   if (authoredBlankPageCount !== undefined &&
     (!Number.isSafeInteger(authoredBlankPageCount) || authoredBlankPageCount < 1 || authoredBlankPageCount > 1000
       || elements.some(e => !e.hidden && (!Number.isSafeInteger(e.pageIndex) || e.pageIndex < 0 || e.pageIndex >= authoredBlankPageCount)))) {
@@ -81,6 +97,7 @@ export function writerElementsToPortableBlocks(
   for (const element of sortWriterElementsForDocx(visibleElements)) {
     const changedPage = previousPageIndex !== null && previousPageIndex !== element.pageIndex;
     if (changedPage && previousPageIndex !== null) {
+      if(hasContent)yield;
       if (isBlankWriter) {
         for (let p = previousPageIndex + 1; p <= element.pageIndex; p++) {
           blocks.push({ type: 'pageBreak', fromPageIndex: p - 1, toPageIndex: p });
@@ -135,7 +152,7 @@ function writerElementToPortableBlocks(
 
     return [
       createFallbackParagraph(
-        '[Invalid table]',
+        element.plainText?.trim()||'[Invalid table]',
         element,
       ),
     ];

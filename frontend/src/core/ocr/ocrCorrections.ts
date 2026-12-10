@@ -220,7 +220,8 @@ export function upsertOcrCorrection(
   next: OcrCorrection,
 ): OcrCorrection[] {
   const existingIndex = corrections.findIndex((correction) =>
-    correction.id === next.id || isSameCorrectionTarget(correction, next),
+    correction.id === next.id || (isSameCorrectionTarget(correction, next)
+      && correction.targetType===next.targetType && (!correction.pageId||!next.pageId||correction.pageId===next.pageId)),
   );
 
   if (existingIndex === -1) {
@@ -237,6 +238,7 @@ export function upsertOcrCorrection(
       ...next,
       id: existing.id,
       createdAt: existing.createdAt,
+      originalText: existing.originalText,
       updatedAt: next.updatedAt,
     };
   });
@@ -283,10 +285,16 @@ export function applyOcrCorrectionsToDocument(
   document: OcrDocumentResult,
   corrections: OcrCorrection[],
 ): OcrDocumentResult {
-  const correctionsByTarget = createCorrectionLookup(corrections);
+  const correctionsByTarget = createCorrectionLookup(corrections.filter(c=>c.documentFingerprint===document.documentFingerprint));
+  const applied = new Map<string,OcrCorrection>();
 
   const pages = document.pages.map((page, arrayIndex) => {
     const pageIndex = resolveOcrSourcePageIndex(page,arrayIndex);
+    const pageApplied=new Map<string,OcrCorrection>();
+    const matching=(targetId:string,type:OcrCorrectionTargetType)=>{
+      const c=getMatchingTargetCorrection(correctionsByTarget,document.documentFingerprint,pageIndex,targetId,type,page.pageId);
+      if(c){pageApplied.set(c.id,c);applied.set(c.id,c);}return c;
+    };
     const rawWords = page.words ?? [];
     const rawLines = page.lines ?? [];
     const rawBlocks = page.blocks ?? [];
@@ -295,13 +303,7 @@ export function applyOcrCorrectionsToDocument(
     const correctedWordsById = new Map<string, string>();
 
     const words = rawWords.map((word) => {
-      const correction = getMatchingTargetCorrection(
-        correctionsByTarget,
-        document.documentFingerprint,
-        pageIndex,
-        word.id,
-        'word',
-      );
+      const correction = matching(word.id,'word');
 
       if (!correction) return word;
 
@@ -321,13 +323,7 @@ export function applyOcrCorrectionsToDocument(
     const correctedLinesById = new Map<string, string>();
 
     const lines = rawLines.map((line, lineIdx) => {
-      const explicitLineCorrection = getMatchingTargetCorrection(
-        correctionsByTarget,
-        document.documentFingerprint,
-        pageIndex,
-        line.id,
-        'line',
-      );
+      const explicitLineCorrection = matching(line.id,'line');
       if (explicitLineCorrection) {
         explicitLineCorrections.set(line.id, explicitLineCorrection);
         correctedLineOriginals.set(line.id, line.text);
@@ -383,13 +379,7 @@ export function applyOcrCorrectionsToDocument(
     const updatedLineById = new Map(lines.map((line) => [line.id, line]));
 
     const blocks = rawBlocks.map((block) => {
-      const correction = getMatchingTargetCorrection(
-        correctionsByTarget,
-        document.documentFingerprint,
-        pageIndex,
-        block.id,
-        'block',
-      );
+      const correction = matching(block.id,'block');
 
       if (block.type === 'table') {
         return {
@@ -398,13 +388,7 @@ export function applyOcrCorrectionsToDocument(
           rows: (block.rows ?? []).map((row) => ({
             ...row,
             cells: (row.cells ?? []).map((cell) => {
-              const cellCorrection = getMatchingTargetCorrection(
-                correctionsByTarget,
-                document.documentFingerprint,
-                pageIndex,
-                cell.id,
-                'tableCell',
-              );
+              const cellCorrection = matching(cell.id,'tableCell');
 
               if (!cellCorrection) return cell;
 
@@ -477,11 +461,7 @@ export function applyOcrCorrectionsToDocument(
       };
     });
 
-    const appliedDiagnostics: OcrDiagnostic[] = corrections
-      .filter((correction) =>
-        correction.documentFingerprint === document.documentFingerprint
-        && correction.pageIndex === pageIndex,
-      )
+    const appliedDiagnostics: OcrDiagnostic[] = [...pageApplied.values()]
       .map((correction) => ({
         level: 'info',
         code: 'CORRECTION_APPLIED',
@@ -509,7 +489,7 @@ export function applyOcrCorrectionsToDocument(
     pages,
     diagnostics: [
       ...document.diagnostics,
-      ...corrections.map((correction) => ({
+      ...[...applied.values()].map((correction) => ({
         level: 'info' as const,
         code: 'CORRECTION_APPLIED' as const,
         pageIndex: correction.pageIndex,
@@ -528,16 +508,11 @@ function getMatchingTargetCorrection(
   pageIndex: number,
   targetId: string,
   expectedTargetType: OcrCorrectionTargetType,
+  pageId?:PageId,
 ): OcrCorrection | undefined {
-  const correction = correctionsByTarget.get(
-    targetKey({
-      documentFingerprint,
-      pageIndex,
-      targetId,
-    }),
-  );
-  if (!correction) return undefined;
-  return correction.targetType === expectedTargetType ? correction : undefined;
+  const key={documentFingerprint,pageIndex,targetId,targetType:expectedTargetType};
+  return (pageId?correctionsByTarget.get(targetKey({...key,pageId})):undefined)
+    ??correctionsByTarget.get(targetKey(key));
 }
 
 function normalizeInlineWs(text: string): string {
@@ -566,8 +541,10 @@ function targetKey(input: {
   documentFingerprint: string;
   pageIndex: number;
   targetId: string;
+  targetType: OcrCorrectionTargetType;
+  pageId?:PageId;
 }): string {
-  return `${input.documentFingerprint}:${input.pageIndex}:${input.targetId}`;
+  return JSON.stringify([input.documentFingerprint,input.pageIndex,input.targetId,input.targetType,input.pageId??null]);
 }
 
 function isSameCorrectionTarget(

@@ -1,4 +1,4 @@
-import { indexOcrSourcePages, resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
+import { indexOcrSourcePages, resolveOcrSourcePageIndex, sourcePageAlternativeText } from '../ocrPageSourceIndex';
 import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { PageGraph, PageId, PageNode } from '../../pages/types';
 import type { PdfRect } from '../../writer-v2/types';
@@ -178,6 +178,7 @@ export interface PhysicalExportPageEntry {
   pageNumber: number;
   page: OcrPageResult | null;
   outcome: OcrPageCoverageEntry | null;
+  alternatives?: OcrPageResult[];
 }
 
 interface EffectiveLine {
@@ -222,7 +223,7 @@ export function buildPhysicalExportEntries(
     return [];
   }
 
-  const {byIndex:pageMap}=indexOcrSourcePages(result.pages ?? []);
+  const {byIndex:pageMap,alternatives}=indexOcrSourcePages(result.pages ?? []);
 
   const outcomeMap = new Map<number, OcrPageCoverageEntry>();
   for (const outcome of result.coverage?.outcomes ?? []) {
@@ -239,6 +240,7 @@ export function buildPhysicalExportEntries(
     pageNumber: sourcePageIndex + 1,
     page: pageMap.get(sourcePageIndex) ?? null,
     outcome: outcomeMap.get(sourcePageIndex) ?? null,
+    ...(alternatives.has(sourcePageIndex)?{alternatives:alternatives.get(sourcePageIndex)}:{}),
   }));
 }
 
@@ -702,6 +704,13 @@ function projectSinglePage(input: {
     });
   }
 
+  for(const [i,alternative] of (entry.alternatives??[]).entries()){
+    const rawText=sourcePageAlternativeText(alternative);
+    const label='Conflicting source reading '+(i+1)+' (review; not verified page content)';
+    pageBlocks.push({id:'source-alternative-'+entry.sourcePageIndex+'-'+i,kind:'paragraph',rawText,
+      markdown:'**'+label+':**\n\n'+escapeMarkdownParagraphText(rawText),pageIndex:entry.sourcePageIndex,
+      pageNumber:entry.pageNumber,sourceBlockIds:[],sourceLineIds:[],sourceWordIds:[],correctionIds:[]});
+  }
   const cropCandidates = pageBlocks
     .map((b) => b.cropCandidate)
     .filter((c): c is ProjectedMarkdownCropCandidate => Boolean(c));

@@ -1,9 +1,10 @@
 import { createOcrRegion } from '@/core/ocr/ocrRegionModel';
 import React from 'react';
-import type { OcrTableBlock } from '@/core/ocr/types';
+import type { OcrTableBlock, OcrAffineTransform } from '@/core/ocr/types';
 import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import { createReviewedOcrTableWriterElement } from '@/core/ocr/ocrWriterInsertion';
+import { saveOcrTableReviewCorrections } from './saveOcrTableReviewCorrections';
 import { OcrTableReviewPanel } from '../OcrTableReviewPanel';
 
 export interface OcrTableReviewWorkspaceProps {
@@ -12,6 +13,9 @@ export interface OcrTableReviewWorkspaceProps {
   selectedRegion?: OcrRegion | null;
   onAcceptTableElement: (element: WriterElementV2, summary: string) => void | Promise<void>;
   directInsertion?: boolean;
+  viewportTransform?: OcrAffineTransform;
+  geometryProvenance?: 'pdf-user-space-v2';
+  persistSourceCorrections?: boolean;
 }
 
 export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = ({
@@ -20,6 +24,7 @@ export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = (
   selectedRegion,
   onAcceptTableElement,
   directInsertion=false,
+  viewportTransform, geometryProvenance, persistSourceCorrections=false,
 }) => {
   const [lastAcceptedSummary, setLastAcceptedSummary] = React.useState<string | null>(null);
   const [failure,setFailure]=React.useState('');
@@ -38,6 +43,8 @@ export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = (
     >
       <OcrTableReviewPanel
         tableBlock={tableBlock}
+        viewportTransform={viewportTransform}
+        onSaveCorrections={persistSourceCorrections?model=>saveOcrTableReviewCorrections(documentFingerprint,tableBlock,model):undefined}
         inserting={inserting}
         directInsertion={directInsertion}
         onAcceptTable={(tableData) => {
@@ -45,7 +52,7 @@ export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = (
           const summary = `${tableData.rows.length} rows × ${tableData.columns.length} columns`;
           const region=selectedRegion??createOcrRegion({
             id:tableBlock.id,documentFingerprint,pageIndex:tableBlock.pageIndex??0,pageId:tableBlock.pageId,
-            bbox:tableBlock.bbox??tableBlock.rect,mode:'table',
+            bbox:tableBlock.bbox??tableBlock.rect,mode:'table',geometryProvenance,
           });
           const element=createReviewedOcrTableWriterElement({documentFingerprint,region,tableData});
           setFailure('');

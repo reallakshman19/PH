@@ -5,7 +5,7 @@ import type {
   WriterElementV2,
 } from '../types';
 import type { WriterAssetRecordV2 } from '../persistence/indexedDbWriterStore';
-import { writerElementsToPortableBlocks } from './docx/writerElementsToPortableBlocks';
+import { writerElementsToPortableBlocksAsync } from './docx/writerElementsToPortableBlocks';
 import { buildWriterDocxDocument } from './docx/buildWriterDocxDocument';
 import { createWriterDocxAssetResolver } from './docx/writerDocxAssetResolver';
 import { DOCX_MIME } from './docx/docxUnits';
@@ -40,8 +40,8 @@ export async function exportWriterDocx(
   input: WriterDocxExporterInput,
 ): Promise<WriterDocxExporterResult> {
   throwIfAborted(input.signal,'project Word document');
-  const blockResult = writerElementsToPortableBlocks(input.elements,
-    input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined,input.sourcePageCount);
+  const blockResult = await writerElementsToPortableBlocksAsync(input.elements,
+    input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined,input.sourcePageCount,input.signal);
 
   const documentResult = await buildWriterDocxDocument({
     blocks: blockResult.blocks.map(block=>{

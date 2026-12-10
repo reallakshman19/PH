@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import type { WriterTableData } from '@/core/writer-v2/types';
-import type { OcrTableBlock } from '@/core/ocr/types';
+import type { OcrTableBlock, OcrAffineTransform } from '@/core/ocr/types';
 import {
   createOcrTableReviewModel,
   getLowConfidenceOcrTableCells,
@@ -20,6 +20,8 @@ import {
 export interface OcrTableReviewPanelProps {
   tableBlock: OcrTableBlock | null;
   onAcceptTable?: (tableData: WriterTableData, model: OcrTableReviewModel) => void;
+  viewportTransform?: OcrAffineTransform;
+  onSaveCorrections?: (model:OcrTableReviewModel)=>string;
   inserting?:boolean;
   directInsertion?:boolean;
 }
@@ -27,10 +29,13 @@ export interface OcrTableReviewPanelProps {
 export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
   tableBlock,
   onAcceptTable,
+  viewportTransform,
+  onSaveCorrections,
   inserting=false,
   directInsertion=true,
 }) => {
   const [model, setModel] = React.useState<OcrTableReviewModel | null>(null);
+  const [saveNotice,setSaveNotice]=React.useState('');
 
   React.useEffect(() => {
     if (!tableBlock) {
@@ -40,10 +45,10 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
 
     setModel(
       createOcrTableReviewModel(tableBlock, {
-        useFirstRowAsHeader: true,
+        useFirstRowAsHeader: true, viewportTransform,
       }),
     );
-  }, [tableBlock]);
+  }, [tableBlock, viewportTransform]);
 
   if (!tableBlock || !model) {
     return (
@@ -203,6 +208,8 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
           {model.rows.length} rows × {model.columns.length} columns
         </div>
 
+        {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting}
+          onClick={()=>setSaveNotice(onSaveCorrections(model))}>Save corrections</Button>}
         <Button
           type="button"
           size="sm"
@@ -214,6 +221,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
           {inserting?'Inserting…':directInsertion?'Insert Table':'Use table'}
         </Button>
       </div>
+      {saveNotice&&<p role="status" className="text-xs">{saveNotice}</p>}
     </div>
   );
 };

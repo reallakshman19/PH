@@ -8,6 +8,7 @@ import { occupancy } from '../../../packages/table-pro/src/core.js';
 export interface OcrTableImportResult {
   data: WriterTableData;
   sources: Map<string,OcrTableCell>;
+  headerSources: Map<string,OcrTableCell>;
   warnings: string[];
 }
 const MAX_CELLS=100000;
@@ -136,10 +137,12 @@ export function importOcrTable(block:OcrTableBlock, options:{
   // Writer synthetic header. A complex heading stays a real editable row.
   const header=options.useFirstRowAsHeader===true&&nr>1&&Array.from({length:nc},(_,c)=>{
     const id=grid[0][c]!,b=bounds.get(id)!;
-    return b.r0===0&&b.r1===0&&b.c0===c&&b.c1===c&&assigned.get(id)!==undefined;
+    return b.r0===0&&b.r1===0&&b.c0===c&&b.c1===c&&assigned.get(id)!==undefined&&!assigned.get(id)?.runs?.length;
   }).every(Boolean);
   if(options.useFirstRowAsHeader&&!header)warnings.push('Complex or incomplete heading retained as an editable body row.');
   const offset=header?1:0;
+  const headerSources=new Map<string,OcrTableCell>();
+  if(header)for(let c=0;c<nc;c++)headerSources.set('ocr-col-'+(c+1),assigned.get(grid[0][c]!)!);
   const data:WriterTableData={
     hasHeaderRow:header,
     columns:Array.from({length:nc},(_,c)=>({
@@ -176,5 +179,5 @@ export function importOcrTable(block:OcrTableBlock, options:{
       id:unique(undefined,'recovered-cell-'+r+'-'+c),text:c===0?source.text:'',
     }))});
   }
-  return {data,sources,warnings:[...warnings,...result.warnings]};
+  return {data,sources,headerSources,warnings:[...warnings,...result.warnings]};
 }

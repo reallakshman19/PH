@@ -8,7 +8,7 @@ import type {
   WriterTableRow,
 } from '../writer-v2/types';
 import type {
-  OcrTableBlock,
+  OcrTableBlock, OcrAffineTransform,
 } from './types';
 
 export interface OcrTableReviewColumn {
@@ -60,21 +60,22 @@ export interface OcrTableReviewModel {
 export interface CreateOcrTableReviewModelOptions {
   useFirstRowAsHeader?: boolean;
   fallbackColumnWidth?: number;
+  viewportTransform?: OcrAffineTransform;
 }
 
 export function createOcrTableReviewModel(
   tableBlock: OcrTableBlock,
   options: CreateOcrTableReviewModelOptions = {},
 ): OcrTableReviewModel {
-  const {data,sources}=importOcrTable(tableBlock,{
-    useFirstRowAsHeader:options.useFirstRowAsHeader??true,fallbackColumnWidth:options.fallbackColumnWidth,
+  const {data,sources,headerSources}=importOcrTable(tableBlock,{
+    useFirstRowAsHeader:options.useFirstRowAsHeader??true,fallbackColumnWidth:options.fallbackColumnWidth,viewportTransform:options.viewportTransform,
   });
   return {
     id:`ocr-table-review-${tableBlock.id}`,pageIndex:tableBlock.pageIndex??0,
     bbox:tableBlock.bbox??tableBlock.rect,confidence:tableBlock.confidence??0,
     hasHeaderRow:data.hasHeaderRow===true,sourceHeaderInLabels:data.hasHeaderRow===true,
-    columns:data.columns.map((c,i)=>({id:c.id,label:c.label??'',width:c.width??120,
-      sourceCellId:data.hasHeaderRow?tableBlock.rows[0]?.cells[i]?.id:undefined})),
+    columns:data.columns.map(c=>({id:c.id,label:c.label??'',width:c.width??120,
+      sourceCellId:headerSources.get(c.id)?.id})),
     rows:data.rows.map((row,r)=>({id:row.id,sourceRowId:row.id,height:row.height,rowIndex:r,cells:row.cells.map((cell,c)=>{
       const source=sources.get(cell.id);
       return {id:cell.id,sourceCellId:source?.id,rowIndex:r,columnIndex:c,originalText:cell.text,text:cell.text,
@@ -168,7 +169,7 @@ export function ocrTableReviewModelToWriterTableData(
 ): WriterTableData {
   const columns = model.columns.map((column) => ({
     id: column.id,
-    label: column.label || 'Column',
+    label: column.label,
     width: column.width,
     style: {
       alignment: 'left' as const,
