@@ -1,21 +1,21 @@
-# IR-02B — Scoped native frame reflow
+# IR-02B/C — Scoped native frame reflow and atomic rows
 ## 0. PR Mission Control
 | Field | Value |
 |---|---|
-| Mission | Resize/reflow text inside the selected shared Form occurrence without affecting siblings |
+| Mission | Preserve selected shared Form occurrence during multi-show native mutation and semantic reflow |
 | Source issue/task | IR-02B / ISS-IR02-01 |
 | PR number | 254 |
 | Branch | fix/ir02b-scoped-form-reflow |
 | Base commit | 204a7365e6f3cbbdbf03d241ae91a2b2519573bc |
-| Current HEAD | Production/test revision 546fa40bff5fee32ef310711cebad931242d49a0; next commit report-only |
+| Current HEAD | Production/test revision 5cab2a1ce1a91c1beb8904f0feae4bddde70133e; subsequent report-only commit |
 | PR status | Draft open |
-| Current stage | Stage 5 — scoped multi-fragment editing |
-| Last completed stage | Stage 4 — 12/12 production integration, full CI success |
-| Engineering status | Implemented; exact geometry helper 12/12 real-PDF positive cases, 5/5 negative controls; integration CI pending |
-| Exact next action | Inspect exact-head typecheck and 12 integration cases; verify source-backed browser frame resize; correct first divergent boundary |
+| Current stage | Stage 6 — atomic multi-fragment backend and independent proof |
+| Last completed stage | Stage 5 — verified IR-02B and initial row implementation plan |
+| Engineering status | Previous full CI green; new backend implemented, 12/12 independent PDF cases + 5/5 wrong outputs; 14 application cases pending |
+| Exact next action | Verify new exact-head CI, then wire conventional Apply/Delete and default scoped row selection to existing command paths |
 
 ### Handover in 60 seconds
-PR254 implements explicit same-Form source runs in native frame width/semantic reflow. Production/test revision 546fa40bff5fee32ef310711cebad931242d49a0. Exact geometry helper blob 4008740a4972b673d4747adcd39abdbf71e4456a compiled and executed; independent pypdf construction + MuPDF/Poppler readback 12/12 positive and 5/5 seeded wrong PDFs rejected. 12 production integration tests committed, not yet verified. PR253 separate: 6308 portable passes / 5 skips, new 13/13, 14 publication tests, 3/4 browser shards complete; shard2 crop retry recurred; seven-route shard1 pending. Highest risk: end-to-end source selection and clipping/paint state in real owner PDFs. Local checkout unavailable (Git DNS). Next inspect both PR CI logs and advance scoped row grouping only after actual evidence. No merge.
+PR254 previous head e3d2102625e44e0084123b3e958f5f1513a6a887 all workflows green; 6307 portable tests/5 skips and 12/12 actual scoped frame tests. Current production/test head 5cab2a1ce1a91c1beb8904f0feae4bddde70133e. Reuse existing scoped Form traversal, row grouping, glyph and byte patch planners. New canonical row resolves exact Form invocation and physical member IDs; full-row move/delete/slot-preserving replacement use one private Form installation; semantic frame resize expands canonical row members. New 14 application tests committed (12 operation cases and 2 atomicity negatives); exact current head CI not yet verified. Independent proof 12/12 actual PDF planner cases and 5/5 seeded wrong outputs, exact slot/glyph/byte/geometry modules compiled. Conventional Apply/Delete command paths and default row selection not wired yet; keep existing single-run UI available. PR253 exact a3555e63120050137a4cf3eb939f43c5b7c9513a Guards/Pages/Relay and browser shards 3/4 passed at last inspection, release and shards1/2 still running. Highest risk: full application routing and repeated per-member scope resolution, paint/clipping fidelity. No merge. Drive proof https://drive.google.com/file/d/1NA3as2v-QEQK8S9aXjOipqlA0nTDr7oK/view.
 
 ## 1. Mission and Engineering Intent
 Preserve physical source and searchable text while changing frame width and semantic line wrapping. Reuse page-space layout, scoped traversal, native byte patches and private Form resource bindings. Maintain original nonselected text, cursor, clip, resource scope and page topology. Initial non-goals: cross-Form paragraphs, arbitrary marked-content/clip reconstruction, new UI/workstation, font-only changes, global rewrite. Unsupported source cases retain existing behavior and explicit reason; no extra workflow gates.
@@ -25,7 +25,9 @@ Preserve physical source and searchable text while changing frame width and sema
 | Existing glyph planner | High | VALIDATED | 1 | 24 positive and 5 negative independent controls |
 | Scoped physical frame resolver | Critical | IMPLEMENTED | 3 | exact path and source key, same occurrence |
 | Scoped reflow writer | Critical | IMPLEMENTED | 3 | existing private Form writer extended |
-| 12 scoped PDF cases | Critical | IN_PROGRESS | 4 | 12 application tests committed; separate 12/12 geometry benchmark |
+| 12 scoped PDF cases | Critical | VALIDATED | 5 | prior exact head 12/12 application tests, 6307 total portable passes, all browser shards |
+| Atomic scoped row backend | Critical | IMPLEMENTED | 6 | 12/12 independent planner cases, 5/5 wrong PDFs rejected; 14 new adapter cases pending |
+| Conventional Apply/Delete and scoped row UI | High | NOT_STARTED | 6 | existing single-run UI retained; row command routing remains |
 | Browser journey | High | NOT_STARTED | 1 | existing UI frame resize |
 ## 3. Engineering Item Register
 | ID | Type | Severity | Status | Summary | Current PR? |
@@ -34,11 +36,13 @@ Preserve physical source and searchable text while changing frame width and sema
 | RISK-001 | Risk | Critical | IN_PROGRESS | shared sibling mutation and incorrect inherited CTM | Yes |
 | RISK-002 | Risk | High | INVESTIGATING | internal clipping / marked content / transformed font resources | Yes |
 | DEC-001 | Decision | High | ACCEPTED | retain glyph planner, measured wrapper and copy-on-write writer | Yes |
-| IMP-001 | Improvement | High | DEFERRED | scoped row grouping + multi-fragment direct Apply and Move after all consumers share scope | No, next batch |
+| IMP-001 | Improvement | High | IN_PROGRESS | canonical scoped row grouping and atomic backend Move/Delete/Replace/reflow implemented; conventional UI Apply/Delete routing remains | Yes |
 | QST-001 | Question | High | INVESTIGATING | Actual owner source PDF not replayed | No |
 | RISK-003 | Risk | High | INVESTIGATING | Baseline-only clipping bounds, appended draw can alter paint ordering; validate full ink/overlaps | Yes |
 | IMP-002 | Improvement | High | DEFERRED | Local clipping/marked content and mixed style reconstruction; preserve original when unsupported | No, next batch |
 | RISK-004 | Risk | High | DEFERRED | Recurring page-crop first-attempt mismatch on PR253 | No, separate publication task |
+| RISK-005 | Risk | Medium | INVESTIGATING | repeated scope traversal for each glyph member; measure and optimize using already-resolved scope | Yes |
+| DEC-002 | Decision | High | ACCEPTED | Preserve unmodified physical slots and inferred separators; use semantic frame resize instead of independently scaling row glyph anchors | Yes |
 ## Stage 1
 Source: frame reconstruction adapter lines 186–253; nativeFormScopes; existing Form writer; nativeGlyphMutation. Initial scope: frame resize/reflow for explicit source-owned runs sharing one physical invocation, not cross-scope grouping. Use inverse inherited Form CTM when translating page-space layout into leaf stream. Preserve original decoded operators except selected shows (cursor-only replacement), append reflow inside private Form; retain original resource dictionaries. Add 12 real PDF scenarios with stale/foreign/clip controls. Full browser/CI proof pending; prior independent helper benchmark https://drive.google.com/file/d/1k3m7GAGbazR7A07e3_mzqbo-hztySNqg/view. Owner approved prior hygiene protocol; stage 1 before production edits. Contributor role SELF_REVIEW, not cold IR. Local Git DNS unavailable; use connector + exact-head CI.
 
@@ -54,3 +58,10 @@ N01B-final: PR253 remaining browser shard, actual seven-route log, crop first-at
 
 ## Stage 5 — IR-02C plan before production changes
 Exact prior head e3d2102625e44e0084123b3e958f5f1513a6a887 passed full CI 48475708497, release job 148910770599: 6307 tests/5 skips, scopedFormFrameLayout 12/12; all browser shards and focused workflow passed. PR253 a3555e63 running. Reuse existing row grouping in each interpreted Form scope, exact canonical row ID validation and existing glyph planner, atomic multi-range copy-on-write writer. Initial deliverable: scoped row catalog and backend full-row move/delete/slot-preserving replace plus existing semantic resize. UI default grouping requires coherent command consumers; do not remove existing individual-run editing. Source identity, inferred whitespace, cursor and shared sibling integrity checked. 3 nesting patterns x 4 operations; five falsifiers. No new gates, no merge. Contributor SELF_REVIEW.
+
+## Stage 6 — scoped multi-fragment backend and independent evidence
+nativeTextRows.ts now exposes shared row builder for interpreted scoped programs; direct page grouping remains cached. scopedFormRows.ts derives canonical row membership using exact scope path, canonical row ID, member ranges and live text/geometry. PdfLibNativeGlyphMutation.ts prepares all selected slot mutations before a single copy-on-write installation; unchanged replacement slots are omitted. Existing writer accepts multi-range byte patches. scopedFormFrameLayout.ts expands canonical row members for existing measured semantic frame resize, rejects duplicate physical IDs and cross-scope ambiguity. Full-row backend move/delete/slot-preserving replace supported; conventional toolbar Apply/Delete and default row selection still NOT WIRED. Individual-run UI unchanged. Direct glyph scale of a multi-show row is not the same as semantic reflow; use existing frame resize. Observed-glyph replacement is bounded by existing glyph planner; new glyph/font recovery and arbitrary-length conventional row Apply still needed. Repeated traversal optimization remains, no scalability claim. 14 real-PDF adapter tests added (3 patterns x move/delete/replace/semantic reflow, stale cross-invocation member and later unencodable slot). Not yet run in app. No artificial workflow gate or new engine. 
+Independent exact source helper proof: scopedRowSlots blob 677dd39a6b8d10cf0ad0cd86b2f9e0816ce59378; nativeGlyphMutation 5579c33949ffd85d33df0481aad9cae33ba4560c; nativeBytePatch 1bd5bdd6789263bc39fb910d3df792623ba36a3c; scopedFormLayoutGeometry 4008740a4972b673d4747adcd39abdbf71e4456a; all verified via git hash-object, tsc strict compiled. Independent pypdf copy-on-write fixture generation with actual two-page shared Form PDFs, 3 patterns x4 operations, 12/12 positive. MuPDF character origins within .05 pt, original following Z cursor and unaffected sibling/control page raster+decoded stream, Poppler inventory. C1 one slot retained, C2 duplicate source, C3 lost cursor, G1 changed control page, G2 wrong invocation; 5/5 rejected. First C3 negative seed did not alter floating point operand; fixed seed to assert token match and reran all cases. Five additional invalid slot cases rejected (inferred gap, wrong length, overlap, out-of-bounds, reversed), unchanged slots/no-op proven. Supplied two-line reflow in independent harness, not production measured wrapping. Actual scoped resolver, writer, UI/browser and original Owner PDF not independently executed. ZIP https://drive.google.com/file/d/1NA3as2v-QEQK8S9aXjOipqlA0nTDr7oK/view SHA256 1217ef3f6a6cf52afbd524cce73db3c480c7e197ab7af492bb58534cb9d77a99 verified Drive metadata.
+## Current next tasks
+1. R02-N01C-final: exact PR253 12 Writer +13 form +14 publication tests, 7 routes and 4 shards; inspect first actual failure, crop retry remains separate. No changes to PR253 during active CI.
+2. IR-02D: exact PR254 new 14 cases and original 12; complete conventional native Apply/Delete and default row selection through existing command routing; 3 patterns x 4 actual browser operations, five falsifiers; profile 10/100/1000 shows per scope and avoid repeated traversal. Prefer integration over another glyph engine. No merge.
