@@ -41,7 +41,7 @@ export function structureRecognizedOcrPage(input: {
     });
     const retained=wordIds.flatMap(id=>wordsById.get(id)??[]);
     const text = retained.map(word=>word.text).filter(Boolean).join(' ');
-    const rect=retained.length?unionBoundingBoxes(retained.map(word=>word.bbox)):block.rect;
+    const rect=retained.length===1?{...retained[0].bbox}:retained.length?unionBoundingBoxes(retained.map(word=>word.bbox)):block.rect;
     return [{ ...block, wordIds, lineIds, text,rect,bbox:rect,nativeTextRuns:undefined }];
   });
   return [...prose, ...equations, ...tables];
