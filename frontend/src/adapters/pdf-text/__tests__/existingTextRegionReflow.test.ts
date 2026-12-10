@@ -81,7 +81,8 @@ describe('explicit native-text region reflow', () => {
     if(mode==='drawing')expect(cap.preview.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/paint/i)]));
     if(mode==='rule')expect(cap.preview.spacedAroundPaint).toBe(true);
     await applySimpleExistingTextReplacementToDocument(v.doc,lib,{currentRevisionId:revision,span,intent:cap.intent,provenance:cap.provenance});
-    const fixed=v.doc.context.lookup(v.fixedStream,lib.PDFRawStream);
+    const fixed=v.doc.context.lookup(v.fixedStream);
+    if(!(fixed instanceof lib.PDFRawStream))throw Error('Unrelated content stream missing');
     expect(new TextDecoder().decode(lib.decodePDFRawStream(fixed).decode())).toBe(v.fixed);
     const reopened=await getDocument({data:await v.doc.save()}).promise;
     try{
