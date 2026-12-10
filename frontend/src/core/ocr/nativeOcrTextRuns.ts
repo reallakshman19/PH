@@ -28,7 +28,10 @@ export function editNativeTextRuns(original:string,runs:readonly NativeOcrTextRu
   }
   return result;
  }
- const adjacent=slice(Math.max(0,start-1),start)[0]??slice(start,start+1)[0];
+ // A replacement inherits the first affected source run. A pure insertion
+ // inherits its preceding run (or the following run at the start of text).
+ const replaced=start<original.length-end;
+ const adjacent=(replaced?slice(start,start+1)[0]:undefined)??slice(Math.max(0,start-1),start)[0]??slice(start,start+1)[0];
  return compactNativeTextRuns([...slice(0,start),{text:text.slice(start,text.length-end),fontSizePt:adjacent?.fontSizePt},...slice(original.length-end,original.length)]);
 }
 export function sourceTextEditorState(block:OcrBaseBlock,plainText:string,heading:boolean):string|undefined{

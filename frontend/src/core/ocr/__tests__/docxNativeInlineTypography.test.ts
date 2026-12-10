@@ -4,10 +4,17 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
 import { readNativePageStructure } from '../../document-source/nativePageStructure';
 import { applyOcrCorrectionsToDocument,createOcrCorrection } from '../ocrCorrections';
+import { editNativeTextRuns } from '../nativeOcrTextRuns';
 import { exportOcrDocumentDocx } from '../export/exportOcrDocumentDocx';
 import { convertOcrDocumentToWriterElements,convertOcrDocumentToWriterElementsAsync } from '../ocrDocumentToWriterV2';
 import type {OcrDocumentResult} from '../types';
 describe('native measured inline typography and correction ownership',()=>{
+ it('replacing an entire value at a run boundary keeps the value font, not the previous label font',()=>{
+  const source=[{text:'Pressure ',fontSizePt:11},{text:'12.50 bar',fontSizePt:15}];
+  expect(editNativeTextRuns('Pressure 12.50 bar',source,'Pressure 99.25 bar')).toEqual([
+   {text:'Pressure ',fontSizePt:11},{text:'99.25 bar',fontSizePt:15},
+  ]);
+ });
  it('recognizes different measured sizes on a real PDF line, retains correction and native Word runs',async()=>{
   const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),page=pdf.addPage([500,600]);
   const first='Pressure ',second='12.50 bar';

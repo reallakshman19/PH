@@ -6,7 +6,7 @@
 | PR | #257 draft OPEN, no merge authorization |
 | Branch | feat/docx-ir-a-owner-workflow |
 | Base commit | 40b4fa4bdebf4cc9a01abea0467f6cd737ebd362 |
-| Current production HEAD | Integrated successor containing this report; parent d89065698fb03b9d1f75a634a4f2dd2175ef88de |
+| Current production HEAD | Successor containing run-boundary correction and this report; parent 75e0a01badef461ed5c5e368e08022db143cfc16 |
 | Current stage | 2 — implementation and verification in progress |
 | Last completed stage | 1 — source investigation |
 | Engineering status | Earlier A2 regression fixed in actual browser; MB1 source review and MB2/MB3 publication foundations implemented; new integrated candidate verification pending |
@@ -72,3 +72,5 @@ MB3 industrial scale: 10/158/500 pages, 18 end-to-end cold/warm measurements, 3 
 
 ## 6. Consolidated successor — source typography, stale corrections, scale and benchmark evidence
 Exact d89065698fb03b9d1f75a634a4f2dd2175ef88de: WP05 compiled browser 59/59 (38+5+2+1+2+1+2+8) passed job 148976737531; focused job 148976737818 passed; Guards, Relay, Pages passed. OCR certification job 148976735420 passed typecheck but stopped at lint no-console in docxMegaBatchScale.test.ts:15; new native/scale tests NOT_RUN in this workflow. Frontend two shards passed, other jobs pending at inspection. New successor changes lint output, actual source-backed measured inline sizes and stale correction diagnostics, shared async OCR projection, removes duplicate native run extraction pass, adds actual native typography test and 18 structured (not end-to-end OCR) publication runs and mid-operation cancellation test. Generated PDF, DOCX, CSV and source oracle artifacts retained by existing OCR workflow; no restricted Owner content. No additional runtime gate, no merge. All successor tests pending. Full multipage table semantics, fonts beyond measured sizes, actual OCR worker memory, mixed corpus, external Word edit/save/reopen and 18 end-to-end recognition measurements remain outstanding. Existing large legacy modules are not split incidentally; all new modules below 300 lines. Scope: MB1 verify source correction/30 pages and independent scoped native text RCA; MB2 advanced semantics and 24 typography/6 sections/28 content cases; MB3 actual scale 10/158/500 and 18 native/OCR end-to-end measurements.
+
+Local module verification: exact blob e6dad0b34cd939ef09e144c6a6b0371ee4e6e5a9 executed under Node 22.16.0 TypeScript stripping. Five of six checks passed; boundary replacement failed (99.25 incorrectly inherited 11pt instead of 15pt). Corrected to inherit first affected run for replacement and adjacent run only for insertion, added regression test. New blob execution and full CI to be verified; no full-product PASS inferred from module tests. This is an evidence-driven corrective successor, not a new micro-package.
