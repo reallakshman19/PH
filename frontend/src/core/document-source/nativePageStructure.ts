@@ -5,6 +5,7 @@ import { readCachedNativePageStructure,retainNativePageStructure } from './nativ
 import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumentTables';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
+import { recoverCaptionedBorderlessTables } from './nativeCaptionedBorderlessTables';
 import { buildNativeProseLayout } from './nativeProseLayout';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 import { invertAffineMatrix } from '../cad-geometry/matrix';
@@ -46,11 +47,20 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
   rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,inverse)}))})),
  }));
  const fallback=complete?undefined:convertTextContentToOcrPageResult({pageIndex,width:viewport.width,height:viewport.height,viewportTransform:transform,items});
- const prose=complete?buildNativeProseLayout(measured,tableBlocks,transform,pageIndex):{
+ let prose=complete?buildNativeProseLayout(measured,tableBlocks,transform,pageIndex):{
   blocks:[...(fallback?.blocks??[]),...tableBlocks],lines:fallback?.lines??[],words:fallback?.words??[],
  };
+ if(complete&&prose.blocks.some(block=>block.type==='caption')){
+  const borderless=recoverCaptionedBorderlessTables(measured,prose.blocks,transform,pageIndex,viewport.width,viewport.height);
+  if(borderless.length){
+   const owners=new Map<string,string>();for(const table of borderless)for(const id of table.wordIds??[])owners.set(id,table.id);
+   tableWords.push(...measured.filter(w=>owners.has(w.id)).map(w=>({id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf' as const,blockId:owners.get(w.id)})));
+   tableBlocks.push(...borderless);
+   prose=buildNativeProseLayout(measured.filter(w=>!owners.has(w.id)),tableBlocks,transform,pageIndex);
+  }
+ }
  const blocks=prose.blocks;
- const diagnostics=tables.flatMap(table=>(table.readingWarnings??[]).map(message=>({
+ const diagnostics=tableBlocks.flatMap(table=>(table.readingWarnings??[]).map(message=>({
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,

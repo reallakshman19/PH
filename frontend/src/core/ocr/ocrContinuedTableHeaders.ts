@@ -22,11 +22,11 @@ function header(table:OcrTableBlock,page:OcrPageResult){
   return JSON.stringify(row.map(c=>c.text.trim().replace(/\s+/gu,' ')));
  }catch{return;}
 }
-export function findContinuedTableHeaders(document:OcrDocumentResult){
+export interface OcrTableContinuation {previousPage:number;previousTable:string;nextPage:number;nextTable:string;nextCaption:string}
+export function findContinuedTablePairs(document:OcrDocumentResult):OcrTableContinuation[]{
  const {byIndex,alternatives}=indexOcrSourcePages(document.pages);
  const ordered=[...byIndex.entries()].sort((a,b)=>a[0]-b[0]);
- const matched=new Map<number,Set<string>>();
- const record=(i:number,id:string)=>{const set=matched.get(i)??new Set<string>();set.add(id);matched.set(i,set);};
+ const pairs:OcrTableContinuation[]=[];
  for(let i=1;i<ordered.length;i++){
   const [previousIndex,previous]=ordered[i-1],[nextIndex,next]=ordered[i];
   if(nextIndex!==previousIndex+1||alternatives.has(previousIndex)||alternatives.has(nextIndex))continue;
@@ -35,7 +35,13 @@ export function findContinuedTableHeaders(document:OcrDocumentResult){
   const prior=a.at(-1),current=b[1],priorLabel=label(a.at(-2)),nextLabel=label(b[0]);
   if(!prior||prior.type!=='table'||!current||current.type!=='table'||!priorLabel||!nextLabel?.continued||priorLabel.id!==nextLabel.id)continue;
   const p=header(prior as OcrTableBlock,previous),q=header(current as OcrTableBlock,next);
-  if(p&&p===q){record(previousIndex,prior.id);record(nextIndex,current.id);}
+  if(p&&p===q)pairs.push({previousPage:previousIndex,previousTable:prior.id,nextPage:nextIndex,nextTable:current.id,nextCaption:b[0].id});
  }
+ return pairs;
+}
+export function findContinuedTableHeaders(document:OcrDocumentResult){
+ const matched=new Map<number,Set<string>>();
+ const record=(i:number,id:string)=>{const set=matched.get(i)??new Set<string>();set.add(id);matched.set(i,set);};
+ for(const pair of findContinuedTablePairs(document)){record(pair.previousPage,pair.previousTable);record(pair.nextPage,pair.nextTable);}
  return matched;
 }

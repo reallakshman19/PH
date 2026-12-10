@@ -8,6 +8,7 @@ import type { WriterAssetRecordV2 } from '../persistence/indexedDbWriterStore';
 import { writerElementsToPortableBlocksAsync } from './docx/writerElementsToPortableBlocks';
 import { buildWriterDocxDocument } from './docx/buildWriterDocxDocument';
 import { createWriterDocxAssetResolver } from './docx/writerDocxAssetResolver';
+import { reflowContinuedSourceTables,type SourceTableContinuation } from './docx/reflowContinuedSourceTables';
 import { DOCX_MIME } from './docx/docxUnits';
 import type {
   WriterDocxExportDiagnostic,
@@ -24,6 +25,7 @@ export interface WriterDocxExporterInput {
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
   sourceEquations?: ReadonlyMap<string,string>;
   sourceRepeatHeaders?:ReadonlySet<string>;
+  sourceTableContinuations?:readonly SourceTableContinuation[];
   signal?: AbortSignal;
 }
 
@@ -35,6 +37,7 @@ export interface WriterDocxExporterResult {
   exportedElementCount: number;
   skippedHiddenElementCount: number;
   fatal: boolean;
+  joinedSourceContinuations?:number;
 }
 
 export async function exportWriterDocx(
@@ -44,12 +47,14 @@ export async function exportWriterDocx(
   const blockResult = await writerElementsToPortableBlocksAsync(input.elements,
     input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined,input.sourcePageCount,input.signal);
 
-  const blocks=blockResult.blocks.map(block=>{
+  const prepared=blockResult.blocks.map(block=>{
     if(block.type==='table'&&block.elementId&&input.sourceRepeatHeaders?.has(block.elementId)&&block.rows.length){
       return {...block,rows:block.rows.map((row,i)=>i===0?{...row,repeatHeader:true,cantSplit:true,keepWithNext:true}:row)};
     }
     return block;
   });
+  const reflow=input.sourceTableContinuations?.length&&!input.sourcePageSetups?reflowContinuedSourceTables(prepared,input.sourceTableContinuations):{blocks:prepared,joined:0};
+  const blocks=reflow.blocks;
   const documentResult = await buildWriterDocxDocument({
     blocks: blocks.map(block=>{
       const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;
@@ -62,7 +67,8 @@ export async function exportWriterDocx(
     signal: input.signal,
   });
 
-  const diagnostics = [
+  const diagnostics:WriterDocxExportDiagnostic[] = [
+    ...(input.sourceTableContinuations?.length?[{level:'info' as const,code:'UNSUPPORTED_DOCX_FEATURE' as const,message:'Reflowed '+reflow.joined+' of '+input.sourceTableContinuations.length+' explicit table continuation(s); incompatible fragments remain separate.'}]:[]),
     ...blockResult.diagnostics,
     ...documentResult.diagnostics,
   ];
@@ -78,5 +84,6 @@ export async function exportWriterDocx(
     exportedElementCount: blockResult.exportedElementCount,
     skippedHiddenElementCount: blockResult.skippedHiddenElementCount,
     fatal,
+    joinedSourceContinuations:reflow.joined,
   };
 }

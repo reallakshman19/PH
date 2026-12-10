@@ -18,6 +18,8 @@ export interface OcrDocxSourceOptions {
  signal?:AbortSignal;
  /** Optional source sheet dimensions; editable content can still reflow. */
  preserveSourcePageGeometry?:boolean;
+ /** Opt-in continuous editable tables; physical source records stay unchanged. */
+ reflowContinuedTables?:boolean;
 }
 function pngDataUrl(bytes:Uint8Array){
  let binary='';

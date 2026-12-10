@@ -19,6 +19,22 @@ describe('explicit continuation semantics, advanced content and source ownership
   for(const text of ['Table 7: Load values','Table 7 (continued)','001','-2.50'])expect(body.split(text)).toHaveLength(2);
   expect(body).toContain('w:type="page"');expect(JSON.stringify(source)).toBe(before);
  });
+ it('opt-in reflow joins explicit three-page chain without losing physical headers, captions, values or source',async()=>{
+  const source=doc([page(0,[caption('Table 7: Load values'),table('A','001')]),page(1,[caption('Table 7 (continued)'),table('B','-2.50')]),page(2,[caption('Table 7 (continued)'),table('C','003')])]);
+  const before=JSON.stringify(source),out=await exportOcrDocumentDocx(source,undefined,{reflowContinuedTables:true}),body=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+  expect(out.joinedSourceContinuations).toBe(2);expect(body.match(/<w:tbl(?:\s|>)/g)).toHaveLength(1);
+  expect(body.match(/<w:tblHeader(?:\s|\/|>)/g)).toHaveLength(1);expect(body.match(/Table 7 \(continued\)/g)).toHaveLength(2);
+  for(const value of ['001','-2.50','003'])expect(body.split(value)).toHaveLength(2);
+  expect(body.match(/>TAG</g)).toHaveLength(3);expect(body.match(/<w:gridSpan[^>]*w:val="2"/g)).toHaveLength(2);
+  expect(body).not.toContain('w:type="page"');expect(JSON.stringify(source)).toBe(before);
+ });
+ it('retains distinct physical fragments if conflicting source page or source-size preservation is selected',async()=>{
+  const source=doc([page(0,[caption('Table 7: Load values'),table('A','001')]),page(1,[caption('Table 7 (continued)'),table('B','002')])]);
+  const fixed=await exportOcrDocumentDocx(source,undefined,{reflowContinuedTables:true,preserveSourcePageGeometry:true});expect(fixed.joinedSourceContinuations).toBe(0);
+  const conflict={...source,pages:[...source.pages,page(1,[caption('Table 7 (continued)'),table('B','999')])]};
+  const out=await exportOcrDocumentDocx(conflict,undefined,{reflowContinuedTables:true});expect(out.joinedSourceContinuations).toBe(0);
+  const body=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');expect(body).toContain('999');expect(body).toContain('002');
+ });
  for(const [name,label,h,index] of [['unrelated table','Table 8 (continued)','VALUE',1],['different header','Table 7 (continued)','UNIT',1],['no explicit continuation','Table 7: New data','VALUE',1],['non-adjacent sheet','Table 7 (continued)','VALUE',2]] as const){
   it('does not infer continuation from '+name,()=>{
    const source=doc([page(0,[caption('Table 7: Load values'),table('A','001')]),page(index,[caption(label),table('B','002',h)])]);

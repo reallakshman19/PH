@@ -1,5 +1,5 @@
 import { throwIfAborted } from '../cancellation/operationCancellation';
-import { findContinuedTableHeaders } from './ocrContinuedTableHeaders';
+import { findContinuedTablePairs } from './ocrContinuedTableHeaders';
 import { sourceTextEditorState } from './nativeOcrTextRuns';
 import { indexOcrSourcePages } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
@@ -35,6 +35,8 @@ export interface OcrWriterConversionOptions {
    * Optional custom timestamp ISO string.
    */
   now?: string;
+  /** Original evidence may contain conflicts withheld from positioned projection. */
+  continuationEvidence?:OcrDocumentResult;
 }
 
 export interface OcrDocumentToWriterConversionResult {
@@ -47,6 +49,7 @@ export interface OcrDocumentToWriterConversionResult {
   /** Export-only verified linear equation text, keyed by created element. */
   sourceEquations?: ReadonlyMap<string,string>;
   sourceRepeatHeaders?: ReadonlySet<string>;
+  sourceTableContinuations?: readonly {previous:string;next:string;caption:string}[];
   /** Conflicting readings retained as source records, not positioned overlays. */
   sourceAlternatives?: ReadonlyMap<number,import('./types').OcrPageResult[]>;
 }
@@ -103,7 +106,9 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
 
   const sourceEquations=new Map<string,string>();
   const sourceRepeatHeaders=new Set<string>();
-  const continuedHeaders=includeTables?findContinuedTableHeaders(result):new Map<number,Set<string>>();
+  const continuations=includeTables?findContinuedTablePairs(options.continuationEvidence??result):[];
+  const elementIds=new Map<string,string|null>();
+  const key=(page:number,id:string)=>JSON.stringify([page,id]);
   const {byIndex,duplicates,alternatives}=indexOcrSourcePages(result.pages);
   if(duplicates.length)warnings.push('Duplicate physical OCR page records detected: '+[...new Set(duplicates)].map(i=>i+1).join(', ')+'. Equivalent records coalesced; conflicting records require source review.');
   let firstPage=true;
@@ -119,6 +124,8 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
 
       const rect = block.rect ?? block.bbox ?? { x: 50, y: 50, width: 200, height: 30 };
       const baseId = `ocr-elem-p${pageIndex}-b${bIdx}-${Date.now().toString(36)}`;
+      const sourceKey=key(pageIndex,block.id);
+      elementIds.set(sourceKey,elementIds.has(sourceKey)?null:baseId);
 
       if (block.type === 'table') {
         if (!includeTables) return;
@@ -170,7 +177,6 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           locked: false,
           hidden: false,
         });
-        if(continuedHeaders.get(pageIndex)?.has(block.id))sourceRepeatHeaders.add(baseId);
         tableCount++;
       } else {
         if (!includeText) return;
@@ -223,12 +229,19 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     });
   }
 
+  const sourceTableContinuations=continuations.flatMap(pair=>{
+    const previous=elementIds.get(key(pair.previousPage,pair.previousTable)),next=elementIds.get(key(pair.nextPage,pair.nextTable)),caption=elementIds.get(key(pair.nextPage,pair.nextCaption));
+    if(!previous||!next||!caption)return [];
+    sourceRepeatHeaders.add(previous);sourceRepeatHeaders.add(next);
+    return [{previous,next,caption}];
+  });
   if(lowConfidenceCount)warnings.push(lowConfidenceCount+' low-confidence block(s) retained as editable text.');
   return {
     elements,
     ...(warnings.length?{warnings:[...new Set(warnings)]}:{}),
     sourceEquations,
     sourceRepeatHeaders,
+    sourceTableContinuations,
     sourceAlternatives: alternatives,
     pageCount: byIndex.size,
     convertedBlockCount: elements.length,
