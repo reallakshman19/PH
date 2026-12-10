@@ -25,6 +25,7 @@ import {
   prepareHistoryJournalNavigation,
 } from './journal/navigation';
 import type { HistoryState, Transaction } from './types';
+import { reuseIdenticalHistoryBytes } from './historyPdfContinuity';
 
 async function persistHistoryState(state: HistoryState): Promise<void> {
   if (!state.documentKey) return;
@@ -107,8 +108,12 @@ function restoreHistoryState(
     ? physicalIndexForPageId(state.pageGraph, currentPageId) : -1;
   const currentPage = livePageIndex >= 0 ? livePageIndex + 1 : state.currentPage;
 
+  const bytes = reuseIdenticalHistoryBytes(
+    { bytes: session.workingBytes, documentKey: session.documentKey, revisionId: session.activeRevisionId },
+    { bytes: pdf.bytes, documentKey: state.documentKey, revisionId: pdf.activeRevisionId },
+  );
   session.commitMutation({
-    bytes: pdf.bytes,
+    bytes,
     pageCount: state.pageCount,
     documentKey: state.documentKey ?? session.documentKey ?? 'restored',
     activeRevisionId: pdf.activeRevisionId,
@@ -195,7 +200,7 @@ function restoreHistoryState(
     );
   }
 
-  if(state.engineering!==undefined)bindEngineeringRevision(state.engineering,pdf.bytes);
+  if(state.engineering!==undefined)bindEngineeringRevision(state.engineering,bytes);
   documentBus.emit({ type: 'DOCUMENT_REPLACED' });
 }
 

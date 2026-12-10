@@ -1,14 +1,22 @@
 /** Visual continuity is source scoped; only exact-scale paint is fully resolved. */
-export interface PageRasterIdentity {
+export interface PageRasterOwner {
   doc: object | null;
   documentKey?: string | null;
   pageNumber: number;
+}
+
+export interface PageRasterIdentity extends PageRasterOwner {
   scale: number;
 }
 
+/** Ownership equivalence includes the closed-document state, unlike paint readiness. */
+export function sameRasterOwner(previous: PageRasterOwner, next: PageRasterOwner): boolean {
+  return previous.doc === next.doc && previous.documentKey === next.documentKey
+    && previous.pageNumber === next.pageNumber;
+}
+
 export function sameRasterSource(previous: PageRasterIdentity | null | undefined, next: PageRasterIdentity): boolean {
-  return Boolean(previous && next.doc && previous.doc === next.doc
-    && previous.documentKey === next.documentKey && previous.pageNumber === next.pageNumber);
+  return Boolean(previous && next.doc && sameRasterOwner(previous, next));
 }
 
 export function isCurrentRaster(previous: PageRasterIdentity | null | undefined, next: PageRasterIdentity): boolean {

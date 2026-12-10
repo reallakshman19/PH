@@ -11,7 +11,7 @@ import {
 } from '@/core/renderer/renderScheduler';
 import { CanvasDisposalManager } from '@/core/renderer/canvasDisposalManager';
 import { useScrollVelocityStore } from '@/core/renderer/scrollVelocityStore';
-import { sameRasterSource, isCurrentRaster, publishReplacementRaster, type PageRasterIdentity } from './pageRasterContinuity';
+import { sameRasterOwner, sameRasterSource, isCurrentRaster, publishReplacementRaster, type PageRasterIdentity, type PageRasterOwner } from './pageRasterContinuity';
 
 interface UsePageRendererOptions {
   doc: PDFDocumentProxy | null;
@@ -44,14 +44,21 @@ export function usePageRenderer({
     viewport: OcrPdfViewport;
   } | null>(null);
   const [isRendering, setIsRendering] = useState(false);
-  const [paintedIdentity, setPaintedIdentity] = useState<PageRasterIdentity | null>(null);
+  const source: PageRasterOwner = { doc, documentKey, pageNumber };
+  const [paintState, setPaintState] = useState<{ source: PageRasterOwner; painted: PageRasterIdentity | null }>(
+    () => ({ source, painted: null }),
+  );
+  const sourceMatches = sameRasterOwner(paintState.source, source);
+  // Reset only when the source changes, during React's render reconciliation.
+  // Returning A → B → A must not revive A's disposed raster.
+  if (!sourceMatches) setPaintState({ source, painted: null });
+  const paintedIdentity = sourceMatches ? paintState.painted : null;
   const paintedRef = useRef<PageRasterIdentity | null>(null);
 
   // A zoom change retains pixels only for the identical source. A source
   // revision/page change or unmount must release the old raster immediately.
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    setPaintedIdentity(null);
     return () => {
       paintedRef.current = null;
       CanvasDisposalManager.purge(canvas);
@@ -127,7 +134,7 @@ export function usePageRenderer({
                     if (replacement) publishReplacementRaster(canvas, replacement, signal);
                     CanvasDisposalManager.updateCanvas(canvasId);
                     paintedRef.current = identity;
-                    setPaintedIdentity(identity);
+                    setPaintState({ source: identity, painted: identity });
                   }
                 } finally {
                   if (tokenRef.current === token) tokenRef.current = null;
