@@ -23,7 +23,14 @@ export function reflowContinuedSourceTables(blocks:readonly PortableExportBlock[
    const marker:PortableTableBlock['rows'][number]={cantSplit:true,keepWithNext:true,cells:[{
     colSpan:widths.length,width:widths.reduce((a,b)=>a+b,0),children:[caption],
    }]};
-   table={...table,rows:[...table.rows,marker,...next.rows.map((row,index)=>({...row,...(index===0?{repeatHeader:false}:{} )}))]};
+   // docx serializes a false header value as an explicit w:tblHeader element.
+   // A physical continuation header is an ordinary row, not another Word header.
+   const continuationRows=next.rows.map((row,index)=>{
+    if(index!==0)return row;
+    const {repeatHeader:omitted,...body}=row;void omitted;
+    return body;
+   });
+   table={...table,rows:[...table.rows,marker,...continuationRows]};
    joined++;i+=3;last=next.elementId;lastPage=next.pageIndex;
   }
   output.push(table);
