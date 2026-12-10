@@ -8,17 +8,17 @@
 | PR number | #250 |
 | Branch | fix/stable-pdf-revision-viewport |
 | Base commit | b13642639ebdc76086496bf2b5d98955cc682e8a |
-| Current HEAD | 2a51d294a5b7bf8c4308a10982019d32394e250c (material VS-02D candidate) |
+| Current HEAD | f19bd03f5327c3e104312bcac5622f8bcd4cbe8b (material VS-02E/VS-03B candidate) |
 | PR status | DRAFT OPEN |
-| Current stage | 6 — VS-02D history and motion instrumentation |
-| Last completed stage | Stage 5: eight real viewport journeys and 769 focused tests passed |
-| Engineering status | Same-revision history reload and raster state reset corrected; full gesture matrix pending |
-| Validation status | 8 viewport journeys at d530c7f; 198/198 local byte decisions; 5/5 falsifiers; new CI pending |
+| Current stage | 7 — structural continuity and merge preparation |
+| Last completed stage | Stage 6: 774/774 focused tests; OCR workflow recovered |
+| Engineering status | Common structural host continuity implemented; 38 motion measurements and 15 structural assertions authored |
+| Validation status | Material head focused 777/777; 1152/1152 local anchor checks; 5/5 controls; full browser pending |
 | Current blocker | None |
-| Exact next action | Verify 20 native Move/Edit and 5 annotation motion actions, new lint and remaining gesture/structural tests |
+| Exact next action | Complete actual motion/structural CI, synchronize with main and verify combined candidate before owner merge decision |
 
 ### Handover in 60 seconds
-Eight compiled viewport journeys passed at d530c7f, including four actual zoom pixel transitions; focused suites 769/769. OCR lint failed before OCR execution on synchronous setState inside effect. New material head 2a51d29 corrects render-state reconciliation and avoids reloading PDF.js on same-revision history with exactly identical bytes. Shared history applies across 21 registered annotation types, but individual gesture coverage remains incomplete. New motion probe added to 20 native Move/Edit cycles and five note actions; full browser tests not yet run. Local exact helper compilation, 198 real-PDF byte-reference decisions, 5/5 falsifiers passed. Highest risk: actual UI focus/viewport shifts during text edits, cancellation, and remaining structural routes. Next: verify exact-head CI; extend 19 remaining annotation types and 11 structural operations. No merge.
+Material head f19bd03 implements same-session structural host retention and physical PageId slot keys. 777/777 focused tests passed, 1152/1152 actual PDF-derived anchor checks and five controls passed. Prior eight viewport journeys passed. 38 content/annotation motion measurements and 15 structural assertions authored; latest browser results pending. Ten of 21 annotation types instrumented; eleven remain. Main 368ce32 is 31 commits ahead of old base; candidate 23 commits ahead and mergeable at inspection. Main already fails the same 14 font and four Pan/reflow journeys, plus two inherited lint escapes that candidate corrected. Do not skip valid failures or claim all tools solved. Next: reconcile scoped browser results, sync current main once and verify combined candidate; then owner-authorized squash merge and deployed smoke. No merge authorized this turn.
 
 ## 1. Mission and Engineering Intent
 A local paint edit must not move other page positions or invalidate the reader's navigation. Separate view geometry from current PDF renderer availability. No changes to source PDF or persistence semantics. Scope: workspace lifecycle, viewport navigation and regression tests; no private owner file publication. Non-goal: new render engine or masking the problem by increasing delays.
@@ -46,6 +46,8 @@ A local paint edit must not move other page positions or invalidate the reader's
 | ISS-009 | Defect | P1 | VALIDATED | Scale-dependent cleanup corrected; actual zoom pixel test and prior portable test passed at d530c7f | Yes |
 | ISS-010 | Defect | P1 | IMPLEMENTED | Redundant state reset in effect; lint failure | Yes |
 | ISS-011 | Defect | P1 | IMPLEMENTED | Same-revision annotation history unnecessarily changes PDF byte-array reference | Yes |
+| ISS-012 | Defect | P0 | IMPLEMENTED | Structural edits unmount scroll host unnecessarily | Yes |
+| RISK-003 | Risk | P1 | ACCEPTED | Main diverged 31 commits; combined candidate needs verification | Yes |
 
 ## Stage 1
 Source inspection completed. Introduce pure geometry continuity helper; keep the existing viewport and measured virtual list during eligible revision loads using noninteractive geometry placeholders (no old PDF source bound to new revision); update existing scroll tracking without unnecessary scrollToIndex. Use PageGraph dimensions on surface mount. Author five geometry falsifiers and an actual multi-page fill-removal browser regression. CI pending. No production merge.
@@ -79,3 +81,6 @@ Stage 6 results: 333d97d material source correction; 2a51d29 real-browser motion
 
 ## Stage 7 — VS-02E and VS-03B common structural continuity
 Owner requested next two batches and merge plan (not immediate merge). Prior candidate acbee3d exact CI still executing; do not label 25 new measurements passed. ISS-012: structural changes unmount entire host because same-layout predicate is also used for host lifetime. Separate same-session valid-layout host continuity from unchanged geometry; preserve current revision ownership and physical PageId-based anchors, allow changed page count/rotation/crop. Use neutral/current-revision placeholders only. Retain existing intentional navigation fallback for changed geometry. Revision swaps with equal document key but changed renderer must still be recognized. Add motion probe to existing markup, callout and stamp journeys; strengthen existing structural and workspace tests with host identity and real page readback. No artificial gate or skip. Stage 8 merge plan: reconcile exact head with current main, compare inherited failures against main, verify scoped viewport/browser/build results and document remaining limitations. No merge until owner authorizes actual merge.
+
+Stage 7 implementation: 3ad670b structural host lifetime separated from equal-layout continuity; page slots keyed by PageId; changed PDF proxy recognized as revision swap. f19bd03 adds 13 annotation measurements (8 markup, 2 box rotation, 2 callout, 1 stamp) and 15 structural host assertions (delete/history, rotate, collation, crop/resize). Cumulative 38 motion measurements authored, not validated; ten annotation types covered by instrumentation, eleven remain. All 11 structural mutation commands traced; extract is output-only, split verified-save/delete. Four existing Writer/CAD/MTO/OCR workspace suites inspected, not individually passed. Local strict compilation of exact source blobs 2d89fb45ad68a92cf03417df7813f0ef1502e77e and 3191b4191ce42e5be01fe873e10139cb95209bdb; six synthetic real PDFs, 1152 anchor checks, 380 dimension comparisons, 12 layout decisions, C1 new generation, C2 deleted owner, C3 invalid/duplicate geometry, G1 reorder, G2 crop/rotate all pass. Material focused job 148819967311 400+377=777 pass. Guards/Relay success; other material workflows running. Prior acbee3d OCR recovered and focused 397+377=774 passed. Prior browser running at inspection; cancelled superseded CI not failure.
+Merge reconciliation: exact main 368ce323abaaa70d458cebfafde6a9814582a348 baseline job 148799281057 portable 6229 pass, 5 skipped, two inherited regex lint errors corrected on branch; job 148799281297 97 pass, 4 Pan/reflow failures; job 148799281437 87 pass, 14 font failures. These same failures exist in main and must remain visible. Candidate 23 ahead/31 behind, 29 files +978/-103 before report; GitHub mergeable. Recommend one synchronization with latest main, inspect existing CI and genuine scoped regressions, document inherited failures as follow-up without skipping valid tests, then owner-authorized squash merge and main deploy smoke. No new qualification gate, no merge. Evidence and detailed plan: https://drive.google.com/file/d/1cbMFmGWql2nSaVe2cz7y7phVDj63Dzvr/view?usp=drivesdk.
