@@ -54,6 +54,22 @@ describe('DOCX mega batch shared source foundation',()=>{
   const out=await exportOcrDocumentDocx(raw),xml=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
   expect(xml).toContain('999');expect(xml).toContain('conflicting source reading');
  });
+ it('retains orphan lines and words when a partial structured page already contains other blocks',async()=>{
+  const rect={x:20,y:20,width:80,height:12};
+  const p=page(4,[{id:'body',type:'paragraph',text:'Known value',rect,wordIds:['known']}]);
+  p.lines=[{id:'lost-line',text:'Lost line 273',pageIndex:4,bbox:rect,confidence:1,wordIds:['line-word']}];
+  p.words=[{id:'known',text:'Known value',normalizedText:'known value',pageIndex:4,bbox:rect,confidence:1,blockId:'body'},
+   {id:'line-word',text:'Lost line 273',normalizedText:'lost line 273',pageIndex:4,bbox:rect,confidence:1,lineId:'lost-line'},
+   {id:'orphan',text:'Unrepresented 518',normalizedText:'unrepresented 518',pageIndex:4,bbox:rect,confidence:1}];
+  const raw=doc([p]),before=JSON.stringify(raw);
+  const out=await exportOcrDocumentDocx(raw),xml=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+  for(const token of ['Known value','Lost line 273','Unrepresented 518']){
+   expect(xml.split(token)).toHaveLength(2);
+   expect(exportOcrToPlainText(raw).split(token)).toHaveLength(2);
+   expect(exportOcrToMarkdown(raw).split(token)).toHaveLength(2);
+  }
+  expect(JSON.stringify(raw)).toBe(before);
+ });
  it('retains rich source header as a real editable row rather than losing script formatting',async()=>{
   const t=table('unit','001');t.rows[0].cells[0].text='cm3';
   t.rows[0].cells[0].runs=[{text:'cm'},{text:'3',script:'super'}];

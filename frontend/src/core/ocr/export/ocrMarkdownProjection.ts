@@ -1,4 +1,4 @@
-import { indexOcrSourcePages, resolveOcrSourcePageIndex, sourcePageAlternativeText } from '../ocrPageSourceIndex';
+import { indexOcrSourcePages, resolveOcrSourcePageIndex, sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
 import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { PageGraph, PageId, PageNode } from '../../pages/types';
 import type { PdfRect } from '../../writer-v2/types';
@@ -694,11 +694,12 @@ function projectSinglePage(input: {
     pageBlocks.splice(0, pageBlocks.length, ...finalBlocks);
   }
 
-  if (orderedPage?.unlocatedText?.length) {
-    const rawText = orderedPage.unlocatedText.join('\n');
+  const unrepresented=orderedPage?sourceUnrepresentedText(orderedPage):[];
+  if (orderedPage&&unrepresented.length) {
+    const rawText = unrepresented.join('\n');
     pageBlocks.push({
       id: `unlocated-${entry.sourcePageIndex}`, kind: 'paragraph', rawText,
-      markdown: `**Unlocated OCR text (not positioned on the PDF):**\n\n${orderedPage.unlocatedText.map(escapeMarkdownParagraphText).join('\n\n')}`,
+      markdown: `**Unlocated OCR text (not positioned on the PDF):**\n\n${unrepresented.map(escapeMarkdownParagraphText).join('\n\n')}`,
       pageIndex: entry.sourcePageIndex, pageNumber: entry.pageNumber, pageId: orderedPage.pageId,
       sourceBlockIds: [], sourceLineIds: [], sourceWordIds: [], correctionIds: [],
     });

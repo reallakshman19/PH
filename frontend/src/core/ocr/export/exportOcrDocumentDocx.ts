@@ -1,5 +1,5 @@
 import { throwIfAborted } from '../../cancellation/operationCancellation';
-import { indexOcrSourcePages, sourcePageAlternativeText } from '../ocrPageSourceIndex';
+import { indexOcrSourcePages, sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import type { OcrDocumentResult } from '../types';
 import { convertOcrDocumentToWriterElementsAsync } from '../ocrDocumentToWriterV2';
@@ -41,10 +41,10 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   }
   // Words without physical evidence remain accessible as editable recovery
   // text, not invented positioned Writer overlays.
-  const unlocated=entry.page?.unlocatedText?.filter(text=>text.trim())??[];
+  const unlocated=entry.page?sourceUnrepresentedText(entry.page):[];
   if(unlocated.length){
    const timestamp=result.createdAt;
-   const message='Page '+entry.pageNumber+': text without source coordinates (review placement).';
+   const message='Page '+entry.pageNumber+': text without source coordinates or structured ownership (review placement).';
    warnings.push(message);
    elements.push({id:'source-unlocated-'+entry.sourcePageIndex,documentFingerprint:result.documentFingerprint,pageIndex:index,
     type:'richTextBox',rect:{x:0,y:0,width:1,height:1},plainText:message+'\n'+unlocated.join('\n'),style:{zIndex:0},createdAt:timestamp,updatedAt:timestamp,locked:false,hidden:false});

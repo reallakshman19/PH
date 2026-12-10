@@ -1,4 +1,4 @@
-import { sourcePageAlternativeText } from '../ocrPageSourceIndex';
+import { sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
 import { tableRowsForCsv } from '../../writer-v2/table-pro/tableCsv';
 import { importOcrTable } from '../ocrTableImport';
 import { assertOcrOutput } from '../ocrOutputPolicy';
@@ -301,9 +301,8 @@ export function exportOcrToPlainText(
     }
 
     for(const [ordinal,alternative] of (entry.alternatives??[]).entries())parts.push('Conflicting source reading '+(ordinal+1)+' (review; not verified page content):',sourcePageAlternativeText(alternative));
-    if (entry.page?.unlocatedText?.length) {
-      parts.push('Unlocated OCR text (not positioned on the PDF):', ...entry.page.unlocatedText);
-    }
+    const unrepresented=entry.page?sourceUnrepresentedText(entry.page):[];
+    if(unrepresented.length)parts.push('Unlocated OCR text (not positioned on the PDF):',...unrepresented);
 
     if (i < entries.length - 1 && includeBanners) {
       parts.push('\n');

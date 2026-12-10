@@ -153,7 +153,7 @@ jobs:
           native_text_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-native-page-labels.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-native
           native_status=$?
-          pnpm -C frontend exec playwright test e2e/wp05-real-tesseract.spec.ts e2e/wp05-mixed-sheet-ocr.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-ocr
+          pnpm -C frontend exec playwright test e2e/wp05-real-tesseract.spec.ts e2e/wp05-mixed-sheet-ocr.spec.ts e2e/docx-mega-mixed-corpus.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-ocr
           ocr_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-original-f03-region.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-f03
           f03_status=$?
