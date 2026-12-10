@@ -13,6 +13,8 @@ on:
       - "frontend/e2e/wp05-ocr-area-project.spec.ts"
       - "frontend/e2e/wp05-real-tesseract.spec.ts"
       - "frontend/e2e/wp05-mixed-sheet-ocr.spec.ts"
+      - "frontend/e2e/docx-mega-figure-corpus.spec.ts"
+      - "frontend/e2e/docx-mega-scanned-scale.spec.ts"
       - "frontend/e2e/wp05-original-f03-region.spec.ts"
       - "frontend/e2e/wp05-original-f02-rotated-ocr.spec.ts"
       - "frontend/e2e/fixtures/wp05-source-f01-f08/**"
@@ -96,7 +98,7 @@ jobs:
   wp05-compiled-browser:
     # Playwright 1.60 cannot install Chromium on ubuntu-latest (26.04).
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -153,7 +155,7 @@ jobs:
           native_text_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-native-page-labels.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-native
           native_status=$?
-          pnpm -C frontend exec playwright test e2e/wp05-real-tesseract.spec.ts e2e/wp05-mixed-sheet-ocr.spec.ts e2e/docx-mega-mixed-corpus.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-ocr
+          pnpm -C frontend exec playwright test e2e/wp05-real-tesseract.spec.ts e2e/wp05-mixed-sheet-ocr.spec.ts e2e/docx-mega-mixed-corpus.spec.ts e2e/docx-mega-figure-corpus.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-ocr
           ocr_status=$?
           pnpm -C frontend exec playwright test e2e/wp05-original-f03-region.spec.ts --project=chromium --reporter=line --retries=0 --output=test-results/wp05-f03
           f03_status=$?
@@ -182,6 +184,11 @@ jobs:
           if [ "${native_text_status}" -ne 0 ] || [ "${native_status}" -ne 0 ] || [ "${ocr_status}" -ne 0 ] || [ "${project_status}" -ne 0 ] || [ "${race_status}" -ne 0 ] || [ "${f03_status}" -ne 0 ] || [ "${f02_status}" -ne 0 ] || [ "${wp01_status}" -ne 0 ]; then
             exit 1
           fi
+      - name: Real 158/500-page scanned conversion measurements
+        if: always()
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:5173/Pdf-Hub/
+        run: pnpm -C frontend exec playwright test e2e/docx-mega-scanned-scale.spec.ts --project=chromium --workers=1 --retries=0 --reporter=line --output=test-results/docx-scanned-scale
       - name: Manifest native PDF/ZIP evidence hashes
         if: always()
         run: |
