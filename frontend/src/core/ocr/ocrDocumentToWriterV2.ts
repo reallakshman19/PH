@@ -186,7 +186,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           : (block.text ?? '');
 
         if (!plainText.trim()) return;
-        const verifiedEquation=block.type==='equation'&&block.latexVerified===true&&isLinearSourceEquation(plainText)?plainText:undefined;
+        const verifiedEquation=block.type==='equation'&&block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'&&isLinearSourceEquation(plainText)?plainText:undefined;
         if(block.type==='equation'){
           if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
           else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');

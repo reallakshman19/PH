@@ -1,6 +1,6 @@
 import type { PdfRect } from '../writer-v2/types';
 import type { PageId } from '../pages/types';
-import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection } from './ocrCorrectionOwnership';
+import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection,blockCorrectionReading } from './ocrCorrectionOwnership';
 import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 import type { OcrCorrection,OcrCorrectionTargetType } from './ocrCorrections';
 import type {
@@ -103,13 +103,13 @@ export function buildOcrSearchIndex(
     for(const block of page.blocks){
       if(block.type!=='table'){
         if(includeBlocks||includeCorrections&&relevant.length){
-          const c=find(block.id,'block',block.text??'');
+          const c=find(block.id,'block',blockCorrectionReading(block));
           if(includeBlocks)items.push(blockToSearchItem(docKey,page,block,c));
         }
         continue;
       }
       // Table block corrections are searchable without fabricating a cell.
-      if(includeCorrections&&relevant.length)find(block.id,'block',block.text??'');
+      if(includeCorrections&&relevant.length)find(block.id,'block',blockCorrectionReading(block));
       if(includeTableCells||includeCorrections&&relevant.length)for(const row of block.rows??[])for(const cell of row.cells){
         const correction=find(cell.id,'tableCell',cell.text);
         if(!includeTableCells)continue;
@@ -277,7 +277,7 @@ function blockToSearchItem(
   block: OcrAnyBlock,
   correction?: OcrSearchCorrection,
 ): OcrSearchIndexItem {
-  const text = correction?.correctedText ?? block.text ?? '';
+  const text = correction?.correctedText ?? blockCorrectionReading(block);
 
   return {
     id: `ocr-block:${page.pageIndex ?? 0}:${block.id}`,

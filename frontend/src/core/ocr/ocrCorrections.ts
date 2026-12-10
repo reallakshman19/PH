@@ -1,4 +1,4 @@
-import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection } from './ocrCorrectionOwnership';
+import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection,blockCorrectionReading,correctedEquationEvidence } from './ocrCorrectionOwnership';
 import { editNativeTextRuns } from './nativeOcrTextRuns';
 import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 import { editRuns } from '../../../packages/table-pro/src/content.js';
@@ -392,7 +392,8 @@ export function applyOcrCorrectionsToDocument(
     const updatedLineById = new Map(lines.map((line) => [line.id, line]));
 
     const blocks = rawBlocks.map((block) => {
-      const correction = matching(block.id,'block',block.text??'');
+      const originalReading=blockCorrectionReading(block);
+      const correction = matching(block.id,'block',originalReading);
 
       if (block.type === 'table') {
         return {
@@ -420,7 +421,8 @@ export function applyOcrCorrectionsToDocument(
         return {
           ...block,
           text: correction.correctedText,
-          ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(block.text??'',block.nativeTextRuns,correction.correctedText)}:{}),
+          ...correctedEquationEvidence(block,correction.correctedText),
+          ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(originalReading,block.nativeTextRuns,correction.correctedText)}:{}),
         };
       }
 
@@ -433,7 +435,7 @@ export function applyOcrCorrectionsToDocument(
         return block;
       }
 
-      let nextBlockText = block.text ?? '';
+      let nextBlockText = originalReading;
       const rawJoinedLines = blockLineIds
         .map((lid) => rawLineById.get(lid)?.text)
         .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
@@ -465,14 +467,15 @@ export function applyOcrCorrectionsToDocument(
         }
       }
 
-      if (nextBlockText === block.text) {
+      if (nextBlockText === originalReading) {
         return block;
       }
 
       return {
         ...block,
         text: nextBlockText,
-        ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(block.text??'',block.nativeTextRuns,nextBlockText)}:{}),
+        ...correctedEquationEvidence(block,nextBlockText),
+        ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(originalReading,block.nativeTextRuns,nextBlockText)}:{}),
       };
     });
 

@@ -1323,7 +1323,9 @@ function projectExplicitEquationBlock(input: {
     Boolean(latexCandidate)
     && block.latexVerified !== false
     && block.verificationStatus !== 'unverified'
-    && block.verificationStatus !== 'draft';
+    && block.verificationStatus !== 'draft'
+    // Explicit correction overlays must never republish stale verified math.
+    && !(input.correctionIds.length>0&&rawEqText&&rawEqText!==latexCandidate);
 
   if (hasExplicitConfirmation) {
     return {
