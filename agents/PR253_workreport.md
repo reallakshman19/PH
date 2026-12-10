@@ -7,15 +7,15 @@
 | PR number | 253 |
 | Branch | fix/r02-n01-form-revision-ownership |
 | Base commit | 204a7365e6f3cbbdbf03d241ae91a2b2519573bc |
-| Current HEAD | Production/test head 348ca550ecc3ceb92ec1f2786cb9cb034d45d3d2; subsequent report-only commit |
+| Current HEAD | Production/test revision 78ed5cc705e368d4dae9f196cd7460efc621feb4; subsequent report-only commit |
 | PR status | Draft open |
-| Current stage | Stage 6 — Writer corrective implementation and independent proof |
-| Last completed stage | Stage 5 — actual browser failure RCA |
-| Engineering status | Form 13/13 actual integration; Writer correction implemented, 6/6 real PDF helper cases + 6/6 incompatible inputs + 5/5 seeded wrong outputs; full candidate CI pending |
-| Exact next action | Inspect current-head typecheck, 12 Writer tests, original 13 AcroForm cases and seven-route browser journey; resolve first actual failure |
+| Current stage | Stage 7 — actual CI reconciliation and bookmark compatibility correction |
+| Last completed stage | Stage 6 — common Writer/bookmark ownership implementation |
+| Engineering status | Prior exact head 6319 pass/1 fail/5 skip; Writer12/12, publication14/14; bookmark test compatibility corrected; seven-route browser replay pending |
+| Exact next action | Read exact-head bookmark and seven-route CI; recommend merge only on evidence of corrected journeys and explicit Owner Approved |
 
 ### Handover in 60 seconds
-PR253 draft; base 204a7365e6f3cbbdbf03d241ae91a2b2519573bc; production/test revision 348ca550ecc3ceb92ec1f2786cb9cb034d45d3d2. Earlier CI 48472718203: 6308 portable pass/5 skip, 13/13 new form tests, 14/14 publication tests; extended seven-route test failed at missing original Writer box on all 3 attempts after second native edit. Common transaction rekeys implicit ordinary Writer elements/assets as well as explicit flow/geometry, history reuses same ownership helper, live compatible Writer state refreshed before synchronous commit. Bookmark sidecar is transferred by stable PageId (not blindly by page number) and sidebar ignores superseded loads. New exact pure helper blob 7eb9aad0d75b95356b20f5f310258013045ffabc: 6/6 real-PDF positive revisions, 6/6 incompatible ownership inputs rejected, 3 critical and 2 general seeded wrong PDFs rejected. 12 application helper/export tests and stronger original seven-route browser test including same Writer ID through undo/redo committed; current CI not yet verified. Local Git DNS unavailable. Highest risk: actual transaction/history/IndexedDB/browser lifecycle and new edits during asynchronous transfer; do not claim closure. PR254 exact e3d2102625e44e0084123b3e958f5f1513a6a887 all workflows pass, including 12 scoped frame integration tests. No merge. Proof https://drive.google.com/file/d/1QzUUCCsgdI3BF0QG_Ug3dBaEsMqG8mR3/view.
+Draft PR253 base 204a7365e6f3cbbdbf03d241ae91a2b2519573bc; production revision 78ed5cc705e368d4dae9f196cd7460efc621feb4. Actual previous release job 148922501442: 6319 passed, one failed, five skipped. Writer ownership 12/12, publication14/14; single failure bookmarks.test.ts existing idb wrapper test double has no db.close. Existing optional close convention restored in persistence.ts, no new mock. Browser shards 2/3/4 passed on previous candidate; shard1 cancelled, no successful complete seven-route replay yet. Original data-retention failure not closed until replay. Recurring crop discrepancy remains separately tracked; no fix claimed. Independent prior proof 6 real revisions, 6 incompatible ownership cases, 5 wrong PDFs; scope not full app. Highest risk actual Writer + bookmark persistence after native edit and undo/redo. Next check new head; no merge without Owner Approved. PR254 separate, rebase after PR253 merge. 
 
 ## 1. Mission and Engineering Intent
 Preserve engineering form data across native editing, page transforms and publication. Keep working source, disk receipt/reset baseline and current user value distinct. Reuse existing session generation and physical field/widget references. Do not revive deleted fields, infer identity by field name alone, introduce an application admission gate or duplicate publication store. Scope: AcroForm extraction/ownership, hydration and publication preparation, native-after-form real-PDF regressions. Non-goals: broad native engine rewrite, crop race repair unless evidence demonstrates same cause, new framework.
@@ -27,7 +27,7 @@ Preserve engineering form data across native editing, page transforms and public
 | Bounded production correction | Critical | IMPLEMENTED | 3 | 7 production modules; no parallel store/gate |
 | 13 form lifecycle cases / 5 falsifiers | Critical | VALIDATED | 5 | Prior exact-head 13/13 passed, independent 11/11 and 5/5; rerun current candidate |
 | Browser publication replay | Critical | IN_PROGRESS | 6 | prior 0/3 attempts missing Writer box; corrected common boundary; unchanged failing assertion and stable ID through undo/redo |
-| Writer revision ownership | Critical | IMPLEMENTED | 6 | ordinary boxes/assets; helper 6/6 +6/6 incompatible, 5 wrong outputs rejected; 12 application tests pending |
+| Writer revision ownership | Critical | IN_PROGRESS | 7 | 12/12 actual app helper/export tests passed; original browser journey still not fully verified |
 | Bookmark revision transfer | High | IMPLEMENTED | 6 | persistent page-ID remap and stale load cancellation; browser pending |
 | Main crop retry | High | DEFERRED | 1 | separate root cause investigation |
 ## 3. Engineering Item Register
@@ -45,6 +45,7 @@ Preserve engineering form data across native editing, page transforms and public
 | ISS-006 | Defect path | High | IMPLEMENTED | Revision-keyed custom bookmarks not transferred; source-proved, live output pending | Yes |
 | DEC-005 | Decision | High | ACCEPTED | Reuse common transaction, history, page graph and existing persistence marker | Yes |
 | RISK-005 | Risk | High | INVESTIGATING | New Writer assets/bookmark edits during asynchronous publication or history navigation; full durability not yet proved | Yes |
+| ISS-007 | Test compatibility | Medium | IMPLEMENTED | Existing bookmark idb wrapper test double lacks close; restore shared optional-close convention | Yes |
 
 ISS-001: DocumentWorkspace.tsx lines 885–967, core/pdf-forms/store.ts lines 48–73, core/session/store.ts lines 675–688. Source-derived consequence: text edits may lose engineering form values. Need real PDFs and actual browser journey. RISK-001: do not retag old model before hydration; latest ownership required. RISK-002: physical identity and compatibility, no blind name match. RISK-003: expected CropBox 32/47/199/282, actual 20/30/220/320 at first attempt, candidate retry passed; separate tracking. 
 ## Stage 1 — baseline, technical findings and implementation stages
@@ -69,3 +70,6 @@ Independent proof: exact Git blob 7eb9aad0d75b95356b20f5f310258013045ffabc verif
 ## Current next tasks (supersedes earlier order)
 1. N01C verification: exact current-head 12 Writer cases + 13 form + 14 publication tests, seven output routes, 4 Chromium shards, retain crop mismatch and independent 5 falsifiers; investigate first actual failure rather than weaken assertions. If crop retry persists, isolate it in a focused follow-up (same page physical CropBox before/after undo/redo/save/reopen).
 2. IR-02C: 3 Form patterns x 4 multi-fragment operations, 12 scoped cases + 5 falsifiers; retain PR254 production adapter baseline (12/12 and 6307 portable passes); reuse scoped resolver and copy-on-write rather than rewrite. No merge until explicit owner approval.
+
+## Stage 7 — actual CI and bounded correction
+Prior head a3555e63120050137a4cf3eb939f43c5b7c9513a, job https://github.com/reallakshman19/PH/actions/runs/48479226490/job/148922501442: 6319 pass/1 fail/5 skip; writerRevisionOwnership 12/12 and publicationIntegration 14/14 pass. The only failed test is bookmarks.test.ts line65: TypeError db.close is not a function. New production connection closure matched existing annotation persistence convention using db.close?.() at three sites; closes real IndexedDB connections, compatible with existing test double; no new mock or timeout change. Previous browser shards 2/3/4 passed, shard1 cancelled (superseded). Do not count cancellation as pass or actual browser data loss. Current head 78ed5cc705e368d4dae9f196cd7460efc621feb4 CI in progress at inspection. No independent full transaction/browser execution in local environment; no additional new falsifier claim for this narrow compatibility change. Prior exact ownership proof retained. Merge recommendation: PR253 after new actual tests including previously failing mixed publication complete, with any crop retry documented as residual risk, explicit Owner Approved. PR254 rebase after PR253, verify merged combination, request separate approval. No unrelated roadmap gate.
