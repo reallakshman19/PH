@@ -165,7 +165,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
   // Writer synthetic header. A complex heading stays a real editable row.
   const header=options.useFirstRowAsHeader===true&&nr>1&&Array.from({length:nc},(_,c)=>{
     const id=grid[0][c]!,b=bounds.get(id)!;
-    return b.r0===0&&b.r1===0&&b.c0===c&&b.c1===c&&assigned.get(id)!==undefined&&!assigned.get(id)?.runs?.length;
+    return b.r0===0&&b.r1===0&&b.c0===c&&b.c1===c&&assigned.get(id)!==undefined&&!assigned.get(id)?.runs?.length&&!assigned.get(id)?.sourceStyle;
   }).every(Boolean);
   if(options.useFirstRowAsHeader&&!header)warnings.push('Complex or incomplete heading retained as an editable body row.');
   const offset=header?1:0;

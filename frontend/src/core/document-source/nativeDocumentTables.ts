@@ -8,6 +8,7 @@ import { classifyNativeTextPaint } from './nativeTextVisibility';
 import { readNativeSourceScene } from './nativeSourceScene';
 import { applyNativeTableAppearance } from '../ocr/layout/nativeTableAppearance';
 import { recoverPairedRowTables } from '../ocr/layout/pairedRowStructure';
+import { readNativeFontTypography } from './nativeStandard14Typography';
 import { nativeTableRuns } from './nativeTableRuns';
 import { inspectNativeTableStructure,type NativeTableStructureRequest } from './nativeTableStructure';
 import { runNativeEvidenceWorker } from './nativeEvidenceWorker';
@@ -37,7 +38,7 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
   if(paint==='unsupported')return [];
   if(images.hasRasterImage&&(!images.oneBoxPerPaintPossible||!imageBounds?.length||imageBounds.length!==images.paintOperationCount||
     imageBounds.some(b=>![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<=0||b.height<=0)))return [];
-  const words=nativeTableRuns(text.items,page.pageNumber-1);
+  const words=nativeTableRuns(text.items,page.pageNumber-1,name=>readNativeFontTypography(page,name));
   if(!words.length)return [];
   // Acquire scene before scheduling structure work: nested scheduled reads
   // could otherwise deadlock at concurrency one. Share scene cancellation.
@@ -59,7 +60,7 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
     rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,transform)}))})),
    }));
    const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
-   const candidates=[...structure.tables.map(table=>applyNativeTableAppearance(table,scene,tolerance)),...paired];
+   const candidates=[...structure.tables,...paired].map(table=>applyNativeTableAppearance(table,scene,tolerance,words,transform));
    const found=images.hasRasterImage?candidates.filter(table=>{
     const b=table.bbox??table.rect;
     return !imageBounds!.some(i=>i.x<b.x+b.width&&i.x+i.width>b.x&&i.y<b.y+b.height&&i.y+i.height>b.y);

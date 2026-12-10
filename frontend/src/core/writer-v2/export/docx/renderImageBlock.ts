@@ -66,10 +66,10 @@ export async function renderImageBlock(
   }
 
   const imageParagraph = new Paragraph({
-    ...(caption ? { alignment: AlignmentType.CENTER, keepNext: true } : {}),
+    ...(block.sourceIndent!==undefined?{alignment:AlignmentType.LEFT,indent:{left:ptToTwip(block.sourceIndent)},...(caption?{keepNext:true}:{})}:caption?{alignment:AlignmentType.CENTER,keepNext:true}:{}),
     keepLines: true,
     spacing: {
-      before: 120,
+      before: block.sourceBefore===undefined?120:ptToTwip(block.sourceBefore),
       after: caption ? 40 : 120,
     },
     children: [

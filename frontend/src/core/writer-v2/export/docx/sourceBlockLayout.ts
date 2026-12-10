@@ -13,12 +13,13 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   seen.add(block.elementId);
   const usable=s.width-s.marginLeft-s.marginRight;
   const left=Math.max(0,Math.min(usable,r.x-s.marginLeft));
-  const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom):0;
+  const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom):Math.max(0,r.y-s.marginTop);
   previous={page:block.pageIndex,bottom:r.y+r.height};
   if(block.type==='paragraph'||block.type==='heading'){
-   const width=Math.max(1,Math.min(usable-left,r.width));
+   const width=Math.max(1,Math.min(usable-left,r.width+Math.min(8,r.height*.25)));
    return {...block,typography:{...block.typography,left,right:Math.max(0,usable-left-width),before:gap,after:0}};
   }
+  if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left};
   return block;
  });

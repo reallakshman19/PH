@@ -1,6 +1,7 @@
 import { throwIfAborted } from '../../cancellation/operationCancellation';
 import { indexOcrSourcePages, sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
 import { inferRunningFurniture } from '../layout/runningFurniture';
+import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import type { OcrDocumentResult } from '../types';
@@ -68,10 +69,13 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   const setup=sourceDocxPageSetup(page);
   return setup?{...setup,...(sourcePage?furniture.get(sourcePage)?.setup:{})}:undefined;
  }):undefined;
+ const orderedLayoutPages=new Map(layoutPages.map(p=>[p.pageIndex,sortPageBlocksInReadingOrder(p)]));
  const sourceRects=options.preserveSourcePageGeometry?new Map(elements.flatMap(element=>{
   const entry=entries[element.pageIndex],page=entry?.page;
   if(!page?.viewportTransform||element.id.startsWith('source-')&&element.type!=='imageBox')return [];
-  return [[element.id,projectRectWithAffineTransform(element.rect,page.viewportTransform)] as const];
+  const measured=element.type==='imageBox'?page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]:
+   orderedLayoutPages.get(entry.sourcePageIndex)?.blocks[element.docxOrder??-1]?.rect;
+  return measured?[[element.id,projectRectWithAffineTransform(measured,page.viewportTransform)] as const]:[];
  })):undefined;
  if(furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');

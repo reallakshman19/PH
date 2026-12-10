@@ -1,5 +1,7 @@
 import type {SourceScene} from '../../cad-geometry/sourceScene';
-import type {OcrTableBlock,PdfRect} from '../types';
+import type {NativeTableRun} from '../../document-source/nativeTableRuns';
+import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
+import type {OcrAffineTransform,OcrTableBlock,PdfRect} from '../types';
 import type {WriterTableCellStyle} from '../../writer-v2/types';
 const right=(r:PdfRect)=>r.x+r.width,bottom=(r:PdfRect)=>r.y+r.height;
 const area=(r:PdfRect)=>r.width*r.height;
@@ -7,7 +9,7 @@ const contains=(a:PdfRect,b:PdfRect,t:number)=>a.x<=b.x+t&&a.y<=b.y+t&&right(a)>
 /** Only explicitly painted, axis-aligned rectangles with opaque fill qualify.
  * Avoid treating arbitrary paths, page backgrounds or stroke bounds as shading.
  * Coordinates are the shared displayed source scene, not another PDF parser. */
-export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene,tolerance:number):OcrTableBlock{
+export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene,tolerance:number,words:readonly NativeTableRun[]=[],transform?:OcrAffineTransform):OcrTableBlock{
  const fills=scene.paths.flatMap(path=>{
   if(!path.fillColor||!/^#[0-9a-f]{6}$/i.test(path.fillColor)||path.fillAlpha!==undefined&&path.fillAlpha!==1||path.clips?.length||path.subpaths.length!==1)return [];
   if(!/fill/i.test(path.paintingOp))return [];
@@ -20,11 +22,58 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
   if(new Set(pts.map(p=>(Math.abs(p.x-x)<=tolerance?'l':'r')+(Math.abs(p.y-y)<=tolerance?'t':'b'))).size!==4)return [];
   return [{rect,color:path.fillColor}];
  });
- if(!fills.length)return table;
+ const byId=new Map(words.map(w=>[w.id,w]));
+ const lines=scene.paths.flatMap(path=>{
+  if(!path.strokeColor||!/^#[0-9a-f]{6}$/i.test(path.strokeColor)||!Number.isFinite(path.strokeWidth)||path.strokeWidth<=0||path.strokeAlpha!==undefined&&path.strokeAlpha!==1||path.clips?.length||!/stroke/i.test(path.paintingOp))return [];
+  const segments:{x1:number;y1:number;x2:number;y2:number;color:string;width:number;style:'single'|'dashed'}[]=[];
+  for(const sub of path.subpaths){
+   let start:{x:number;y:number}|undefined,previous:{x:number;y:number}|undefined;
+   for(const op of sub.operations){
+    if(op.type==='move'){start=previous=op.point;continue;}
+    const point=op.type==='line'?op.point:op.type==='close'?start:undefined;
+    if(previous&&point)segments.push({x1:previous.x,y1:previous.y,x2:point.x,y2:point.y,color:path.strokeColor,width:path.strokeWidth,style:path.dashArray?.length?'dashed':'single'});
+    previous=point;
+   }
+  }
+  return segments;
+ });
+ const side=(axis:'x'|'y',at:number,from:number,to:number)=>{
+  const candidates=lines.flatMap(l=>{
+   const [a,b,u,v]=axis==='x'?[l.x1,l.x2,l.y1,l.y2]:[l.y1,l.y2,l.x1,l.x2];
+   return Math.abs(a-at)<=tolerance&&Math.abs(b-at)<=tolerance&&Math.max(u,v)>=from-tolerance&&Math.min(u,v)<=to+tolerance?[{...l,start:Math.min(u,v),end:Math.max(u,v)}]:[];
+  }).sort((a,b)=>a.start-b.start);
+  let reached=from;const used:typeof candidates=[];
+  for(const line of candidates){if(line.start>reached+tolerance)break;if(line.end>reached){reached=line.end;used.push(line);}if(reached>=to-tolerance)break;}
+  const first=used[0];
+  return reached>=to-tolerance&&first&&used.every(l=>l.color===first.color&&l.style===first.style&&Math.abs(l.width-first.width)<.01)?
+   {color:first.color,width:first.width,style:first.style}:undefined;
+ };
  return {...table,rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>{
   const fill=fills.filter(f=>contains(f.rect,cell.bbox,tolerance)).at(-1);
-  if(!fill)return cell;
-  const sourceStyle:WriterTableCellStyle={...cell.sourceStyle,backgroundColor:fill.color};
-  return {...cell,sourceStyle};
+  const b=cell.bbox;
+  const borders={top:side('y',b.y,b.x,right(b)),bottom:side('y',bottom(b),b.x,right(b)),left:side('x',b.x,b.y,bottom(b)),right:side('x',right(b),b.y,bottom(b))};
+  const runs=(cell.sourceRunIds??[]).flatMap(id=>byId.has(id)?[byId.get(id)!]:[]);
+  const complete=runs.length>0&&runs.length===cell.sourceRunIds?.length;
+  const first=runs[0]?.nativeRun;
+  const same=(key:'fontFamily'|'bold'|'italic')=>complete&&first?.typography?.[key]!==undefined&&runs.every(w=>w.nativeRun.typography?.[key]===first?.typography?.[key]);
+  const style:WriterTableCellStyle={...cell.sourceStyle};
+  if(fill)style.backgroundColor=fill.color;
+  if(Object.values(borders).some(Boolean))style.borders={...style.borders,...Object.fromEntries(Object.entries(borders).filter(([,v])=>v!==undefined))};
+  if(same('fontFamily'))style.fontFamily=first?.typography?.fontFamily;
+  if(same('bold'))style.bold=first?.typography?.bold;
+  if(same('italic'))style.italic=first?.typography?.italic;
+  if(complete&&first&&runs.every(w=>Math.abs(w.nativeRun.height-first.height)<.05))style.fontSize=first.height;
+  if(complete&&transform){
+   const rects=runs.map(w=>projectRectWithAffineTransform(w.bbox,transform));
+   const left=Math.min(...rects.map(r=>r.x))-b.x,remaining=right(b)-Math.max(...rects.map(right));
+   if(left>=-tolerance&&remaining>=-tolerance){
+    const evidence=Math.max(tolerance,first?.height??0);
+    if(Math.abs(left-remaining)<=evidence*.25)style.alignment='center';
+    else if(left<=evidence&&remaining>left+evidence)style.alignment='left';
+    else if(remaining<=evidence&&left>remaining+evidence)style.alignment='right';
+    style.padding=Math.max(0,Math.min(left,remaining,evidence*.15));
+   }
+  }
+  return Object.keys(style).length?{...cell,sourceStyle:style}:cell;
  })}))};
 }

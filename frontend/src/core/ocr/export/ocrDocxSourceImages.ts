@@ -21,6 +21,8 @@ export interface OcrDocxSourceOptions {
  preserveSourcePageGeometry?:boolean;
  /** Opt-in continuous editable tables; physical source records stay unchanged. */
  reflowContinuedTables?:boolean;
+ /** Explicit layout-mode choice; default leaves OCR editable. */
+ deduplicateImageText?:boolean;
 }
 function pngDataUrl(bytes:Uint8Array){
  let binary='';
@@ -82,7 +84,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
     const blocks=sortOcrBlocksInReadingOrder([...page.blocks,...markers],{viewportTransform:page.viewportTransform,geometryProvenance:page.geometryProvenance});
     const captions=associateDocxFigureCaptions(page,blocks,new Set(byMarker.keys()));
     const consumed=new Set([...captions.values()].map(c=>c.id));
-    const imageOwned=options.preserveSourcePageGeometry?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
+    const imageOwned=options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
     if(imageOwned.size)warnings.push('Page '+(pageIndex+1)+': '+imageOwned.size+' image-owned OCR text block(s) represented by their source image in layout mode. Editable OCR remains available in auto-flow and OCR review.');
     for(const id of imageOwned)consumed.add(id);
     const retained=blocks.filter(block=>!consumed.has(block.id));

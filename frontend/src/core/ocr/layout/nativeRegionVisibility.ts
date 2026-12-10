@@ -39,7 +39,17 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
  const allUniform=(ids:readonly string[]|undefined)=>!!ids?.length&&ids.every(uniform);
  const blocks=page.blocks.flatMap(block=>{
   if(allUniform(block.wordIds)){block.wordIds!.forEach(id=>hidden.add(id));return [];}
-  if(block.type!=='table')return [block];
+  if(block.type!=='table'){
+   const ids=block.wordIds??[];
+   if(!ids.length||!ids.every(id=>byId.has(id)))return [block];
+   const omitted=ids.filter(uniform);
+   if(!omitted.length)return [block];
+   omitted.forEach(id=>hidden.add(id));
+   const retained=ids.filter(id=>!hidden.has(id)).map(id=>byId.get(id)!);
+   if(!retained.length)return [];
+   const rect=unionBoundingBoxes(retained.map(w=>w.bbox));
+   return [{...block,wordIds:retained.map(w=>w.id),text:retained.map(w=>w.text).join(' '),rect,bbox:rect,nativeTextRuns:undefined}];
+  }
   const t=block as OcrTableBlock;
   let changed=false;
   const rows=t.rows.map(row=>({...row,cells:row.cells.map(cell=>{

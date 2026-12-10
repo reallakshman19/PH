@@ -139,6 +139,8 @@ export interface PortableTableBlock extends PortableBlockSource {
 }
 
 export interface PortableImageBlock extends PortableBlockSource {
+  sourceIndent?:number;
+  sourceBefore?:number;
   type: 'image';
 
   /**
