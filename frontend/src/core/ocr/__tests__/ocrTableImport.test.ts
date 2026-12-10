@@ -57,6 +57,25 @@ describe('shared OCR table import',()=>{
   expect(result.warnings.length).toBeGreaterThan(0);
   expect(result.data.rows.flatMap(row=>row.cells.map(c=>c.text)).filter(Boolean)).toEqual(['Schedule','A','B','C','D']);
  });
+ it('retains measured sparse columns when another cell has no geometry',()=>{
+  const source=complex();
+  source.rows[2].cells.unshift(cell('missing','Recovered B',0,0,0,0));
+  const result=importOcrTable(source);
+  expect(result.data.columns).toHaveLength(3);
+  expect(result.data.rows[2].cells[0].mergedInto).toEqual({rowIndex:1,columnIndex:0});
+  expect(result.data.rows[2].cells[1].text).toBe('Recovered B');
+  expect(result.data.rows[2].cells[2].text).toBe('D');
+ });
+ it('does not guess a column for ambiguous unlocated cells',()=>{
+  const source=complex();
+  source.rows[2].cells=[cell('unknown','Unlocated 99',0,0,0,0)];
+  const result=importOcrTable(source);
+  expect(result.data.columns).toHaveLength(3);
+  expect(result.data.rows[2].cells.slice(1).map(c=>c.text)).toEqual(['','']);
+  expect(result.data.rows[3].cells[0]).toMatchObject({id:'unknown',text:'Unlocated 99'});
+  expect(result.sources.get('unknown')?.id).toBe('unknown');
+  expect(result.warnings.join(' ')).toContain('ambiguous column ownership');
+ });
  it('restores original header content as a normal row when header display is disabled',()=>{
   const block=complex();block.rows=[{id:'h',cells:[cell('x','Label',0,20),cell('y','Value',50,20)]},{id:'r',cells:[cell('a','Pipe',0,0),cell('b','001',50,0)]}];
   const model=setOcrTableReviewHeaderMode(createOcrTableReviewModel(block),false);

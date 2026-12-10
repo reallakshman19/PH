@@ -33,7 +33,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
     box:finiteRect(cell.bbox)?(options.viewportTransform?projectRectWithAffineTransform(cell.bbox,options.viewportTransform):cell.bbox):undefined})));
   const boxes=physical.map(p=>p.box);
   let edges:number[]=[];
-  if(physical.length&&boxes.every(finiteRect)){
+  if(boxes.some(finiteRect)){
     const valid=boxes.filter(finiteRect);
     const typical=valid.map(b=>b.width).sort((a,b)=>a-b)[Math.floor(valid.length/2)];
     const tol=Math.max(.05,Math.min(2,typical*.035));
@@ -52,19 +52,55 @@ export function importOcrTable(block:OcrTableBlock, options:{
   const mark=(p:Placed)=>{for(let y=p.item.r;y<p.item.r+p.rs;y++)for(let x=p.col;x<p.col+p.cs;x++)used.add(key(y,x));};
   const nearest=(v:number)=>edges.reduce((best,x,i)=>Math.abs(x-v)<Math.abs(edges[best]-v)?i:best,0);
   let placed:Placed[]=[];
+  let unresolved:typeof physical=[];
   // Use edges only if every cell's span agrees and every physical cell has a
   // distinct owner. No geometric invention of extra merged cells.
   let geometric=edges.length>1&&(edges.length-1)*nr<=MAX_CELLS;
   if(geometric){
     for(const item of physical){
-      const b=item.box!,col=nearest(b.x),end=nearest(b.x+b.width);
+      if(!item.box)continue;
+      const b=item.box,col=nearest(b.x),end=nearest(b.x+b.width);
       const rs=span(item.cell.rowSpan,nr-item.r),cs=span(item.cell.colSpan,MAX_CELLS);
       if(end-col!==cs||!fits(item.r,col,rs,cs)){geometric=false;break;}
       const p={item,col,rs,cs};mark(p);placed.push(p);
     }
   }
+  if(geometric){
+    // Reserve every located cell first. A missing box may occupy a slot only
+    // when source order, measured neighbors and explicit span leave one choice.
+    // Never shift measured cells merely to accommodate an unlocated reading.
+    const anchors=new Map(placed.map(p=>[p.item,p]));
+    let rowStart=0;
+    for(let i=0;i<physical.length;i++){
+      const item=physical[i];
+      if(i===0||physical[i-1].r!==item.r)rowStart=i;
+      if(item.box)continue;
+      const rs=span(item.cell.rowSpan,nr-item.r),cs=span(item.cell.colSpan,edges.length-1);
+      let lo=0,hi=edges.length-1;
+      for(let j=i-1;j>=rowStart;j--){
+        const prior=anchors.get(physical[j]);
+        if(prior){lo=prior.col+prior.cs;break;}
+      }
+      for(let j=i+1;j<physical.length&&physical[j].r===item.r;j++){
+        const next=anchors.get(physical[j]);
+        if(next){hi=next.col;break;}
+      }
+      const candidates:number[]=[];
+      for(let c=lo;c+cs<=hi;c++){
+        if(fits(item.r,c,rs,cs))candidates.push(c);
+        if(candidates.length>1)break;
+      }
+      // Two consecutive unlocated readings cannot resolve their ownership by
+      // iterating in arbitrary order; keep them separately for review.
+      const adjacentMissing=(i>rowStart&&!physical[i-1].box)||(i+1<physical.length&&physical[i+1].r===item.r&&!physical[i+1].box);
+      if(candidates.length===1&&!adjacentMissing){
+        const p={item,col:candidates[0],rs,cs};mark(p);placed.push(p);anchors.set(item,p);
+      }else unresolved.push(item);
+    }
+    if(unresolved.length)warnings.push(unresolved.length+' cell reading(s) have ambiguous column ownership; retained in editable recovery rows.');
+  }
   if(!geometric){
-    used.clear();placed=[];edges=[];
+    used.clear();placed=[];edges=[];unresolved=[];
     let last=-1,col=0;
     for(const item of physical){
       if(item.r!==last){last=item.r;col=0;}
@@ -77,7 +113,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
     }
     if(physical.some(p=>p.box))warnings.push('Cell geometry was inconsistent; source row order and explicit spans were used.');
   }
-  const nc=placed.reduce((n,p)=>Math.max(n,p.col+p.cs),1);
+  const nc=placed.reduce((n,p)=>Math.max(n,p.col+p.cs),geometric?edges.length-1:1);
   const sums=new Float64Array(nc),counts=new Uint32Array(nc),rowHeights=new Float64Array(nr);
   for(const p of placed)if(p.item.box){
     if(p.cs===1){sums[p.col]+=p.item.box.width;counts[p.col]++;}
@@ -123,6 +159,13 @@ export function importOcrTable(block:OcrTableBlock, options:{
     }),
     defaultCellStyle:{...defaultCellStyle},headerCellStyle:header?{...headerCellStyle}:undefined,
   };
+  for(const item of unresolved){
+    const r=data.rows.length, id=unique(item.cell.id,'unlocated-cell-'+r);
+    sources.set(id,item.cell);
+    data.rows.push({id:unique(undefined,'unlocated-row-'+r),cells:data.columns.map((_,c)=>c===0?{
+      id,text:item.cell.text??'',...(item.cell.runs?{runs:runsFor(item.cell.text??'',item.cell.runs)}:{}),style:{backgroundColor:'#FEF3C7'},
+    }:{id:unique(undefined,'unlocated-cell-'+r+'-'+c),text:''})});
+  }
   // The packing path avoids collisions. If the kernel ever returns a
   // displaced source, keep its content in ordinary editable recovery rows.
   for(const recovered of result.table.recovered){
