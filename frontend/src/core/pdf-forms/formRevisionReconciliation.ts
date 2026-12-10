@@ -33,20 +33,28 @@ export function reconcileFormRevision(fields: readonly AcroFormFieldDescriptor[]
   const sourceValues: Values = Object.fromEntries(fields.map(field => [field.name, clone(field.value)]));
   const initialValues: Values = { ...sourceValues };
   const values: Values = { ...sourceValues };
+  const carried = new Set<string>();
   if (previous) {
     const priorByName = new Map(previous.fields.map(field => [field.name, field]));
     const counts = new Map<string, number>();
+    const priorCounts = new Map<string, number>();
+    for (const field of previous.fields) priorCounts.set(field.name, (priorCounts.get(field.name) ?? 0) + 1);
     for (const field of fields) counts.set(field.name, (counts.get(field.name) ?? 0) + 1);
     for (const field of fields) {
       const name = field.name, prior = priorByName.get(name);
-      if (!prior || counts.get(name) !== 1 || previous.fields.filter(item => item.name === name).length !== 1
+      if (!prior || counts.get(name) !== 1 || priorCounts.get(name) !== 1
         || !samePhysicalField(prior, field)) continue;
       const current = previous.values[name], receipt = previous.initialValues[name];
       if (current === undefined || receipt === undefined) continue;
       if (!formValuesEqual(field.value, previous.sourceValues[name]) && !formValuesEqual(field.value, current)) continue;
       values[name] = clone(current);
       initialValues[name] = clone(receipt);
+      carried.add(name);
     }
   }
-  return { sourceValues, initialValues, values, dirtyFieldNames: Object.keys(values).filter(name => !formValuesEqual(values[name], initialValues[name])) };
+  const conflicts = previous ? Object.keys(previous.values).filter(name => !carried.has(name)
+    && (!formValuesEqual(previous.values[name], previous.sourceValues[name])
+      || !formValuesEqual(previous.initialValues[name], previous.sourceValues[name]))) : [];
+  return { sourceValues, initialValues, values, conflicts,
+    dirtyFieldNames: Object.keys(values).filter(name => !formValuesEqual(values[name], initialValues[name])) };
 }
