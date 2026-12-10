@@ -85,6 +85,8 @@ test('all seven mixed PDF publication routes preserve native edits, Writer, form
   await page.locator('[data-page="1"]').click({position:{x:210,y:395}});
   await expect(page.locator('[data-page="1"] [data-annotation-type="comment"]')).toHaveCount(1);
   await setWriter(page,'WRITER-ONE');
+  const writerId=await page.locator('[data-writer-v2-element-id]').first().getAttribute('data-writer-v2-element-id');
+  expect(writerId).toBeTruthy();
 
   let expectedNativeText = 'EDITED ROW';
   async function check(route:string,bytes:Uint8Array,writer:string,flat:boolean,archival=false){
@@ -136,6 +138,19 @@ test('all seven mixed PDF publication routes preserve native edits, Writer, form
   await expect.poll(async()=>select.locator('option').evaluateAll((nodes,id)=>nodes.some(node=>(node as HTMLOptionElement).value===id),editedId)).toBe(false);
   await expect(form).toHaveValue('PUBLISHED-TAG');
   expectedNativeText = 'FINAL ROW';
+  // Do not recreate the disappeared Writer element or increase the timeout.
+  // Verify the same editable physical object across native history navigation.
+  await expect(select.locator('option').filter({hasText:/^FINAL ROW(?:\s|$)/})).toHaveCount(1);
+  await page.getByTitle('Undo',{exact:true}).click();
+  await expect(select.locator('option').filter({hasText:/^EDITED ROW(?:\s|$)/})).toHaveCount(1);
+  await expect(form).toHaveValue('PUBLISHED-TAG');
+  await page.getByTitle('Redo',{exact:true}).click();
+  await expect(select.locator('option').filter({hasText:/^FINAL ROW(?:\s|$)/})).toHaveCount(1);
+  await expect(form).toHaveValue('PUBLISHED-TAG');
+  await tab(page,'Write');
+  await expect(page.locator('[data-writer-v2-element-id]')).toHaveCount(1);
+  await expect(page.locator('[data-writer-v2-element-id]').first()).toHaveAttribute('data-writer-v2-element-id',writerId!);
+  await expect(page.locator('[data-writer-v2-element-id]').first().getByText('WRITER-ONE',{exact:true})).toBeVisible();
   await setWriter(page,'WRITER-TWO',true);
   await tab(page,'File');await button(page,'Save').click();
   await expect.poll(async()=>{
