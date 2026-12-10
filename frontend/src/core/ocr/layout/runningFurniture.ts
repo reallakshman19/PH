@@ -13,7 +13,7 @@ export function inferRunningFurniture(pages:readonly OcrPageResult[]){
  const add=(key:string,e:Entry)=>{const list=groups.get(key)??[];list.push(e);groups.set(key,list);};
  for(const page of physical)for(const block of page.blocks){
   if(block.type!=='paragraph'&&block.type!=='heading'&&block.type!=='caption')continue;
-  const text=norm(block.text??'');if(!text||text.length>220)continue;
+  const text=norm(block.text??'');if(!text||text.length>120)continue;
   const r=projectRectWithAffineTransform(block.rect,page.viewportTransform!);
   if(r.height>page.height!*.06)continue;
   const role=r.y+r.height<=page.height!*.12?'header':r.y>=page.height!*.88?'footer':undefined;if(!role)continue;
