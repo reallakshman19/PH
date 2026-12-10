@@ -105,6 +105,18 @@ describe('physical AcroForm ownership across native revisions', () => {
     await assertPublishedValue(await published(), 'RECEIPT');
   });
 
+  it('preserves a newer unsaved draft when source incorporates the disk receipt', async () => {
+    const source = await fixture(); await open(source);
+    forms().setFieldValue('tag', 'RECEIPT'); forms().markSaved();
+    forms().setFieldValue('tag', 'DRAFT');
+    await advance(await change(source, doc => doc.getForm().getTextField('tag').setText('RECEIPT')));
+    expect(forms().sourceValues.tag).toBe('RECEIPT');
+    expect(forms().initialValues.tag).toBe('RECEIPT');
+    expect(forms().values.tag).toBe('DRAFT');
+    expect(forms().dirtyFieldNames).toEqual(['tag']);
+    await assertPublishedValue(await published(), 'DRAFT');
+  });
+
   it('does not override an independently changed source field value', async () => {
     const source = await fixture(); await open(source);
     forms().setFieldValue('tag', 'DRAFT');
