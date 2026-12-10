@@ -22,11 +22,20 @@ export function recoverCaptionedBorderlessTables(words:readonly OcrWord[],blocks
   const sorted=region.slice().sort((a,b)=>a.bbox.y-b.bbox.y||a.bbox.x-b.bbox.x);
   const rows:OcrWord[][]=[];
   for(const w of sorted){const last=rows.at(-1);if(last&&Math.abs(w.bbox.y-last[0].bbox.y)<=.4*Math.min(w.bbox.height,last[0].bbox.height))last.push(w);else rows.push([w]);}
-  const selected:OcrWord[][]=[];let lastBottom=bottom(box);
+  const selected:OcrWord[][]=[];let lastBottom=bottom(box),lastTop:number|undefined,rowPitch:number|undefined;
   for(const row of rows){
    const h=Math.max(...row.map(w=>w.bbox.height)),top=Math.min(...row.map(w=>w.bbox.y));
-   if(row.length<2||top-lastBottom>3*h||row.some(w=>w.text.length>80))break;
-   selected.push(row);lastBottom=Math.max(...row.map(w=>bottom(w.bbox)));
+   // Caption gap and table row pitch are separate measured quantities.
+   // Wide engineering rows are legitimate; once two rows establish a pitch,
+   // do not extend through a distant paragraph or a discontinuous row band.
+   const maxGap=rowPitch===undefined?4*h:Math.max(4*h,1.35*rowPitch-h);
+   if(row.length<2||top-lastBottom>maxGap||row.some(w=>w.text.length>80))break;
+   if(lastTop!==undefined){
+    const pitch=top-lastTop;
+    if(rowPitch!==undefined&&(pitch<.65*rowPitch||pitch>1.35*rowPitch))break;
+    rowPitch=rowPitch===undefined?pitch:(rowPitch+pitch)/2;
+   }
+   selected.push(row);lastTop=top;lastBottom=Math.max(...row.map(w=>bottom(w.bbox)));
   }
   if(selected.length<3)continue;
   const tokens=selected.flat(),tokenIds=new Set(tokens.map(w=>w.id));

@@ -23,10 +23,32 @@ async function fixture(pattern:typeof patterns[number]){
 }
 async function inspect(data:Uint8Array,p:number){
   const doc=await getDocument({data:data.slice(),useSystemFonts:true}).promise;
-  try{return (await (await doc.getPage(p)).getTextContent()).items.flatMap(i=>'str'in i&&i.str.trim()?[{text:i.str,transform:i.transform}]:[]);}
+  try{return (await (await doc.getPage(p)).getTextContent()).items.flatMap(i=>'str'in i&&i.str.trim()?[{text:i.str,transform:i.transform,width:i.width}]:[]);}
   finally{await doc.destroy();}
 }
 const normalize=(s:string)=>s.replace(/\s/g,'');
+type Reading=Awaited<ReturnType<typeof inspect>>[number];
+/** PDF.js can split a physical Tj reading into multiple items (CONTROL, Z).
+ * Require a unique exact contiguous reading, then compare ALL original
+ * fragments and transforms. Never allow an undefined/undefined comparison. */
+function controlReading(items:Reading[]){
+ const found:Reading[][]=[];
+ for(let i=0;i<items.length;i++){
+  let text='';
+  for(let j=i;j<items.length;j++){
+   text+=normalize(items[j].text);
+   if(!'CONTROLZ'.startsWith(text))break;
+   if(text==='CONTROLZ'){found.push(items.slice(i,j+1));break;}
+  }
+ }
+ expect(found).toHaveLength(1);
+ return found[0];
+}
+function baselineSpread(items:Reading[],reference:Reading){
+ const [a,b]=reference.transform,n=Math.hypot(a,b);
+ const positions=items.map(item=>(a*item.transform[5]-b*item.transform[4])/n);
+ return Math.max(...positions)-Math.min(...positions);
+}
 for(const pattern of patterns)for(const operation of ops){
   test(`scoped Form row ${pattern}: ${operation} survives actual editable PDF publication`,async({page})=>{
     const bytes=await fixture(pattern),prior=await inspect(bytes,1);
@@ -39,6 +61,7 @@ for(const pattern of patterns)for(const operation of ops){
     await expect(rows).toHaveCount(2);
     const rowId=(await rows.first().getAttribute('value'))!;
     await select.selectOption(rowId);
+    await expect(page.getByTitle('Undo',{exact:true})).toBeDisabled();
     if(operation==='apply'){
       await page.getByTestId('existing-text-replacement-input').fill('BA DC FE HG');
       await page.getByTestId('existing-text-check-btn').click();
@@ -61,7 +84,11 @@ for(const pattern of patterns)for(const operation of ops){
       if(operation==='move')await page.mouse.move(x+12*scale,y,{steps:10});
       else await page.mouse.move(x-38*scale*baseline[0],y+38*scale*baseline[1],{steps:10});
       await page.mouse.up();
-      await expect(page.getByText(operation==='move'?'Text frame moved':'Text frame resized',{exact:true})).toBeVisible();
+      if(operation==='move')await expect(page.getByText('Text frame moved',{exact:true})).toBeVisible();
+      // The resize journey can remount the selection before the transient
+      // toast is observed. Await the history commit, then prove actual PDF
+      // line geometry below rather than relying on a notification lifetime.
+      else await expect(page.getByTitle('Undo',{exact:true})).toBeEnabled();
     }
     await expect(page.getByTitle('Undo',{exact:true})).toBeEnabled();
     await page.getByRole('tab',{name:'File',exact:true}).click();
@@ -73,9 +100,8 @@ for(const pattern of patterns)for(const operation of ops){
     // Identify the untouched control from the original extractor output, not
     // a guessed PDF.js whitespace representation. Require exactly one control
     // on each invocation and exact text AND transform equality after editing.
-    const originalControls=prior.filter(i=>i.transform[5]>350&&normalize(i.text)==='CONTROLZ');
-    const actualControls=top.filter(i=>normalize(i.text)==='CONTROLZ');
-    expect(originalControls).toHaveLength(1);
+    const originalControls=controlReading(prior.filter(i=>i.transform[5]>350));
+    const actualControls=controlReading(top);
     expect(actualControls).toEqual(originalControls);
     const edited=top.filter(i=>!actualControls.includes(i));
     const text=normalize(edited.map(i=>i.text).join(''));
@@ -85,6 +111,10 @@ for(const pattern of patterns)for(const operation of ops){
       expect(edited[0].transform[4]-original.transform[4]).toBeCloseTo(12,0);
       expect(edited[0].transform[5]-original.transform[5]).toBeCloseTo(0,0);
     }
-    if(operation==='resize')expect(edited.length).toBeGreaterThan(1);
+    if(operation==='resize'){
+      const original=prior.filter(i=>i.transform[5]>350&&!originalControls.includes(i));
+      expect(edited.length).toBeGreaterThan(1);
+      expect(baselineSpread(edited,original[0])).toBeGreaterThan(baselineSpread(original,original[0])+1);
+    }
   });
 }

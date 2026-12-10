@@ -63,6 +63,8 @@ export interface RunOcrJobInput {
 }
 
 export interface OcrJobRunnerSnapshot {
+  /** Set only by the live integration path for unchanged immutable evidence. */
+  progressOnly?: boolean;
   job: OcrJob;
   partialResult: OcrDocumentResult;
   preflight: OcrPreflightResult;

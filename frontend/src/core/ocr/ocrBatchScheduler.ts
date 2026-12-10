@@ -78,6 +78,8 @@ export interface RunOcrBatchSchedulerInput<TInput, TOutput> {
     output: TOutput,
     batchIndex: number,
   ) => Promise<void> | void;
+  /** Callers with their own incremental result owner need no second retained output list. */
+  retainResults?: boolean;
   recycleAfterBatch?: boolean;
   onRecycleWorker?: (batchIndex: number) => Promise<void> | void;
 }
@@ -294,7 +296,7 @@ export async function runOcrBatchScheduler<TInput, TOutput>(
           completedDurations.push(endTime - startTime);
         }
 
-        results.push({
+        if(input.retainResults!==false)results.push({
           taskId: task.id,
           pageIndexes: [...task.pageIndexes],
           output,

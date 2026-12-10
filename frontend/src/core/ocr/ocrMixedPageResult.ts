@@ -1,3 +1,4 @@
+import { equivalentMixedTableOwners } from './ocrMixedTableOwnership';
 import { hasVerifiedImageSupplement } from './ocrImageSupplementEvidence';
 import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
 import { sortOcrBlocksInReadingOrder } from './layout/readingOrderSorter';
@@ -56,6 +57,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
       else buckets.set(key, [word]);
     }
   }
+  const duplicateTables=native.geometryProvenance==='pdf-user-space-v2'?equivalentMixedTableOwners(native.blocks,scan?.blocks??[]):new Set();
   const suppressed: OcrWord[] = [];
   const conflictingReadings = new Set<string>();
   const words = (scan?.words ?? []).filter((word) => {
@@ -87,6 +89,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
   const affectedLineIds = new Set(suppressed.flatMap((word) => word.lineId ?? []));
   const affectedBlockIds = new Set(suppressed.flatMap((word) => word.blockId ?? []));
   const blocks = (scan?.blocks ?? []).flatMap((block) => {
+    if(duplicateTables.has(block))return [];
     if (block.type === 'table') {
       // Table cells are the structured source. Page-level word overlaps
       // cannot establish ownership of a cell or replace its original text.

@@ -1,3 +1,4 @@
+import {sameOcrProgressEvidence} from './ocrProgressEvidence';
 import type { PageId } from '../pages/types';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
@@ -342,6 +343,7 @@ export async function runFinalOcrIntegrationJob(
     tasks: batchPlan.batchTasks,
     concurrency: 1,
     signal: input.signal,
+    retainResults:false,
     recycleAfterBatch: input.recycleAfterBatch ?? Boolean(input.onRecycleWorker),
     onBatchCheckpoint: async (task, batchResult, batchIndex) => {
       if (input.onBatchCheckpoint) {
@@ -382,6 +384,7 @@ export async function runFinalOcrIntegrationJob(
       const reportedPages = new Map<number, OcrPageResult>();
       const lastReportedSource=new Map<number,OcrPageResult>();
       let liveMergedPages:OcrPageResult[]|undefined;
+      let previousLiveEvidence:OcrDocumentResult|undefined;
       const measurement: OcrBatchBoundaryMeasurement = {
         batchIndex: task.index,
         pageIndexes: [...task.pageIndexes],
@@ -507,8 +510,15 @@ export async function runFinalOcrIntegrationJob(
                 totalRequested,
                 settledBeforeBatch + (snapshot.job.progress?.completedPages ?? 0),
               );
+              const liveEvidence:OcrDocumentResult={
+                ...snapshot.partialResult,pages:liveMergedPages,
+                diagnostics:[...cumulativeDiagnostics,...snapshot.partialResult.diagnostics],coverage,
+              };
+              const progressOnly=snapshot.job.status==='running'&&sameOcrProgressEvidence(previousLiveEvidence,liveEvidence);
+              previousLiveEvidence=liveEvidence;
               input.onProgress?.({
                 ...snapshot,
+                progressOnly,
                 job: {
                   ...snapshot.job,
                   id: input.id,
@@ -523,12 +533,7 @@ export async function runFinalOcrIntegrationJob(
                     totalBatches: batchPlan.batchTasks.length,
                   },
                 },
-                partialResult: {
-                  ...snapshot.partialResult,
-                  pages: liveMergedPages,
-                  diagnostics: [...cumulativeDiagnostics, ...snapshot.partialResult.diagnostics],
-                  coverage,
-                },
+                partialResult:liveEvidence,
               });
             },
           }),

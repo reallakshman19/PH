@@ -29,7 +29,12 @@ export function recoverOcrTableForInsertion(input:{
       if(residual.length){
         const text=joinWords(residual);
         const columns=Math.max(1,...rows.map(row=>row.cells.reduce((n,c)=>n+(c.colSpan??1),0)));
-        rows.push({id:input.id+'-residual-row',cells:[{id:input.id+'-residual-cell',text,confidence:0,bbox:display,colSpan:columns,rowSpan:1}]});
+        // The note's editable merged cell spans the actual grid, not the
+        // larger user selection (which may include margins and annotations).
+        const measured=residual.map(word=>project(word.bbox));
+        const y=Math.min(...measured.map(box=>box.y)),bottom=Math.max(...measured.map(box=>box.y+box.height));
+        const bbox={x:grid.rect.x,y,width:grid.rect.width,height:bottom-y};
+        rows.push({id:input.id+'-residual-row',cells:[{id:input.id+'-residual-cell',text,confidence:0,bbox,colSpan:columns,rowSpan:1}]});
         warnings.push('Unassigned recognized text retained in a separate editable recovery row; not assigned to guessed columns.');
       }
       return {block:{...grid,id:input.id,rect:display,bbox:display,rows,text:joinWords(words)},
