@@ -39,7 +39,7 @@ import type { WriterElementV2 } from '@/core/writer-v2/types';
 import type {WriterAssetRecordV2} from '@/core/writer-v2/persistence/indexedDbWriterStore';
 import {persistWriterAssetReferences} from '@/core/writer-v2/persistence/writerAssetDurability';
 import { normalizeWriterPageAnchors } from '@/core/writer-v2/writerPageAnchor';
-import { publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '@/core/writer-v2/persistence/writerFlowRevision';
+import { ownsPdfOverlayRevision, publishPdfFlowRevision, rekeyPdfFlowWriterRevision } from '@/core/writer-v2/persistence/writerFlowRevision';
 import {
   cloneOcrPageAnchoredState,
   normalizeOcrPageAnchoredState,
@@ -400,13 +400,6 @@ export async function commitDocumentMutation(
     input.nextAnnotations ?? annotationState.annotations,
     pageGraphForCommit,
   );
-  const writerElementsToCommit =
-    input.nextWriterElements === undefined
-      ? undefined
-      : normalizeWriterPageAnchors(
-          input.nextWriterElements,
-          pageGraphForCommit,
-        );
   const ocrBefore = normalizeOcrPageAnchoredState(
     currentOcrPageState(),
     sessionSnapshot.pageGraph,
@@ -529,9 +522,18 @@ export async function commitDocumentMutation(
   assertDocumentMutationOwner(owner);
   assertMaterializedAnnotationSnapshot();
   const annotationSnapshot = useAnnotationStore.getState();
-  const writerSnapshot = useWriterV2Store.getState();
+  let writerSnapshot = useWriterV2Store.getState();
+  // Ordinary native content edits need no explicit Writer geometry transform,
+  // but the live overlay still belongs to the next PDF revision.
+  const implicitWriterTransfer = input.nextWriterElements === undefined;
+  const writerElementsFor = (current: typeof writerSnapshot) => {
+    const elements = input.nextWriterElements ?? (ownsPdfOverlayRevision(current, sessionSnapshot.documentKey)
+      ? current.elements : undefined);
+    return elements === undefined ? undefined : normalizeWriterPageAnchors(elements, pageGraphForCommit);
+  };
+  let writerElementsToCommit = writerElementsFor(writerSnapshot);
   const ocrStoreSnapshot = useOcrStore.getState();
-  const writerBefore = writerHistorySnapshot();
+  let writerBefore = writerHistorySnapshot();
   // Preserve immutable asset identities used by either history direction. The
   // existing asset store is revision-scoped, so retain both ownership keys.
   const stagedWriterAssets=input.nextWriterAssets??[];
@@ -623,6 +625,16 @@ export async function commitDocumentMutation(
 
   assertDocumentMutationOwner(owner);
   assertMaterializedAnnotationSnapshot();
+  // Journal preparation is asynchronous. Retain newer live ordinary Writer
+  // edits rather than overwrite them with an earlier implicit snapshot.
+  if (implicitWriterTransfer && useWriterV2Store.getState() !== writerSnapshot) {
+    writerSnapshot = useWriterV2Store.getState();
+    writerBefore = writerHistorySnapshot();
+    writerElementsToCommit = writerElementsFor(writerSnapshot);
+    beforeSnapshot.writer = writerSnapshot;
+    // New assets remain live and are persisted by the existing Writer autosave.
+    mergedWriterAssets = undefined;
+  }
   try {input.assertPreparedOutputSource?.();}catch(error){throw new DocumentMutationTransactionError('prepare','Prepared output source changed; original retained.',error);}
   try {
     useSessionStore.getState().commitMutation({
@@ -657,7 +669,7 @@ export async function commitDocumentMutation(
         allowedIds.has(id)
       );
       const revision = rekeyPdfFlowWriterRevision(currentWriter, sessionSnapshot.documentKey, nextDocumentKey, afterPageCount,
-        writerElementsToCommit, Boolean(input.ocrCropChanges)||!!mergedWriterAssets||!!input.assertPreparedOutputSource);
+        writerElementsToCommit);
       useWriterV2Store.setState({
         elements: writerElementsToCommit,
         ...revision,
