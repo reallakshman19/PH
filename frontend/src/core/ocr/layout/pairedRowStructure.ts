@@ -107,11 +107,11 @@ function asPair(row:Item[],minGutter?:number):Pair|undefined{
  const h=median(sorted.map(i=>i.box.height));
  const gaps=sorted.slice(1).map((i,j)=>({index:j+1,gap:i.box.x-right(sorted[j].box)})).sort((a,b)=>b.gap-a.gap);
  const cut=gaps[0];
- if(!cut||cut.gap<Math.max(minGutter??0,1.5*h)||gaps[1]?.gap>=cut.gap*.75)return;
+ if(!cut||cut.gap<Math.max(minGutter??0,1.5*h)||(gaps[1]?.gap??0)>=Math.max(minGutter??0,1.5*h))return;
  const left=sorted.slice(0,cut.index),rightItems=sorted.slice(cut.index),key=text(left),value=text(rightItems);
  // Compact identifiers, labels and field keys; normal sentences do not
  // become keys merely because a separate text column begins at the same Y.
- if(key.length>24||key.split(/\s+/).length>3||!/[\p{L}\p{N}]/u.test(key)||/[.!?]$/.test(key)||!value||value.length>160)return;
+ if(key.length>24||key.split(/\s+/).length>3||!/\p{L}/u.test(key)||/[.!?]$/.test(key)||!value||value.length>160)return;
  const l=union(left.map(i=>i.box)),r=union(rightItems.map(i=>i.box));
  if(Math.abs(mid(l)-mid(r))>.5*h||l.width>Math.max(4*h,r.width*1.25))return;
  return {left,right:rightItems,l,r,y:(mid(l)+mid(r))/2,height:h};

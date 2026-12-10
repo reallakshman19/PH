@@ -197,7 +197,7 @@ export function validateRectangularOcrTable(
   }
 
   // Reject speculative 2-column splits of continuous wrapped prose paragraphs
-  if (nonEmptyRows.length <= 3 && maxCols === 2) {
+  if (maxCols === 2) {
     const rowWords = nonEmptyRows.map((r) =>
       (r.cells ?? []).map((c) => (c.text ?? '').trim().split(/\s+/).filter(Boolean)),
     );
@@ -211,7 +211,8 @@ export function validateRectangularOcrTable(
       const right = rw[1]?.join(' ') ?? '';
       return /^[a-z]/.test(right) && !/[.?!:]$/.test(left);
     });
-    if (!hasCompactHeaderRow && allCellsLongProse && wrappedAcrossCols) {
+    const continuousLanes=rowWords.slice(1).filter(rw=>rw.every(w=>/^[a-z]/.test(w.join('')))).length;
+    if (!hasCompactHeaderRow && allCellsLongProse && wrappedAcrossCols && (nonEmptyRows.length<=3||continuousLanes>=Math.ceil((rowWords.length-1)/2))) {
       return {
         valid: false,
         reason: 'speculative-wrapped-prose-split',

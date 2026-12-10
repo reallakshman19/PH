@@ -6,6 +6,7 @@ import { readNativePageTextContent } from './nativePageTextContent';
 import { readNativePageOperators,nativePageImagePaint } from './nativePageOperators';
 import { classifyNativeTextPaint } from './nativeTextVisibility';
 import { readNativeSourceScene } from './nativeSourceScene';
+import { recoverPairedRowTables } from '../ocr/layout/pairedRowStructure';
 import { nativeTableRuns } from './nativeTableRuns';
 import { inspectNativeTableStructure,type NativeTableStructureRequest } from './nativeTableStructure';
 import { runNativeEvidenceWorker } from './nativeEvidenceWorker';
@@ -51,10 +52,16 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
    }
    // An image intersecting a grid may contain missing cell readings. Leave
    // that grid on the existing raster reconciliation path.
-   const found=images.hasRasterImage?structure.tables.filter(table=>{
+   const ruledOwners=new Set(structure.tables.flatMap(table=>table.wordIds??[]));
+   const paired=recoverPairedRowTables({words:words.filter(word=>!ruledOwners.has(word.id)),pageIndex:page.pageNumber-1,viewportTransform:transform}).map(table=>({
+    ...table,rect:projectRectWithAffineTransform(table.rect,transform),bbox:projectRectWithAffineTransform(table.bbox??table.rect,transform),
+    rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,transform)}))})),
+   }));
+   const candidates=[...structure.tables,...paired];
+   const found=images.hasRasterImage?candidates.filter(table=>{
     const b=table.bbox??table.rect;
     return !imageBounds!.some(i=>i.x<b.x+b.width&&i.x+i.width>b.x&&i.y<b.y+b.height&&i.y+i.height>b.y);
-   }):structure.tables;
+   }):candidates;
    const result=paint==='clipped'?found.map(table=>({...table,verificationStatus:'draft' as const,readingWarnings:[...(table.readingWarnings??[]),'Source clipping may affect native text visibility.']})):found;
    const cells=result.flatMap(table=>table.rows.flatMap(row=>row.cells));
    const chars=cells.reduce((sum,cell)=>sum+cell.text.length+cell.id.length+(cell.runs??[]).reduce((n,run)=>n+run.text.length+16,0)+(cell.sourceRunIds??[]).reduce((n,id)=>n+id.length,0),0);

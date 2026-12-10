@@ -131,6 +131,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
         if (!includeTables) return;
 
         const tableBlock = block as OcrTableBlock;
+        warnings.push(...(tableBlock.readingWarnings??[]).map(message=>'Page '+(pageIndex+1)+': '+message));
         const fallback=!tableBlock.rows?.some(row=>row.cells.length)?recoverOcrTableForInsertion({
           id:tableBlock.id,pageIndex,rect,words:page.words??[],viewportTransform:page.viewportTransform,text:tableBlock.text,
         }):undefined;

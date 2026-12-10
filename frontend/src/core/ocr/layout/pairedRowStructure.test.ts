@@ -5,7 +5,7 @@ import {detectOcrTables} from '../tables/ocrTableDetector';
 import {structureRecognizedOcrPage} from './ocrRecognizedStructure';
 
 const labels=['A/G','APS','B/G','CA','CS','OD','PL','SP'];
-const definitions=['ABOVE GROUND','AMAL PRODUCTION STATION','BELOW GROUND','CORROSION ALLOWANCE','CARBON STEEL','OUTSIDE DIAMETER','PIPELINE','SPECIFICATION (PDO)'];
+const definitions=['ABOVE GROUND','CENTRAL PUMP STATION','BELOW GROUND','CORROSION ALLOWANCE','CARBON STEEL','OUTSIDE DIAMETER','PIPELINE','STANDARD SPECIFICATION'];
 const widths=[77.8,137,79.4,121.8,74.2,93.5,42.8,101.8];
 const ys=[89.2,106.3,123.4,140.6,156.8,173,190.2,207.7];
 const word=(id:string,text:string,x:number,y:number,width:number):OcrWord=>({id,pageIndex:3,text,normalizedText:text,confidence:.97,bbox:{x,y,width,height:9.4}});
@@ -21,8 +21,9 @@ describe('shared paired-row source intelligence',()=>{
   expect(t[0].rows.flatMap(r=>r.cells.flatMap(c=>c.sourceRunIds??[]))).toHaveLength(16);
  });
  it('CF2: independent prose columns must not become paired tables',()=>{
-  const w=ys.flatMap((y,i)=>[word('l'+i,'The independent column continues with narrative '+i,30,y,180),word('r'+i,'Another independent paragraph continues here '+i,290,y,180)]);
+  const w=ys.flatMap((y,i)=>[word('l'+i,i===0?'The independent column continues here':'with independent narrative lines '+i,30,y,180),word('r'+i,i===0?'Another independent paragraph begins here':'and continues its separate discussion '+i,290,y,180)]);
   expect(recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left'})).toEqual([]);
+  expect(detectOcrTables({words:w,pageIndex:3,pageWidth:612,pageHeight:792,coordinateOrigin:'top-left'})).toEqual([]);
  });
  it('CF3: native coordinate projection preserves row order and geometry',()=>{
   const w=fixture().map(x=>({...x,bbox:{...x.bbox,y:792-x.bbox.y-x.bbox.height}}));
