@@ -55,10 +55,16 @@ describe.each(patterns)('scope-local frame reflow: %s',pattern=>{
     const actual=await read(output,1);
     expect(await read(output,2)).toEqual(beforeOther);
     expect(actual.filter(x=>x.y<350)).toEqual(source.filter(x=>x.y<350));
-    const controlBefore=source.find(x=>x.text.trim()==='Z'&&x.y>350);
-    const controlAfter=actual.find(x=>x.text.trim()==='Z'&&x.y>350);
-    // PDF.js may merge adjacent original shows; compare physical Z endpoint separately below.
-    if(controlBefore)expect(controlAfter).toEqual(controlBefore);
+    // PDF.js may merge adjacent shows. Compare the actual physical Z show
+    // in the re-opened parsed source as well as the independent reader.
+    const originalZ=f.spans.find(x=>x.text==='Z'&&x.transform[5]>350)!;
+    expect(originalZ).toBeDefined();
+    const reopenedForCursor=await f.lib.PDFDocument.load(output);
+    const newContent=readExistingTextPageContentStreamsFromDocument(reopenedForCursor,0,f.lib);
+    const newZ=listNativeFormTextSourceItems(reopenedForCursor,f.lib,newContent,context)
+      .find(x=>x.text==='Z'&&x.transform[5]>350)!;
+    expect(newZ).toBeDefined();
+    newZ.transform.forEach((value,index)=>expect(value).toBeCloseTo(originalZ.transform[index],5));
     const top=actual.filter(x=>x.y>350).map(x=>x.text).join(' ').replace(/\s/g,'');
     expect(top.match(/ALPHABETAGAMMA/g)).toHaveLength(1);
     expect(top.match(/DELTAEPSILON/g)).toHaveLength(1);
