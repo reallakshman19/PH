@@ -26,6 +26,15 @@ describe('geometry-owned OCR comparison',()=>{
   const out=compareOcrLineReadings(p,0,[alt('x','inside',20,100),alt('y','native',20,80),alt('z','outside',20,200)],{x:0,y:50,width:150,height:100})!;
   expect(out.pairs).toHaveLength(1);expect(out.unmatchedPrimary).toBe(0);expect(out.unmatchedAlternate).toBe(1);
  });
+ it('CF4: measured detector margin may be taller than ink while a merged detection remains ambiguous',()=>{
+  const p=page([line('a','m/s?',20,100),line('b','GM/r?',20,140)]);
+  const padded={...alt('x','m/s²',18,90,106),bbox:{x:18,y:90,width:106,height:32}};
+  const overTall={...alt('z','merged',18,90,106),bbox:{x:18,y:90,width:106,height:74}};
+  const out=compareOcrLineReadings(p,0,[padded,overTall])!;
+  expect(out.pairs.map(x=>x.primary.id)).toEqual(['a']);
+  expect(out.pairs[0].alternate.text).toBe('m/s²');
+  expect(out.unmatchedAlternate).toBe(1);
+ });
  it('GF2: foreign or unmeasured primary pages cannot produce spatial comparison',()=>{
   const p=page([line('a','same',20,100)]);const b=[alt('x','same',20,100)];
   expect(compareOcrLineReadings(p,1,b)).toBeUndefined();
