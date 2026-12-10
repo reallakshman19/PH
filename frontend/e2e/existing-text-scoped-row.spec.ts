@@ -70,12 +70,18 @@ for(const pattern of patterns)for(const operation of ops){
     expect(await inspect(output,2)).toEqual(await inspect(bytes,2));
     expect(actual.filter(i=>i.transform[5]<350)).toEqual(prior.filter(i=>i.transform[5]<350));
     const top=actual.filter(i=>i.transform[5]>350);
-    expect(top.find(i=>i.text==='CONTROL Z')).toEqual(prior.find(i=>i.text==='CONTROL Z'&&i.transform[5]>350));
-    const edited=top.filter(i=>i.text!=='CONTROL Z');
+    // Identify the untouched control from the original extractor output, not
+    // a guessed PDF.js whitespace representation. Require exactly one control
+    // on each invocation and exact text AND transform equality after editing.
+    const originalControls=prior.filter(i=>i.transform[5]>350&&normalize(i.text)==='CONTROLZ');
+    const actualControls=top.filter(i=>normalize(i.text)==='CONTROLZ');
+    expect(originalControls).toHaveLength(1);
+    expect(actualControls).toEqual(originalControls);
+    const edited=top.filter(i=>!actualControls.includes(i));
     const text=normalize(edited.map(i=>i.text).join(''));
     expect(text).toBe(operation==='apply'?'BADCFEHG':operation==='delete'?'':'ABCDEFGH');
     if(operation==='move'){
-      const original=prior.find(i=>i.transform[5]>350&&i.text!=='CONTROL Z')!;
+      const original=prior.find(i=>i.transform[5]>350&&!originalControls.includes(i))!;
       expect(edited[0].transform[4]-original.transform[4]).toBeCloseTo(12,0);
       expect(edited[0].transform[5]-original.transform[5]).toBeCloseTo(0,0);
     }

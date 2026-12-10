@@ -150,11 +150,10 @@ function writerElementToPortableBlocks(
       return [result.block];
     }
 
+    const retained=element.plainText?.trim();
     return [
-      createFallbackParagraph(
-        element.plainText?.trim()||'[Invalid table]',
-        element,
-      ),
+      createFallbackParagraph('[Invalid table]',element),
+      ...(retained&&retained!=='[Invalid table]'?[createFallbackParagraph(retained,element)]:[]),
     ];
   }
 
