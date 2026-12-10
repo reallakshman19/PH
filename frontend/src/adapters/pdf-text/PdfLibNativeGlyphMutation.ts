@@ -13,6 +13,7 @@ import { existingTextFontBox } from './PdfLibExistingTextFont';
 import { extractResourceFonts } from './PdfLibFontExtractor';
 import { applyExistingFormTextPlan } from './PdfLibExistingTextForms';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
+import { resolveScopedFormRow } from './scopedFormRows';
 import { installNativePageContentPatch } from './PdfLibExistingTextReplacement';
 
 type Doc = import('pdf-lib').PDFDocument;
@@ -122,7 +123,7 @@ function observedReplacement(text: string, pieces: readonly ShowPiece[], bytes: 
 }
 /** Common physical mutation entry point for direct-page and nested Form shows.
  * It mutates only the caller's private working document; caller owns the transaction and save. */
-export function applyNativeGlyphMutationToDocument(document: Doc, lib: Lib, input: NativeGlyphEditIntent) {
+function prepareGlyphEdit(document: Doc, lib: Lib, input: NativeGlyphEditIntent) {
   const {span,range,edit,signal}=input;
   const source=resolve(document,lib,span,input.currentRevisionId,signal);
   const {pieces,state,owned}=inventory(source,lib);
@@ -134,6 +135,46 @@ export function applyNativeGlyphMutationToDocument(document: Doc, lib: Lib, inpu
   else mutation=edit;
   const plan=planGlyphMutation(pieces,state,range,span.text,mutation);
   const warnings=movementAdvisories(source,lib,owned,plan.selected,mutation);
+  return {source,plan,warnings};
+}
+
+/** Entire scoped row, one private Form installation. Plan all physical
+ * slots against original offsets before publishing any rewritten bytes. */
+function applyScopedRowGlyphMutation(document: Doc, lib: Lib, input: NativeGlyphEditIntent) {
+  const {span,range,edit,signal}=input;
+  if(range.start!==0 || range.end!==span.text.length) throw Error('Select a complete Form row for this operation.');
+  const runs=resolveScopedFormRow(document,lib,span,input.currentRevisionId,signal);
+  const members=span.nativeRow!;
+  const replacement=edit.kind==='replace'?edit.text:undefined;
+  if(replacement!==undefined && replacement.length!==span.text.length)
+    throw Error('Use frame reflow for a change that does not preserve the original text slots.');
+  let end=0;
+  const prepared=runs.map((run,i)=>{
+    const r=members[i].range;
+    if(replacement!==undefined && replacement.slice(end,r.start)!==span.text.slice(end,r.start))
+      throw Error('Position-inferred spaces are not physical glyphs.');
+    end=r.end;
+    const local:NativeGlyphEdit=edit.kind==='replace'?{kind:'replace',text:edit.text.slice(r.start,r.end)}:edit;
+    return prepareGlyphEdit(document,lib,{...input,span:run,range:{start:0,end:run.text.length},edit:local});
+  });
+  if(replacement!==undefined && replacement.slice(end)!==span.text.slice(end))
+    throw Error('Position-inferred spaces are not physical glyphs.');
+  const {leaf,links}=prepared[0].source;
+  if(!links.length || prepared.some(p=>p.source.leaf.stream.streamRef!==leaf.stream.streamRef ||
+     p.source.links.length!==links.length))throw Error('The selected row crosses source streams.');
+  throwIfAborted(signal,'apply native Form row mutation');
+  applyExistingFormTextPlan({document,lib,leaf,links,patches:prepared.map(({source,plan})=>({
+    start:source.leaf.start,end:source.leaf.end,bytes:new TextEncoder().encode(plan.payload),
+  }))},span.pageIndex,signal);
+  return {expectedAfter:edit.kind==='delete'?'':replacement??span.text,
+    sourceAdvance:prepared.reduce((n,p)=>n+p.plan.sourceAdvance,0),
+    warnings:[...new Set(prepared.flatMap(p=>p.warnings))]};
+}
+
+export function applyNativeGlyphMutationToDocument(document: Doc, lib: Lib, input: NativeGlyphEditIntent) {
+  const {span,signal}=input;
+  if(span.nativeRow && span.nativeSource?.formPath) return applyScopedRowGlyphMutation(document,lib,input);
+  const {source,plan,warnings}=prepareGlyphEdit(document,lib,input);
   throwIfAborted(signal,'apply native glyph mutation');
   const {leaf,links}=source;
   if (links.length) applyExistingFormTextPlan({document,lib,leaf,links,payload:plan.payload},span.pageIndex,signal);
