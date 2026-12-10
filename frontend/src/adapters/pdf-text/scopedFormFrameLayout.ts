@@ -49,6 +49,9 @@ export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly 
       || !run.transform.every((value, index) => value === span.transform[index])) throw Error('The selected Form text changed.');
     return candidate;
   });
+  if (selected.some(candidate => candidate.provenance.fontResourceName !== selected[0].provenance.fontResourceName
+    || JSON.stringify(candidate.placement?.fillPaint) !== JSON.stringify(selected[0].placement?.fillPaint)))
+    throw Error('The selected Form rows have different paint or font styles.');
   // Local graphics/marked-content effects cannot be silently relocated by
   // an appended layout. Existing native glyph edits remain available.
   let graphics = 0, text = 0;
@@ -76,6 +79,15 @@ export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly 
   return { scope, selected, patches };
 }
 export type ScopedFormFrame = ReturnType<typeof resolveScopedFormFrame>;
+
+export function scopedFrameContains(frame: ScopedFormFrame, x: number, y: number): boolean {
+  return frame.scope.clips.every(({ transform: [a,b,c,d,e,f], box }) => {
+    const det = a*d-b*c;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return false;
+    const u = (d*(x-e)-c*(y-f))/det, v = (a*(y-f)-b*(x-e))/det;
+    return u >= box[0] && u <= box[2] && v >= box[1] && v <= box[3];
+  });
+}
 
 /** Map page-space layout into the original leaf Form coordinate system.
  * The outer Form /BBox and inherited clipping remain in effect. */
