@@ -3,7 +3,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { downloadBlob } from '@/core/document/download';
 import { useCanvasPresentation } from '@/core/cad-modeling/canvasPresentation';
 import { captureEngineeringData, currentPdfSourceBytes, useEngineeringData } from '@/core/engineering-workspace/store';
-import { buildMtoGrid, checkedMtoGeometry, reviewMtoRows, suggestedMtoColumns, editableMtoFields, suggestedEditableMtoColumns, exportMtoCsv, EDITABLE_MTO_FIELDS, type EditableMtoColumns, type EditableMtoField, type MtoGrid } from '@/core/engineering-workspace/regionMto';
+import { buildReviewedMtoTables, checkedMtoGeometry, reviewMtoRows, suggestedMtoColumns, editableMtoFields, suggestedEditableMtoColumns, exportMtoCsv, EDITABLE_MTO_FIELDS, type EditableMtoColumns, type EditableMtoField, type ReviewedMtoTable } from '@/core/engineering-workspace/regionMto';
 import type { SourceRegion } from '@/core/engineering-workspace/sourceRegions';
 import { isDocumentMutationOwnerCurrent, type DocumentMutationOwner } from '@/core/session/mutationOwner';
 
@@ -25,7 +25,10 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
 }) {
   const {objects}=useEngineeringData();
   const request=useRef<AbortController|null>(null);
-  const [preview,setPreview]=useState<{grid:MtoGrid;image:Uint8Array}>();
+  const [review,setReview]=useState<{tables:ReviewedMtoTable[];image:Uint8Array}>();
+  const [selectedTable,setSelectedTable]=useState<string>();
+  const selected=review?.tables.find(table=>table.id===selectedTable)??review?.tables[0];
+  const preview=selected&&review?{...selected,image:review.image}:undefined;
   const [columns,setColumns]=useState<EditableMtoColumns>({tag:-1,description:-1,quantity:-1,unit:-1});
   const [selection,setSelection]=useState<{basis:typeof objects;checked:number[]}>();
   const [edits,setEdits]=useState<Record<number,Partial<Record<EditableMtoField,string>>>>({});
@@ -52,24 +55,21 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
     request.current?.abort();
     const controller=new AbortController();
     request.current=controller;
-    setReading(true);setError('');setStatus('');setPreview(undefined);
+    setReading(true);setError('');setStatus('');setReview(undefined);setSelectedTable(undefined);
     setSelection(undefined);setEdits({});
     try {
       const {reviewGuidedOcrRegion}=await import('@/core/ocr/guidedRegionOcr');
       const output=await reviewGuidedOcrRegion({document,page,owner,region:{...region,ocrProfile:'ruled-table'},signal:controller.signal});
       if(controller.signal.aborted||!isDocumentMutationOwnerCurrent(owner))return;
-      if(output.kind!=='table'||!output.table) {
+      const tables=output.kind==='table'?buildReviewedMtoTables(output,independent):[];
+      if(!tables.length){
         setStatus('No reliable table grid found. Redraw the rectangle around one complete ruled material table, including its header and borders.');
         return;
       }
-      const table=output.table;
-      const grid=buildMtoGrid(table,output.nativeByCell);
-      if(independent) {
-        // Scanned headers may be useful suggestions, but the user can remap every column.
-        grid.columns=grid.columns.map((name,index)=>name===`Column ${index+1}` ? table.rows[0][index]?.text.trim()||name : name);
-      }
-      setColumns(independent ? suggestedEditableMtoColumns(grid.columns) : {...suggestedMtoColumns(grid.columns),unit:-1});
-      setPreview({grid,image:output.sourceImage});
+      const first=tables[0];
+      setColumns(independent?suggestedEditableMtoColumns(first.grid.columns):{...suggestedMtoColumns(first.grid.columns),unit:-1});
+      setSelectedTable(first.id);
+      setReview({tables,image:output.sourceImage});
     } catch(reason) {
       if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:'Could not preview the material table.');
     } finally {
@@ -115,6 +115,15 @@ export function RegionMtoReview({document,page,owner,region,onBack,onLoaded,onRe
       <button className={button} type="button" onClick={()=>{request.current?.abort();setStatus('Material table read cancelled.');}}>Cancel read</button></>}
     {status&&<p role="status">{status}</p>}
     {error&&<p role="alert">{error}</p>}
+    {review&&review.tables.length>1&&<label>Detected material tables
+      <select aria-label="Detected material table" value={preview?.id} onChange={event=>{
+        const next=review.tables.find(table=>table.id===event.target.value);
+        if(!next)return;
+        setSelectedTable(next.id);setSelection(undefined);setEdits({});setError('');
+        setColumns(independent?suggestedEditableMtoColumns(next.grid.columns):{...suggestedMtoColumns(next.grid.columns),unit:-1});
+      }}>{review.tables.map((table,index)=><option key={table.id} value={table.id}>Table {index+1} — {table.grid.rows.length} data rows</option>)}</select>
+    </label>}
+    {preview?.warnings.map((warning,index)=><p key={index} role="status">{warning}</p>)}
     {preview&&independent&&<>
       <p>Changing a column clears edits to that column. Reading again or redrawing starts a new review.</p>
       <details><summary>View source crop</summary><MaterialCrop image={preview.image} /></details>

@@ -23,12 +23,14 @@ const WRITER_TEXT_ELEMENT_TYPES = new Set<WriterElementV2['type']>([
 export function writerElementsToPortableBlocks(
   elements: WriterElementV2[],
   authoredBlankPageCount?: number,
+  sourcePageCount?:number,
 ): WriterDocxPortableBlockResult {
   if (authoredBlankPageCount !== undefined &&
     (!Number.isSafeInteger(authoredBlankPageCount) || authoredBlankPageCount < 1 || authoredBlankPageCount > 1000
       || elements.some(e => !e.hidden && (!Number.isSafeInteger(e.pageIndex) || e.pageIndex < 0 || e.pageIndex >= authoredBlankPageCount)))) {
     throw new Error('Cannot export the authored Word pages: verify the page count (1–1,000) and that each visible object is on an authored page.');
   }
+  const preservedPageCount=authoredBlankPageCount??sourcePageCount;
   const diagnostics: WriterDocxExportDiagnostic[] = [];
   const blocks: PortableExportBlock[] = [];
 
@@ -59,10 +61,10 @@ export function writerElementsToPortableBlocks(
       children: [{ text: '', style: {} }],
     });
 
-    for (let page = 1; page < (authoredBlankPageCount ?? 1); page++) {
+    for (let page = 1; page < (preservedPageCount ?? 1); page++) {
       blocks.push({ type: 'pageBreak', fromPageIndex: page - 1, toPageIndex: page });
     }
-    if ((authoredBlankPageCount ?? 1) > 1) blocks.push(lastEmptyPageAnchor());
+    if ((preservedPageCount ?? 1) > 1) blocks.push(lastEmptyPageAnchor());
 
     return {
       blocks,
@@ -73,7 +75,7 @@ export function writerElementsToPortableBlocks(
     };
   }
 
-  const isBlankWriter = authoredBlankPageCount !== undefined;
+  const isBlankWriter = preservedPageCount !== undefined;
   let previousPageIndex: number | null = isBlankWriter ? 0 : null;
   let hasContent = false;
   for (const element of sortWriterElementsForDocx(visibleElements)) {
@@ -94,10 +96,10 @@ export function writerElementsToPortableBlocks(
     hasContent = true;
   }
   if (isBlankWriter && previousPageIndex !== null) {
-    for (let p = previousPageIndex + 1; p < authoredBlankPageCount; p++) {
+    for (let p = previousPageIndex + 1; p < preservedPageCount!; p++) {
       blocks.push({ type: 'pageBreak', fromPageIndex: p - 1, toPageIndex: p });
     }
-    if (previousPageIndex + 1 < authoredBlankPageCount) blocks.push(lastEmptyPageAnchor());
+    if (previousPageIndex + 1 < preservedPageCount!) blocks.push(lastEmptyPageAnchor());
   }
 
   return {

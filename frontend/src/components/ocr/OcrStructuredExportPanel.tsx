@@ -39,6 +39,7 @@ import {
   type ExportOcrMarkdownZipInput,
   type OcrMarkdownZipExportResult,
 } from '@/core/ocr/export/ocrMarkdownZipExport';
+import { OcrDocxDownloadButton } from './OcrDocxDownloadButton';
 import { convertOcrDocumentToWriterElements } from '@/core/ocr/ocrDocumentToWriterV2';
 
 export type OcrStructuredExportFormat = 'markdown' | 'text' | 'json';
@@ -563,6 +564,8 @@ export const OcrStructuredExportPanel: React.FC<OcrStructuredExportPanelProps> =
           <Archive className="h-3.5 w-3.5 text-amber-600" />
           <span>{zipExporting ? (zipProgressText ?? 'Building Markdown ZIP...') : downloadZipButtonLabel}</span>
         </Button>
+
+        <OcrDocxDownloadButton key={exportSourceKey} source={{pdfBytes,pageGraph,sourceFingerprintMismatch}} result={ocrResult} title={documentFileName} disabled={isRunning||effectiveCoverage.downloadMode==='disabled'} partial={effectiveCoverage.downloadMode==='partial'} onStatus={setStatusMessage}/>
 
         {zipExporting ? (
           <Button

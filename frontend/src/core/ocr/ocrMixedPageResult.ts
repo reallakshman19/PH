@@ -1,4 +1,5 @@
 import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
+import { sortOcrBlocksInReadingOrder } from './layout/readingOrderSorter';
 import { normalizeOcrText, type OcrPageResult, type OcrWord, type PdfRect } from './types';
 
 function overlap(a: PdfRect, b: PdfRect): number {
@@ -105,7 +106,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     words: [...nativeWords, ...words],
     ...(raster?.unlocatedText?.length?{unlocatedText:[...(native.unlocatedText??[]),...raster.unlocatedText]}:{}),
     lines: [...nativeLines, ...lines],
-    blocks: [...native.blocks, ...blocks],
+    blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...native.blocks,...blocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...native.blocks, ...blocks],
     diagnostics: [
       ...(native.diagnostics ?? []),
       ...(raster?.diagnostics ?? []),

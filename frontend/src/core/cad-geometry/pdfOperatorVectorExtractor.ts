@@ -1,3 +1,4 @@
+import { isNativeImagePaintOperator } from '../document-source/nativeImageOperators';
 import type {
   AffineMatrix2D,
   CadCubicBezier,
@@ -680,13 +681,7 @@ export function extractVectorsFromOperatorList(
       if (c) gState.fillColor = c;
       continue;
     }
-    if (
-      fn === ops.paintImageXObject ||
-      fn === ops.paintInlineImageXObject ||
-      fn === ops.paintImageMaskXObject ||
-      fn === ops.paintImageXObjectRepeat ||
-      fn === ops.paintImageMaskXObjectGroup
-    ) {
+    if (isNativeImagePaintOperator(fn, ops)) {
       imageXObjectCount++;
       continue;
     }

@@ -1,4 +1,5 @@
 import { invertAffineMatrix, transformPoint } from '../cad-geometry/matrix';
+import { readNativePageTextContent } from '../document-source/nativePageTextContent';
 import type { AffineMatrix2D } from '../cad-geometry/types';
 import type { OcrRegion } from '../ocr/ocrRegionModel';
 import { loadPdfDocumentForOcrRasterizer, rasterizedPdfPageToOcrEnginePageInput, type RasterizedPdfPage } from '../ocr/pdfPageRasterizer';
@@ -21,7 +22,7 @@ export async function autoChartAxes(bytes:Uint8Array,crop:RasterizedPdfPage,regi
  const doc=await loadPdfDocumentForOcrRasterizer(bytes);
  try{
   signal.throwIfAborted();
-  const page=await doc.getPage(region.pageIndex+1),viewport=page.getViewport({scale:1}),content=await page.getTextContent?.({disableNormalization:true});
+  const page=await doc.getPage(region.pageIndex+1),viewport=page.getViewport({scale:1}),content=page.getTextContent?await readNativePageTextContent(page,'raw',()=>page.getTextContent!({disableNormalization:true}),signal,'read native chart labels'):undefined;
   if(content)native=labels(convertTextContentToOcrPageResult({pageIndex:region.pageIndex,width:viewport.width,height:viewport.height,viewportTransform:extractScaleOneViewportTransform(viewport),items:content.items.filter((i):i is PdfNativeTextItem=>!!i&&typeof i==='object'&&'str' in i)}).words??[]);
  }finally{await doc.destroy?.();}
  signal.throwIfAborted();

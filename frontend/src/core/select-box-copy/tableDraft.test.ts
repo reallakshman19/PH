@@ -51,6 +51,25 @@ describe('select-box-copy table draft', () => {
     expect(result.html).toContain('Changed');
   });
 
+  it('preserves explicit authored headers without exposing internal IDs', () => {
+    const table={...sourceTable,tableData:{...sourceTable.tableData,hasHeaderRow:true,
+      columns:[{id:'col-1',label:'Actual header'},{id:'col-2'}]}};
+    const result=tableDraftToResult(createTableDraftFromResult(table));
+    expect(result.tsv).toBe('Actual header\t\nA\tB');
+    expect(result.html).toContain('<th>Actual header</th><th></th>');
+    expect(result.html).not.toContain('col-2');
+  });
+
+  it('keeps explicit no-header and source warning through a corrected draft', () => {
+    const table={...sourceTable,sourceId:'native-grid',sourceWarning:'Compare source',
+      tableData:{...sourceTable.tableData,hasHeaderRow:false}};
+    const result=tableDraftToResult(updateTableDraftCell(createTableDraftFromResult(table),0,1,'-2.50'));
+    expect(result.tsv).toBe('A\t-2.50');
+    expect(result.html).not.toContain('<thead>');
+    expect(result.sourceId).toBe('native-grid');
+    expect(result.sourceWarning).toBe('Compare source');
+  });
+
   it('adds and removes rows', () => {
     let draft = createTableDraftFromResult(sourceTable);
 

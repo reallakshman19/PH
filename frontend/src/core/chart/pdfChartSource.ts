@@ -1,4 +1,5 @@
 import { OPS } from 'pdfjs-dist';
+import { readNativePageOperators } from '../document-source/nativePageOperators';
 import { extractVectorsFromOperatorList } from '../cad-geometry/pdfOperatorVectorExtractor';
 import { invertAffineMatrix, transformPoint } from '../cad-geometry/matrix';
 import type { AffineMatrix2D } from '../cad-geometry/types';
@@ -18,7 +19,7 @@ export async function loadChartCurves(bytes:Uint8Array,crop:RasterizedPdfPage,si
  try{
   if(signal.aborted)return [];
   const page=await doc.getPage(crop.pageIndex+1);
-  const ops=await page.getOperatorList?.();
+  const ops=page.getOperatorList?await readNativePageOperators(page,'default',signal):undefined;
   if(signal.aborted||!ops)return [];
   const result=extractVectorsFromOperatorList({fnArray:ops.fnArray,argsArray:ops.argsArray??[],ops:OPS as unknown as Record<string,number>},{pageNumber:crop.pageNumber,extractOptions:{pathsOnly:true,includeFillOnlyPaths:false,minSegmentLength:0}});
   const curves:VectorCurve[]=[];

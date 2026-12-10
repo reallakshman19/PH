@@ -126,7 +126,7 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
         if(sourceCurrent())leave(()=>onOpenInOcrPane(result,profile==='equation'?latex:undefined,capturedSettings.current));
       }}>Review this area in OCR</button>}
       {!busy&&result?.kind==='table'&&<button type="button" className={button} disabled={isInserting} onClick={()=>void insertTable()}>{isInserting?'Inserting…':'Insert Table'}</button>}
-      {!busy&&result?.kind==='table'&&result.table&&result.table.comparisonStatus!=='complete'&&(
+      {!busy&&result?.kind==='table'&&(result.nativeTableDirect||result.table&&result.table.comparisonStatus!=='complete')&&(
         <button type="button" className={button} onClick={()=>void run(true)}>Compare table cells with PaddleOCR</button>
       )}
       {busy&&<button type="button" className={button} onClick={()=>{
@@ -134,7 +134,8 @@ export function GuidedRegionOcr({document,page,region,owner,onBack,initialResult
         active.current?.abort();active.current=null;setBusy(false);setNotice('Region OCR cancelled.');
       }}>Cancel OCR</button>}
     </div>
-    {!busy&&result?.kind==='table'&&<TableCsvActions key={region.id} name={region.name+'-p'+region.pageNumber}
+    {!busy&&result?.kind==='table'&&result.nativeTables&&result.nativeTables.length>1&&<label>Detected tables ({result.nativeTables.length}) <select aria-label="Detected table" value={result.nativeTable?.id} onChange={e=>{const table=result.nativeTables?.find(t=>t.id===e.target.value);if(table)setResult({...result,nativeTable:table});}}>{result.nativeTables.map((t,i)=><option key={t.id} value={t.id}>Table {i+1} — {t.rows.length} rows</option>)}</select></label>}
+    {!busy&&result?.kind==='table'&&<TableCsvActions key={result.nativeTable?.id??region.id} name={region.name+'-p'+region.pageNumber+(result.nativeTables&&result.nativeTables.length>1?'-table-'+(result.nativeTables.findIndex(t=>t.id===result.nativeTable?.id)+1):'')}
       getSnapshot={() => {
         const fingerprint=owner.session.documentKey;
         if(!fingerprint||!sourceCurrent())return;
@@ -211,6 +212,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
     recognizer==='verified-table'?'Verified table':recognizer==='native-table'?'Native PDF table':
     recognizer==='ocr-straight-rules'?'Printed grid + OCR':recognizer;
   const recoveredTable=result.kind==='table'?(result.nativeTable??result.recoveredTable):undefined;
+  const recoveredColumnStarts=recoveredTable?[...new Set(recoveredTable.rows.flatMap(row=>row.cells.map(cell=>cell.bbox.x)))].sort((a,b)=>a-b):[];
   const recoveredToPdf=recoveredTable&&result.kind==='table'&&result.viewportTransform
     ?invertAffineMatrix([...result.viewportTransform]):undefined;
   const pdfToPixel=recoveredTable&&result.pixelToPdf?invertAffineMatrix([...result.pixelToPdf]):undefined;
@@ -230,7 +232,7 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
     {(cropError||!canDisplayCrop)&&<p role="alert">{cropError||'The original crop preview is unavailable in this browser.'}</p>}
     {result.processing&&<p className="mb-2 text-slate-600 dark:text-slate-400" data-testid="source-ocr-processing">
       {OCR_AREA_CLEANUP_LABELS[result.processing.cleanup]} · {result.processing.width} × {result.processing.height} px · {recognizerLabel}
-      {result.processing.content==='table'&&<> · Cell cleanup: {result.processing.cellCleanup
+      {result.processing.content==='table'&&<> · Cell cleanup: {result.kind==='table'&&result.nativeTableDirect?'Not required (native)':result.processing.cellCleanup
         ? OCR_AREA_CLEANUP_LABELS[result.processing.cellCleanup] : 'standard verification cleanup'}</>}
     </p>}
     <div className="grid min-w-0 gap-3 @2xl:grid-cols-2">
@@ -288,18 +290,18 @@ export function GuidedRegionOcrResultView({result,canCopy,latex,onLatexChange,al
           {!result.table&&!recoveredTable&&!!(result.fallbackWords??result.nativeWords).length&&<p>Available text: {(result.fallbackWords??result.nativeWords).map(word=>word.text).join(' ')}</p>}
           {recoveredTable&&<>
             <p role="status">{result.nativeTable
-              ? 'Grid reconstructed from PDF lines. Check the cells against the selected area.'
+              ? result.nativeTable.verificationStatus==='draft'?'Grid reconstructed from PDF lines; '+(result.nativeTable.readingWarnings?.join(' ')||'Review the native candidate.')+' Check cells or compare with OCR.':'Grid reconstructed from PDF lines. Check the cells against the selected area.'
               : 'Printed grid reconstructed with OCR readings. Check numeric values, units and unrecognized cells.'}</p>
             <div className="overflow-auto"><table className="w-full border-collapse" aria-label="Region table candidates"><tbody>
               {recoveredTable.rows.map((row,i)=><tr key={row.id}>
                 {row.cells.map(cell=><td key={cell.id} rowSpan={cell.rowSpan} colSpan={cell.colSpan} className="border align-top">
-                  <button type="button" aria-label={`Row ${i+1}: ${cell.text||'No reading'}`} className="w-full p-1 text-left"
+                  <button type="button" aria-label={result.nativeTableDirect?`Row ${i+1}, column ${recoveredColumnStarts.indexOf(cell.bbox.x)+1}`:`Row ${i+1}: ${cell.text||'No reading'}`} className="w-full p-1 text-left"
                     disabled={!recoveredToPdf||!pdfToPixel}
                     onClick={()=>{
                       if(recoveredToPdf&&pdfToPixel)setHighlight(projectRectWithAffineTransform(
                         projectRectWithAffineTransform(cell.bbox,recoveredToPdf),pdfToPixel));
                     }}>
-                    {cell.text||'No reading'}
+                    {result.nativeTableDirect&&cell.text&&<strong>PDF: </strong>}{cell.text||'No reading'}
                     {cell.text&&cell.confidence<.8&&<span className="block text-amber-700 dark:text-amber-300">Review</span>}
                   </button>
                 </td>)}
