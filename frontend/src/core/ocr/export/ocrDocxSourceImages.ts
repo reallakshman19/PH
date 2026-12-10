@@ -15,6 +15,8 @@ export interface OcrDocxSourceOptions {
  sourceFingerprintMismatch?:boolean;
  pageGraph?:PageGraph|null;
  signal?:AbortSignal;
+ /** Optional source sheet dimensions; editable content can still reflow. */
+ preserveSourcePageGeometry?:boolean;
 }
 function pngDataUrl(bytes:Uint8Array){
  let binary='';

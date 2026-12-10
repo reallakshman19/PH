@@ -11,6 +11,7 @@ export function OcrDocxDownloadButton({result,title,disabled,partial,onStatus,so
  result:OcrDocumentResult|null;title?:string|null;disabled:boolean;partial:boolean;onStatus:(message:string)=>void;source?:OcrDocxSourceOptions;
 }){
  const [busy,setBusy]=React.useState(false);
+ const [preserveSourcePageGeometry,setPreserveSourcePageGeometry]=React.useState(false);
  const active=React.useRef<AbortController|null>(null);
  React.useEffect(()=>()=>{active.current?.abort();},[result,source?.pdfBytes,source?.pageGraph,source?.sourceFingerprintMismatch]);
  const download=async()=>{
@@ -19,15 +20,19 @@ export function OcrDocxDownloadButton({result,title,disabled,partial,onStatus,so
   try{
    const {exportOcrDocumentDocx}=await import('@/core/ocr/export/exportOcrDocumentDocx');
    const name=(title??'document').replace(/\.pdf$/i,'');
-   const output=await exportOcrDocumentDocx(result,name,{...source,signal:controller.signal});
+   const output=await exportOcrDocumentDocx(result,name,{...source,preserveSourcePageGeometry,signal:controller.signal});
    if(controller.signal.aborted)return;
-   if(output.fatal){onStatus('Word export incomplete: '+output.diagnostics.map(d=>d.message).join(' '));return;}
-   downloadBlob(new Blob([output.bytes.slice()],{type:output.mimeType}),name+(partial?'-partial':'')+'.docx');
-   onStatus('Downloaded Word document ('+output.sourcePageCount+' source pages). '+[...output.warnings,...output.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' '));
+   if(!output.bytes.length){onStatus('Word export produced no file. '+output.diagnostics.map(d=>d.message).join(' '));return;}
+   downloadBlob(new Blob([output.bytes.slice()],{type:output.mimeType}),name+(partial||output.fatal?'-partial':'')+'.docx');
+   onStatus((output.fatal?'Downloaded partial Word document (':'Downloaded Word document (')'+output.sourcePageCount+' source pages). '+[...output.warnings,...output.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' '));
   }catch(error){if(!controller.signal.aborted)onStatus('Word export failed: '+String(error));}
   finally{if(active.current===controller){active.current=null;setBusy(false);}}
  };
- return <Button variant="secondary" size="sm" disabled={disabled||busy||!result} onClick={()=>void download()} data-testid="ocr-export-docx-btn">
+ return <div className="flex flex-wrap items-center gap-2">
+ <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={preserveSourcePageGeometry} onChange={e=>setPreserveSourcePageGeometry(e.target.checked)} disabled={busy}/> Preserve source page sizes</label>
+ <Button variant="secondary" size="sm" disabled={disabled||busy||!result} onClick={()=>void download()} data-testid="ocr-export-docx-btn">
   <Download className="h-3.5 w-3.5 mr-1"/>{busy?'Building Word...':'Download '+(partial?'partial ':'')+'DOCX'}
- </Button>;
+ </Button>
+ {busy&&<Button variant="secondary" size="sm" onClick={()=>{active.current?.abort();onStatus('Word export cancelled. Source remains unchanged.');}}>Cancel Word export</Button>}
+ </div>;
 }

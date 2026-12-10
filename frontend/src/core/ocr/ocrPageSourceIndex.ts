@@ -9,3 +9,13 @@ export function resolveOcrSourcePageIndex(
  if(Number.isSafeInteger(page.pageNumber)&&page.pageNumber>=1)return page.pageNumber-1;
  return fallbackIndex;
 }
+
+/** Keep the same physical-page ownership across all document export routes. */
+export function indexOcrSourcePages(pages:readonly OcrPageResult[]){
+ const byIndex=new Map<number,OcrPageResult>(),duplicates:number[]=[];
+ pages.forEach((page,i)=>{const index=resolveOcrSourcePageIndex(page,i);
+  if(byIndex.has(index)){duplicates.push(index);return;}
+  byIndex.set(index,page);
+ });
+ return {byIndex,duplicates};
+}

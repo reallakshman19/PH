@@ -1,3 +1,5 @@
+import { throwIfAborted } from '../../cancellation/operationCancellation';
+import type { WriterPageSetupV2 } from '../types';
 import type {
   WriterDocumentMetaV2,
   WriterElementV2,
@@ -19,6 +21,9 @@ export interface WriterDocxExporterInput {
   documentMeta?: WriterDocumentMetaV2 | null;
   /** Explicit physical page scope for a reconstructed source document. */
   sourcePageCount?:number;
+  sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
+  sourceEquations?: ReadonlyMap<string,string>;
+  signal?: AbortSignal;
 }
 
 export interface WriterDocxExporterResult {
@@ -34,14 +39,20 @@ export interface WriterDocxExporterResult {
 export async function exportWriterDocx(
   input: WriterDocxExporterInput,
 ): Promise<WriterDocxExporterResult> {
+  throwIfAborted(input.signal,'project Word document');
   const blockResult = writerElementsToPortableBlocks(input.elements,
     input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined,input.sourcePageCount);
 
   const documentResult = await buildWriterDocxDocument({
-    blocks: blockResult.blocks,
+    blocks: blockResult.blocks.map(block=>{
+      const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;
+      return block.type==='paragraph'&&equationText&&block.children.map(run=>run.text).join('')===equationText?{...block,equationText}:block;
+    }),
     assets: createWriterDocxAssetResolver(input.assets),
     title: input.title,
     pageSetup: input.documentMeta?.pageSetup,
+    sourcePageSetups: input.sourcePageSetups,
+    signal: input.signal,
   });
 
   const diagnostics = [

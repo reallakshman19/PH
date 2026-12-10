@@ -32,6 +32,7 @@ export function renderTableBlock(block: PortableTableBlock): Table {
   const columnTotalWidth = estimateTableWidth(block);
 
   return new Table({
+    ...(block.columnWidths?{columnWidths:block.columnWidths.map(ptToTwip)}:{}),
     width: {
       size: 100,
       type: WidthType.PERCENTAGE,
@@ -72,24 +73,18 @@ export function renderTableBlock(block: PortableTableBlock): Table {
 function cellChildrenToDocxParagraphs(
   blocks: PortableExportBlock[],
   keepWithNext?: boolean,
-): Paragraph[] {
+): (Paragraph | Table)[] {
   if (keepWithNext && blocks.every(block => block.type === 'paragraph')) {
     return blocks.length ? blocks.map(block => renderParagraphBlock(block, true)) : [new Paragraph({ keepNext: true })];
   }
-  const rendered = renderPortableBlockChildren(blocks).filter(
-    (child): child is Paragraph => child instanceof Paragraph,
-  );
-
-  if (rendered.length > 0) {
-    return rendered;
-  }
-
-  return [
-    new Paragraph(''),
-  ];
+  const rendered = renderPortableBlockChildren(blocks);
+  // A Word cell must end in a paragraph, but can contain nested native tables.
+  if (!(rendered.at(-1) instanceof Paragraph)) rendered.push(new Paragraph(''));
+  return rendered;
 }
 
 function estimateTableWidth(block: PortableTableBlock): number | undefined {
+  if(block.columnWidths?.length)return block.columnWidths.reduce((a,b)=>a+b,0);
   const firstRow = block.rows[0];
 
   if (!firstRow) {

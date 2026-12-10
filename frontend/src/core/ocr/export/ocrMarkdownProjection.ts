@@ -1,4 +1,4 @@
-import { resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
+import { indexOcrSourcePages, resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
 import { assertOcrOutput } from '../ocrOutputPolicy';
 import type { PageGraph, PageId, PageNode } from '../../pages/types';
 import type { PdfRect } from '../../writer-v2/types';
@@ -215,7 +215,6 @@ const BULLET_LIST_RE = /^([•◦▪▫–—*\-+])\s+(.+)$/;
 const ORDERED_LIST_RE = /^(\(?\d{1,3}[.)]|\([a-zA-Z]\)|[a-zA-Z]\))\s+(.+)$/;
 const MATH_OPERATOR_RE = /[=∝≈≠≤≥±×÷√∑∫]/;
 
-export 
 export function buildPhysicalExportEntries(
   result: OcrDocumentResult | null | undefined,
 ): PhysicalExportPageEntry[] {
@@ -223,13 +222,7 @@ export function buildPhysicalExportEntries(
     return [];
   }
 
-  const pageMap = new Map<number, OcrPageResult>();
-  (result.pages ?? []).forEach((page, arrayIndex) => {
-    const sourceIndex = resolveOcrSourcePageIndex(page, arrayIndex);
-    if (!pageMap.has(sourceIndex)) {
-      pageMap.set(sourceIndex, page);
-    }
-  });
+  const {byIndex:pageMap}=indexOcrSourcePages(result.pages ?? []);
 
   const outcomeMap = new Map<number, OcrPageCoverageEntry>();
   for (const outcome of result.coverage?.outcomes ?? []) {
