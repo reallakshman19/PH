@@ -16,7 +16,7 @@ describe('source line and leading image layout reconciliation',()=>{
   const output=applySourceBlockLayout(input,measured,[setup]);
   expect(output[0]).toMatchObject({sourceAnchor:{x:80,y:80}});expect(output[1]).toMatchObject({sourceAnchor:{x:450,y:75}});
   expect(output[2]).toMatchObject({typography:{before:150-setup.marginTop}});
-  const doc=await buildWriterDocxDocument({blocks:output,assets:createWriterDocxAssetResolver(),sourcePageSetups:[setup]});
+  const doc=await buildWriterDocxDocument({blocks:output,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});
   const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
   expect(xml.match(/<wp:anchor /g)).toHaveLength(2);expect(xml).toContain('<wp:posOffset>1016000</wp:posOffset>');expect(xml).toContain('<wp:posOffset>5715000</wp:posOffset>');
  });
