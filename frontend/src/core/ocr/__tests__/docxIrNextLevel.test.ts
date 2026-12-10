@@ -2,6 +2,9 @@ import {describe,it,expect} from 'vitest';
 import JSZip from 'jszip';
 import {importOcrTable} from '../ocrTableImport';
 import {corroboratedColumnEdges} from '../ocrTableColumnConsensus';
+import {mergeMixedOcrPage} from '../ocrMixedPageResult';
+import {tesseractDataToOcrPageResult} from '../engines/tesseractJsEngine';
+import {classifyOcrPageCoverageOutcome} from '../ocrCoverage';
 import {sourceUnrepresentedText} from '../ocrPageSourceIndex';
 import {convertOcrDocumentToWriterElements} from '../ocrDocumentToWriterV2';
 import {exportWriterDocx} from '../../writer-v2/export/writerDocxExporter';
@@ -46,5 +49,31 @@ describe('IR next-level source ownership and publication',()=>{
   const [element]=convertOcrDocumentToWriterElements(source).elements;
   const body=await xml([{...element,plainText:'F = 99',editorStateJson:undefined}]);
   expect(body).toContain('F = 99');expect(body).not.toContain('F = m × a');expect(body).not.toContain('<m:oMath>');
+ });
+});
+
+describe('verified graphics-only image supplements',()=>{
+ const native=():OcrPageResult=>({...page([{id:'caption',type:'caption',text:'Figure 1. Unit diagram',rect:rect(0,20)}]),pageType:'mixed',
+   sourceImageRegions:[rect(0,50,160,80)],diagnostics:[{level:'info',code:'OCR_MIXED_IMAGE_REGIONS',message:'measured mask'}]});
+ function reading(source:OcrPageResult,text=''){
+  return tesseractDataToOcrPageResult({page:{pageIndex:0,width:300,height:400,imageBytes:new Uint8Array(),nativePageResult:source,pixelToPdfTransform:[1,0,0,-1,0,400]},language:'eng',data:{text,words:[],lines:[],blocks:[]}});
+ }
+ it('completes a measured graphics-only recognition attempt with advisory and original caption',()=>{
+  const p=native(),r=reading(p);
+  expect(r.status).toBe('success');expect(r.diagnostics?.map(d=>d.code)).toContain('OCR_MIXED_IMAGE_NO_TEXT');
+  const merged=mergeMixedOcrPage(p,r);
+  expect(merged.status).toBe('success');expect(merged.blocks[0].text).toBe('Figure 1. Unit diagram');
+  expect(classifyOcrPageCoverageOutcome({pageIndex:0,page:merged}).status).toBe('completed');
+ });
+ it('does not turn unmasked or failed empty recognition into completion',()=>{
+  const p=native(),unmasked={...p,diagnostics:[]};
+  const r=reading(unmasked);expect(r.status).toBe('partial');
+  expect(mergeMixedOcrPage(unmasked,r).status).toBe('partial');
+  expect(mergeMixedOcrPage(p,{...reading(p),status:'failed'}).status).toBe('partial');
+ });
+ it('retains unreadable-position text as partial instead of claiming an empty supplement',()=>{
+  const p=native(),r=reading(p,'UNLOCATED TAG');
+  expect(r.status).toBe('partial');expect(r.unlocatedText).toContain('UNLOCATED TAG');
+  expect(mergeMixedOcrPage(p,r).status).toBe('partial');
  });
 });

@@ -1,3 +1,4 @@
+import { hasVerifiedImageSupplement } from './ocrImageSupplementEvidence';
 import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
 import { sortOcrBlocksInReadingOrder } from './layout/readingOrderSorter';
 import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
@@ -106,8 +107,11 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     }];
   });
 
-  const incomplete = !scan || scan.status === 'failed' || scan.status === 'partial'
-    || (scan.words?.length ?? 0) === 0;
+  const successful=scan?.status==='success'||scan?.status==='complete';
+  const emptySupplement=successful&&hasVerifiedImageSupplement(native)&&
+    scan?.diagnostics?.some(d=>d.code==='OCR_MIXED_IMAGE_NO_TEXT')&&
+    !scan.diagnostics.some(d=>d.level==='error')&&!scan.unlocatedText?.some(text=>text.trim());
+  const incomplete = !successful || ((scan?.words?.length??0)===0&&!emptySupplement);
   return {
     ...native,
     pageType: 'mixed',

@@ -1,3 +1,4 @@
+import {createEmptyOcrDocumentResult,createKnownBlankPageResult,createSkippedPageResult,createFailedPageResult} from './ocrJobPageResults';
 import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 
 import { assertOcrOutput } from './ocrOutputPolicy';
@@ -116,7 +117,8 @@ export async function runOcrJob(
   // Preserve the former first-match semantics for duplicate input indexes.
   const pagesByIndex=new Map<number,OcrJobRunnerPageInput>();
   for(const page of input.pages)if(!pagesByIndex.has(page.pageIndex))pagesByIndex.set(page.pageIndex,page);
-  const decisionsByIndex=new Map(preflight.pageDecisions.map(decision=>[decision.pageIndex,decision]));
+  const decisionsByIndex=new Map<number,OcrPreflightResult['pageDecisions'][number]>();
+  for(const decision of preflight.pageDecisions)if(!decisionsByIndex.has(decision.pageIndex))decisionsByIndex.set(decision.pageIndex,decision);
 
   let job = createQueuedOcrJob({
     id: input.id,
@@ -448,139 +450,6 @@ async function recognizeSinglePage(input: {
   }
   input.diagnostics.push(...warnings);
   throw lastError??new Error('No OCR engine available.');
-}
-
-function createEmptyOcrDocumentResult(input: {
-  documentFingerprint: string;
-  engineId: string;
-  profileId: OcrProfileId;
-  createdAt?: string;
-}): OcrDocumentResult {
-  return {
-    documentFingerprint: input.documentFingerprint,
-    createdAt: input.createdAt ?? new Date().toISOString(),
-    engineId: input.engineId,
-    profileId: input.profileId,
-    pages: [],
-    diagnostics: [],
-  };
-}
-
-function createKnownBlankPageResult(input: {
-  pageIndex: number;
-  width: number;
-  height: number;
-  viewportTransform?: OcrAffineTransform;
-}): OcrPageResult {
-  const viewportTransform = cloneOcrAffineTransform(input.viewportTransform);
-  return {
-    pageIndex: input.pageIndex,
-    pageNumber: input.pageIndex + 1,
-    status: 'complete',
-    ...(viewportTransform ? { viewportTransform } : {}),
-    pageType: 'bornDigital',
-    orientationDeg: 0,
-    languageHints: ['eng'],
-    width: input.width,
-    height: input.height,
-    isBlankPage: true,
-    words: [],
-    lines: [],
-    blocks: [],
-    diagnostics: [
-      {
-        level: 'info',
-        code: 'PAGE_KNOWN_BLANK',
-        pageIndex: input.pageIndex,
-        message: 'PDF page has no visible text, vector, or image content.',
-      },
-    ],
-  };
-}
-
-function createSkippedPageResult(input: {
-  pageIndex: number;
-  width: number;
-  height: number;
-  profileId: string;
-  diagnostics: OcrDiagnostic[];
-  nativePageResult?: OcrPageResult;
-  isBlank?: boolean;
-  viewportTransform?: OcrAffineTransform;
-}): OcrPageResult {
-  if (input.isBlank) {
-    return createKnownBlankPageResult({
-      pageIndex: input.pageIndex,
-      width: input.width,
-      height: input.height,
-      viewportTransform: input.viewportTransform,
-    });
-  }
-
-  if (input.nativePageResult && Array.isArray(input.nativePageResult.words) && input.nativePageResult.words.length > 0) {
-    const viewportTransform = cloneOcrAffineTransform(
-      input.nativePageResult.viewportTransform ?? input.viewportTransform,
-    );
-    return {
-      ...input.nativePageResult,
-      ...(viewportTransform ? { viewportTransform } : {}),
-      pageIndex: input.pageIndex,
-      pageNumber: input.pageIndex + 1,
-      diagnostics: [
-        ...input.diagnostics,
-        ...(input.nativePageResult.diagnostics ?? []),
-      ],
-    };
-  }
-
-  const viewportTransform = cloneOcrAffineTransform(input.viewportTransform);
-  return {
-    pageIndex: input.pageIndex,
-    pageNumber: input.pageIndex + 1,
-    status: 'skipped',
-    ...(viewportTransform ? { viewportTransform } : {}),
-    pageType: 'bornDigital',
-    orientationDeg: 0,
-    languageHints: ['eng'],
-    width: input.width,
-    height: input.height,
-    words: [],
-    lines: [],
-    blocks: [],
-    diagnostics: input.diagnostics,
-  };
-}
-
-function createFailedPageResult(input: {
-  pageIndex: number;
-  width: number;
-  height: number;
-  message: string;
-  viewportTransform?: OcrAffineTransform;
-}): OcrPageResult {
-  const viewportTransform = cloneOcrAffineTransform(input.viewportTransform);
-  return {
-    pageIndex: input.pageIndex,
-    pageNumber: input.pageIndex + 1,
-    status: 'failed',
-    ...(viewportTransform ? { viewportTransform } : {}),
-    pageType: 'unknown',
-    orientationDeg: 0,
-    languageHints: [],
-    width: input.width,
-    height: input.height,
-    words: [],
-    lines: [],
-    blocks: [],
-    diagnostics: [
-      {
-        level: 'error',
-        code: 'OCR_ENGINE_FAILED',
-        pageIndex: input.pageIndex,
-        message: input.message,
-      },
-    ],
-  };
 }
 
 function finalJobStatus(job: OcrJob): OcrJobStatus {

@@ -395,7 +395,9 @@ export async function rasterizePdfPageForOcr(
         if(canvas.maskOutsideImages&&document.getData&&page.view?.length===4){
           try{
             const structured=await readNativePageStructure(page as unknown as PDFPageProxy,{getData:()=>document.getData!()},input.signal??new AbortController().signal,paintedImageRegions);
-            if(structured?.blocks.some(block=>block.type==='table')){
+            // Measured native paragraphs and individual captions matter even
+            // when this mixed sheet contains no table. Preserve source roles.
+            if(structured?.structureReadingOrder&&structured.blocks.length){
               nativePageResult={...structured,sourceImageRegions:paintedImageRegions,
                 diagnostics:[...(nativePageResult.diagnostics??[]),...(structured.diagnostics??[])]};
             }

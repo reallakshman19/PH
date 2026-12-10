@@ -6,7 +6,7 @@
 | PR | #257 draft OPEN, no merge authorization |
 | Branch | feat/docx-ir-a-owner-workflow |
 | Base commit | 40b4fa4bdebf4cc9a01abea0467f6cd737ebd362 |
-| Current production HEAD | IR contribution commit containing this report; parent 306a0d0ae3e119b94142bd73584878bba3f3e527 |
+| Current production HEAD | Combined IR contribution and evidence-driven figure fix containing this report; parent 533b6d3898c883d8cefe7a9cc0b571d3efe19e6a |
 | Current stage | 2 — implementation and verification in progress |
 | Last completed stage | 1 — source investigation |
 | Engineering status | Owner approved IR-01/02/03; initial combined production contribution SELF_REVIEW; parent OCR 182/182, WP05 and Frontend failed; current CI unobserved |
@@ -116,3 +116,6 @@ Owner approved IR-01/02/03 after Stage 1 and Stage 2; https://docs.google.com/do
 | RISK-006 | P0 | INVESTIGATING | Parent exact-head 14 distinct browser failures; original private source and actual external roundtrip unverified. |
 | DEBT-004 | P1 | DEFERRED | Remaining 24-region eight-category new PDF corpus, 52 semantics cases and 6 sections, dense scanned 158/500, cancellation/worker memory. Continue approved plan. |
 Focused assertions added: C1 duplicate same-placement vs distinct reading, C2 conflicting geometry with sparse anchors, C3 serialized Writer linear equation OOXML, G1 tied topology, G2 stale math after edit. These are scoped assertions, not the full five-falsifier protocol. No local full repo checkout: DNS unavailable; GitHub CI required for actual execution. No mocks introduced. No merge.
+
+### Figure RCA and integrated follow-up
+Downloaded exact-parent WP05 artifact 16385570547 (sha256 a8a79fee1b1020bc7f59c683cc9d930d1e4a9973e3e64bb1f2f4d0e1a0a6e833). Figure error-context: actual run finished all four image-only pages but coverage failed 4/4 with OCR_MIXED_SCAN_INCOMPLETE. Native 60 words retained, partial DOCX available; no actual figure XML assertion executed. Source converter labels all empty whole-page reads partial, even when rasterizer verifies masked image placements. Corrected distinction only for successful recognized empty text on verified measured masks; explicit advisory retained. Unmasked, skipped, failed and unlocated text remain incomplete. Existing measured native prose projection now used on mixed sheets without tables to retain individual captions. Three direct converter/merge assertions added; unchanged browser 12-figure oracle still required. Included new focused file in existing OCR workflow. Split inherited >600-line job runner's page factories into existing-pattern module; preserved first-match decision lookup. RISK-006 remains open for 12 Form cases and mixed seven-route journey. No output claim until actual exact-head checks. 
