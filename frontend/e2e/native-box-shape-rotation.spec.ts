@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFStream, PDFString } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { measureViewportMotion } from './fixtures/viewportMotion';
 
 async function fixture(subtype: 'Square' | 'Circle') {
   const doc = await PDFDocument.create(); const page = doc.addPage([400, 500]);
@@ -31,10 +32,16 @@ async function nativeGeometry(bytes: Uint8Array) {
   return { rect, wrapped: Boolean(ap.dict.get(PDFName.of('PDFHubWrappedOriginal'))) };
 }
 for (const [subtype, selector] of [['Square', 'shape-rect'], ['Circle', 'shape-ellipse']] as const) {
-  test(`rotates an imported ${subtype}, undo/redo, reopen and second turn`, async ({ page, browser }) => {
+  test(`rotates an imported ${subtype}, undo/redo, reopen and second turn`, async ({ page, browser },info) => {
     test.setTimeout(120_000); await open(page, await fixture(subtype));
-    await page.locator(`[data-annotation-type="${selector}"]`).first().click({ force: true });
-    await page.getByRole('button', { name: 'Rotate 90° clockwise' }).click();
+    const node=page.locator(`[data-annotation-type="${selector}"]`).first();
+    await node.click({ force: true });
+    const initial=await node.boundingBox();
+    if(!initial)throw Error('Missing shape bounds');
+    await measureViewportMotion(page,info,{pageNumber:1,label:selector+'-rotate',retainRaster:true},async()=>{
+      await page.getByRole('button', { name: 'Rotate 90° clockwise' }).click();
+      await expect.poll(async()=>Math.abs((await node.boundingBox())!.width-initial.width)).toBeGreaterThan(1);
+    });
     const first = await save(page);
     expect(await nativeGeometry(first)).toEqual({ rect: [120, 80, 180, 180], wrapped: true });
     await page.getByRole('tab', { name: 'Annotate' }).click(); await page.getByRole('button', { name: 'Undo', exact: true }).click();

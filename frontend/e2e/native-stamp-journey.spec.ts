@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFString } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { measureViewportMotion } from './fixtures/viewportMotion';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -97,13 +98,15 @@ test('explains which imported stamp artwork cannot be edited', async ({ page }) 
   await expect(page.getByLabel('Background', { exact: true })).toBeDisabled();
 });
 
-test('locking an imported stamp preserves its original artwork through Save and Print', async ({ page }) => {
+test('locking an imported stamp preserves its original artwork through Save and Print', async ({ page },info) => {
   await open(page);
   const stamp = page.locator('[data-page="1"] [data-annotation-type="stamp"]');
   await stamp.click();
   const locked = page.getByRole('checkbox', { name: 'Locked', exact: true });
-  await locked.click();
-  await expect(locked).toBeChecked();
+  await measureViewportMotion(page,info,{pageNumber:1,label:'stamp-lock',retainRaster:true},async()=>{
+    await locked.click();
+    await expect(locked).toBeChecked();
+  });
   const saved = await savePdf(page);
   const annots = saved.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
   const root = Array.from({ length: annots.size() }, (_, i) => annots.lookup(i, PDFDict))

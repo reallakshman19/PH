@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFString } from 'pdf-lib';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { measureViewportMotion } from './fixtures/viewportMotion';
 
 test.use({ viewport: { width: 1440, height: 900 }, trace: 'off', screenshot: 'off', video: 'off' });
 
@@ -79,7 +80,7 @@ function verifyPage(pdf: PDFDocument, index: number, expected: string) {
 }
 
 for (const targetRotation of [0, 90]) {
-  test(`keyboard-copy imported rich callout with reply to a ${targetRotation}° page and edit after reopen`, async ({ page, browser }) => {
+  test(`keyboard-copy imported rich callout with reply to a ${targetRotation}° page and edit after reopen`, async ({ page, browser },info) => {
     test.setTimeout(90_000);
     await open(page, await fixture(targetRotation));
     const source = page.locator('[data-page="1"] [data-annotation-type="callout"]');
@@ -88,9 +89,11 @@ for (const targetRotation of [0, 90]) {
     await page.keyboard.press('Control+c');
     await page.getByRole('button', { name: /^Page 2\b/ }).click();
     await expect(page.locator('[data-page="2"] canvas')).toBeVisible();
-    await page.keyboard.press('Control+v');
     const copy = page.locator('[data-page="2"] [data-annotation-type="callout"]');
-    await expect(copy).toHaveCount(1);
+    await measureViewportMotion(page,info,{pageNumber:2,label:'callout-paste-'+targetRotation,retainRaster:true},async()=>{
+      await page.keyboard.press('Control+v');
+      await expect(copy).toHaveCount(1);
+    });
     const firstBytes = await save(page);
     const first = await PDFDocument.load(firstBytes);
     const sourceSnapshot = verifyPage(first, 0, 'Original Body');
