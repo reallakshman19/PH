@@ -1,0 +1,21 @@
+import {describe,it,expect} from 'vitest';
+import {fitSourceTableLineBoxes} from './sourceTableLineBoxes';
+import type {PortableTableBlock,PortableParagraphBlock} from './types';
+type Cell=PortableTableBlock['rows'][number]['cells'][number];
+const cell=(text:string,fontFamily:string|undefined='Arial'):Cell=>({width:60,style:{padding:2},children:[{type:'paragraph',children:[{text,style:{fontFamily,fontSize:10}}]}]});
+describe('measured source cell line boxes',()=>{
+ it('CF2: measured text retains exact text and font; padding fits physical row without fixing row height',()=>{
+  const input=cell('-012.50'),output=fitSourceTableLineBoxes(input,12.5);
+  expect(output.style?.padding).toBeCloseTo(.5);
+  const p=output.children[0] as PortableParagraphBlock;
+  expect(p.typography?.linePoints).toBeCloseTo(11.5);expect(p.children).toEqual((input.children[0] as PortableParagraphBlock).children);
+ });
+ it('CF3: a multiline cell that cannot fit keeps growing naturally; merged cells unchanged',()=>{
+  const input=cell('first\nsecond');
+  expect(fitSourceTableLineBoxes(input,14)).toBe(input);
+  const merged={...cell('value'),rowSpan:2};expect(fitSourceTableLineBoxes(merged,20)).toBe(merged);
+ });
+ it('GF: unverified font identity is not squeezed into a measured box',()=>{
+  const input=cell('unverified','');expect(fitSourceTableLineBoxes({...input,children:[{type:'paragraph',children:[{text:'unverified',style:{fontSize:10}}]}]},14).children[0]).not.toHaveProperty('typography');
+ });
+});

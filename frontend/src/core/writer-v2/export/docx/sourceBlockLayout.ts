@@ -1,3 +1,4 @@
+import {fitSourceTableLineBoxes} from './sourceTableLineBoxes';
 import type {PortableExportBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
 export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number}
@@ -19,11 +20,10 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   seen.add(block.elementId);
   const usable=s.width-s.marginLeft-s.marginRight;
   const left=Math.max(0,Math.min(usable,r.x-s.marginLeft));
-  // An independently placed image may occupy a vertical band anywhere on
-  // the source sheet. Do not float images that share a body-text band or
-  // have a caption; editable flow remains the safe fallback for those.
+  // A physically disjoint lateral or vertical image can retain its source
+  // anchor. Captioned or intersecting content remains in normal flow.
   const body=bodyRects.get(block.pageIndex)??[];
-  if(block.type==='image'&&!block.caption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height)){
+  if(block.type==='image'&&!block.caption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height||r.x+r.width<=b.x||r.x>=b.x+b.width)){
    return {...block,sourceAnchor:{x:r.x,y:r.y},sourceIndent:undefined,sourceBefore:undefined};
   }
   const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom-previous.extraLeading):Math.max(0,r.y-s.marginTop);
@@ -53,7 +53,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    const paragraphs=cell.children.filter(c=>c.type==='paragraph');
    const height=paragraphs.reduce((total,p)=>total+Math.max(1,...p.children.map(c=>c.style.fontSize??cell.style?.fontSize??11))*Math.max(1,p.children.map(c=>c.text).join('').split('\n').length),0);
    const padding=Number.isFinite(row.minHeight)&&!cell.rowSpan?Math.min(cell.style?.padding??6,Math.max(0,(row.minHeight!-height)/2)):cell.style?.padding;
-   return {...cell,style:{...cell.style,padding},children:cell.children};
+   return fitSourceTableLineBoxes({...cell,style:{...cell.style,padding}},row.minHeight);
   })}))};
   return block;
  });

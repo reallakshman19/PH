@@ -10,6 +10,11 @@ const para=(id:string):PortableParagraphBlock=>({type:'paragraph',elementId:id,p
 const image=(id:string):PortableImageBlock=>({type:'image',elementId:id,pageIndex:0,width:40,height:25,src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kv1sAAAAASUVORK5CYII='});
 const map=(pairs:[string,SourceBlockRect][])=>new Map(pairs);
 describe('source line and leading image layout reconciliation',()=>{
+ it('CF: source-disjoint lateral image anchors without consuming the adjacent lane',()=>{
+  const result=applySourceBlockLayout([para('a'),image('side'),para('b')],map([['a',{x:100,y:100,width:120,height:10}],['side',{x:350,y:95,width:40,height:25}],['b',{x:100,y:150,width:120,height:10}]]),[setup]);
+  expect((result[1] as PortableImageBlock).sourceAnchor).toEqual({x:350,y:95});
+  expect((result[2] as PortableParagraphBlock).typography?.before).toBe(40);
+ });
  it('CF: revisiting a prior physical band never consumes its vertical gap twice',()=>{
   const result=applySourceBlockLayout([para('a'),para('b'),para('c'),para('d')],map([['a',{x:100,y:100,width:120,height:10}],['b',{x:100,y:300,width:120,height:10}],['c',{x:350,y:150,width:120,height:10}],['d',{x:350,y:400,width:120,height:10}]]),[setup]);
   expect((result[2] as PortableParagraphBlock).typography?.before).toBe(0);

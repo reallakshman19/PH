@@ -1,3 +1,4 @@
+import { independentSentenceLanes } from './ocrIndependentSentenceLanes';
 import { recoverPairedRowTables } from '../layout/pairedRowStructure';
 import { measuredColumnGutters, type ColumnBoundary } from './ocrColumnGutters';
 import type { PdfRect } from '../../writer-v2/types';
@@ -89,7 +90,7 @@ export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
 
     if (tableBlock && tableBlock.rows.length >= minRows) {
       const validation = validateRectangularOcrTable(tableBlock);
-      if (validation.valid) {
+      if (validation.valid && !independentSentenceLanes(tableBlock,input.lines??[],clusterRows.flatMap(row=>row.words))) {
         detectedTables.push(tableBlock);
       }
     }
