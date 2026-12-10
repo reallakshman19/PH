@@ -103,6 +103,7 @@ for(const style of styles){
     await page.getByRole('tab',{name:'File',exact:true}).click();
     const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Save',exact:true}).click()]);
     const final=new Uint8Array(await readFile((await download.path())!));
+    await writeFile(testInfo.outputPath('local-font-final-'+style+'.pdf'),final);
     const read=await getDocument({data:final.slice()}).promise;
     try{
       const items=(await (await read.getPage(1)).getTextContent({disableNormalization:true})).items;
@@ -126,6 +127,6 @@ for(const style of styles){
     await open(final);
     await page.getByTitle('PDF text',{exact:true}).click();
     await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:labels[0]}).first()).toBeAttached();
-    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:new RegExp('^'+characters[0]+'(?:\\\\s|$)')}).first()).toBeAttached();
+    await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:new RegExp('^'+characters[0]+'(?:\\s|$)')}).first()).toBeAttached();
   });
 }

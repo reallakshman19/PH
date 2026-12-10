@@ -2,6 +2,7 @@ import { useAnnotationStore } from '@/core/annotations/store';
 import { verifiedNativeWriteEvidence } from '@/core/annotations/nativeWriteEvidence';
 import { isNativeAnnotationHydrationCurrent } from '@/core/annotations/sessionHydration';
 import { useCalloutStore } from '@/core/callout/store';
+import { capturePublicationState, isPublicationStateCurrent, loadPublicationBookmarks } from '@/core/document/publicationState';
 import { composeEditablePdf } from '@/core/document/commitPipeline';
 import { captureWriterPersistenceOwner, isWriterPersistenceOwnerCurrent, ownsWriterSnapshot } from '../persistence/writerPersistenceOwner';
 import { normalizeWriterPageAnchors } from '../writerPageAnchor';
@@ -12,8 +13,9 @@ export function captureWriterOutputSnapshot(nativeAuthority: 'hydration' | 'veri
   const owner = captureWriterPersistenceOwner();
   const { writer, document } = owner;
   const { session } = document;
-  const annotationState = useAnnotationStore.getState();
-  const legacyElements = useCalloutStore.getState().elements;
+  const publication = capturePublicationState(document);
+  const annotationState = publication.annotations;
+  const legacyElements = publication.legacyElements;
   const blank = writer.documentMeta?.mode === 'blankDocument';
   const fingerprint = writer.currentDocumentFingerprint;
   if (!fingerprint || !ownsWriterSnapshot(owner, fingerprint, writer)) {
@@ -39,7 +41,7 @@ export function captureWriterOutputSnapshot(nativeAuthority: 'hydration' | 'veri
   if (!blank && writer.elements.some(element => element.pageId && !session.pageGraph?.pages.some(page => page.pageId === element.pageId))) {
     throw new Error('Cannot safely export: Writer element refers to a missing source page.');
   }
-  return { owner, fingerprint, nativeAuthority, blank, elements, assets: writer.assetRecords,
+  return { owner, publication, fingerprint, nativeAuthority, blank, elements, assets: writer.assetRecords,
     documentMeta: writer.documentMeta ? { ...writer.documentMeta, pageCount } : null,
     annotations: annotationState.annotations,
     nativeDeletionTombstones: annotationState.nativeDeletionTombstones,
@@ -50,7 +52,7 @@ export type WriterOutputSnapshot = ReturnType<typeof captureWriterOutputSnapshot
 export function isWriterOutputSnapshotCurrent(snapshot: WriterOutputSnapshot): boolean {
   const annotations = useAnnotationStore.getState();
   return isWriterPersistenceOwnerCurrent(snapshot.owner)
-    && (snapshot.blank || ((snapshot.nativeAuthority === 'recovery-copy' || (
+    && (snapshot.blank || (isPublicationStateCurrent(snapshot.publication) && (snapshot.nativeAuthority === 'recovery-copy' || (
       annotations.hydratedDocumentKey === snapshot.fingerprint
       && annotations.nativeIntegrity.status === 'COMPLETE'
       && annotations.nativeIntegrity.documentKey === snapshot.fingerprint
@@ -81,8 +83,12 @@ export async function materializeWriterOutputSource(snapshot: WriterOutputSnapsh
     journalStoreId: session.historyJournalStoreId,
   });
   assertWriterOutputSnapshotCurrent(snapshot);
+  const customBookmarks = await loadPublicationBookmarks(snapshot.fingerprint);
+  assertWriterOutputSnapshotCurrent(snapshot);
   const result = await composeEditablePdf({
     baseBytes,
+    formFieldValues: snapshot.publication.formFieldValues,
+    customBookmarks,
     annotations: snapshot.annotations,
     writerElements: snapshot.legacyElements,
     replaceManagedAnnotations: true,

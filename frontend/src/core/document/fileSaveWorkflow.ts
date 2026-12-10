@@ -24,10 +24,8 @@ import {useHistoryStore} from '@/core/document-history/store';
 import { writeAnnotationRecoveryDraft, readAnnotationRecoveryDraft, readDisputedAnnotationRecoveryDrafts } from './annotationRecoveryDraft';
 import { writerRecoveryStorage } from '@/core/writer-v2/persistence/writerRecoveryStorage';
 import { resolveHistoryJournalStore as resolveRecoveryHistoryStore } from '@/core/document-history/journal/registry';
-import { loadAppBookmarks } from '@/core/bookmarks/persistence';
-import type { AppBookmark } from '@/core/bookmarks/types';
+import { capturePublicationState, isPublicationStateCurrent, loadPublicationBookmarks } from './publicationState';
 import { useAcroFormStore } from '@/core/pdf-forms/store';
-import { useCalloutStore } from '@/core/callout/store';
 import { composeCommittedPdf, composeEditablePdf } from '@/core/document/commitPipeline';
 import { enqueueDocumentOperation } from '@/core/commands/documentOperationQueue';
 import {
@@ -117,23 +115,6 @@ export async function openPdfFromPicker(addToast: AddToastFn): Promise<void> {
   }
 }
 
-async function loadCustomBookmarksForSave(
-  documentKey: string | null | undefined,
-): Promise<AppBookmark[]> {
-  if (!documentKey || typeof indexedDB === 'undefined') {
-    return [];
-  }
-  try {
-    return await loadAppBookmarks(documentKey);
-  } catch (err) {
-    warn('session', 'Unable to load custom bookmarks for PDF outline export', {
-      documentKey,
-      error: String(err),
-    });
-    return [];
-  }
-}
-
 export async function buildCurrentFlattenedPdf(options: { preserveFileAttachments?: boolean } = {}): Promise<{ bytes: Uint8Array; warnings?: string[] }> {
   const owner = captureDocumentMutationOwner();
   await flushWriterEditorForSave();
@@ -156,21 +137,11 @@ export async function buildCurrentFlattenedPdf(options: { preserveFileAttachment
     try { writer = captureWriterOutputSnapshot('recovery-copy'); }
     catch (cause) { warnings.push('Writer layer remains in the open document: ' + String(cause)); }
   }
-  const annotations = useAnnotationStore.getState();
-  const legacyElements = useCalloutStore.getState().elements;
-  const acroFormState = useAcroFormStore.getState();
-  const formFieldValues =
-    acroFormState.documentKey === session.documentKey && acroFormState.dirtyFieldNames.length > 0
-      ? acroFormState.getChangedFieldValues() : undefined;
+  const publication = capturePublicationState(owner);
+  const { annotations, legacyElements, formFieldValues } = publication;
   const assertCurrent = () => {
     assertDocumentMutationOwner(owner);
-    if ((writer && !isWriterOutputSnapshotCurrent(writer))
-      || useWriterV2Store.getState().elements !== writerState.elements
-      || useWriterV2Store.getState().assetRecords !== writerState.assetRecords
-      || useAnnotationStore.getState().annotations !== annotations.annotations
-      || useAnnotationStore.getState().nativeDeletionTombstones !== annotations.nativeDeletionTombstones
-      || useCalloutStore.getState().elements !== legacyElements
-      || useAcroFormStore.getState().values !== acroFormState.values) {
+    if (!isPublicationStateCurrent(publication) || (writer && !isWriterOutputSnapshotCurrent(writer))) {
       throw new Error('The document changed during export. Start the export again.');
     }
   };
@@ -178,7 +149,7 @@ export async function buildCurrentFlattenedPdf(options: { preserveFileAttachment
   let nativeAuthorizationWarning: string | undefined;
   try { nativeDeletionAuthorization = await getVerifiedNativeAuthorization(); }
   catch (cause) { nativeAuthorizationWarning = String(cause); }
-  const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
+  const customBookmarks = await loadPublicationBookmarks(session.documentKey);
   assertCurrent();
   const base = await composeCommittedPdf({
     baseBytes: workingBytes,
@@ -270,22 +241,11 @@ export async function performEditablePdfSave(
           recoveryWarnings.push('Writer layer not applied: ' + String(cause));
         }
       }
-      const annotationState = useAnnotationStore.getState();
+      const publication = capturePublicationState(owner);
+      const { annotations: annotationState, legacyElements: currentWriterElements, formFieldValues } = publication;
       const currentAnnotations = annotationState.annotations;
-      const currentWriterElements = useCalloutStore.getState().elements;
-      const acroFormState = useAcroFormStore.getState();
-      const formFieldValues =
-        acroFormState.documentKey === session.documentKey && acroFormState.dirtyFieldNames.length > 0
-          ? acroFormState.getChangedFieldValues()
-          : undefined;
       const stillCurrent = () =>
-        isDocumentMutationOwnerCurrent(owner)
-        && useAnnotationStore.getState().annotations === currentAnnotations
-        && useAnnotationStore.getState().nativeDeletionTombstones === annotationState.nativeDeletionTombstones
-        && useCalloutStore.getState().elements === currentWriterElements
-        && useAcroFormStore.getState().values === acroFormState.values
-        && useWriterV2Store.getState().elements === writerState.elements
-        && useWriterV2Store.getState().assetRecords === writerState.assetRecords
+        isPublicationStateCurrent(publication)
         && !useWriterV2Store.getState().editingId
         && (!writer || isWriterOutputSnapshotCurrent(writer));
       const assertSnapshotCurrent = () => {
@@ -295,7 +255,7 @@ export async function performEditablePdfSave(
       let nativeAuthorizationWarning: string | undefined;
       try { nativeDeletionAuthorization = await getVerifiedNativeAuthorization(); }
       catch (cause) { nativeAuthorizationWarning = String(cause); }
-      const customBookmarks = await loadCustomBookmarksForSave(session.documentKey);
+      const customBookmarks = await loadPublicationBookmarks(session.documentKey);
       assertSnapshotCurrent();
       stage = 'compose';
       const composed = await composeEditablePdf({
