@@ -82,8 +82,7 @@ describe('same-session ordinary Writer revision ownership',()=>{
     expect(writer().elements[0].id).toBe(f.box.id);
     expect(writer().elements[0].plainText).toBe('RETAINED WRITER');
   });
-  it.each(['foreign-key','foreign-element','foreign-asset','blank','foreign-target','missing-key'] as const)
-  ('rejects incompatible transfer: %s',async fault=>{
+  it.each(['foreign-key','foreign-element','foreign-asset','blank','foreign-target','missing-key'] as const)('rejects incompatible transfer: %s',async fault=>{
     const f=await fixture(true),current=writer();
     const doc=await PDFDocument.load(f.bytes);doc.getPage(0).drawText('NEW',{x:72,y:660});
     const next=hash(await doc.save());

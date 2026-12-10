@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { PaintBucket } from 'lucide-react';
+import { useSessionStore, getDocumentSessionGeneration } from '@/core/session/store';
+import { pageFillRequests } from './pageFillRequests';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { readNativePageFills, editNativePageFill } from '@/adapters/pdf-mutation/PdfLibNativePageFillEdit';
 import { nativeFillHex, type NativePageFill, type NativePageFillEdit } from '@/core/pdf-content-stream/nativePageFills';
@@ -32,11 +34,13 @@ function readCached(bytes: Uint8Array, revisionId: string, pageId: string, pageN
 export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumber, scale, enabled, onSelect }: Props) {
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [geometry, setGeometry] = useState<{ inventory: Inventory; scale: number; hits: Hit[] } | null>(null);
-  const [mode, setMode] = useState(false);
-  const [requestedPageId, setRequestedPageId] = useState<string | null>(null);
+  const generation = useSessionStore(getDocumentSessionGeneration);
+  const [, refreshRequest] = useState(0);
+  const request = pageId ? pageFillRequests.read(generation, pageId) : undefined;
+  const mode = request?.visible ?? false;
   const [requestAttempt, setRequestAttempt] = useState(0);
   const [failure, setFailure] = useState<{ bytes: Uint8Array; revisionId: string; pageId: string; pageNumber: number; attempt: number } | null>(null);
-  const requested = pageId !== null && requestedPageId === pageId;
+  const requested = request !== undefined;
   const failed = requested && failure?.bytes === bytes && failure.revisionId === revisionId &&
     failure.pageId === pageId && failure.pageNumber === pageNumber && failure.attempt === requestAttempt;
   const [selected, setSelected] = useState<string | null>(null);
@@ -113,10 +117,10 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
         className="flex items-center gap-1 rounded border bg-white px-2 py-1 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white"
         onClick={() => {
           if (!requested || failed) {
-            setRequestedPageId(pageId);
+            pageFillRequests.set(generation, pageId, true);
             setRequestAttempt(value => value + 1);
-            setMode(true);
-          } else setMode(value => !value);
+          } else pageFillRequests.set(generation, pageId, !mode);
+          refreshRequest(value => value + 1);
           setSelected(null);
           onSelect();
         }}>
