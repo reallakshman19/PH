@@ -4,7 +4,7 @@ import { hasVerifiedImageSupplement } from './ocrImageSupplementEvidence';
 import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
 import { sortOcrBlocksInReadingOrder } from './layout/readingOrderSorter';
 import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
-import { normalizeOcrText, type OcrPageResult, type OcrWord, type PdfRect } from './types';
+import { normalizeOcrText, type OcrAnyBlock, type OcrPageResult, type OcrWord, type PdfRect } from './types';
 
 function overlap(a: PdfRect, b: PdfRect): number {
   return Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
@@ -50,8 +50,6 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
   };
   const oversized: OcrWord[] = [];
   for (const word of nativeWords) {
-    const owners=scanOwners.get(word.id);
-    if(owners?.size&&[...owners].every(id=>duplicateBlockIds.has(id))){suppressed.push(word);return false;}
     const wordKeys = keys(word.bbox);
     if (!wordKeys.length) oversized.push(word);
     for (const key of wordKeys) {
@@ -60,7 +58,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
       else buckets.set(key, [word]);
     }
   }
-  const duplicateTables=native.geometryProvenance==='pdf-user-space-v2'?equivalentMixedTableOwners(native.blocks,scan?.blocks??[]):new Set();
+  const duplicateTables=native.geometryProvenance==='pdf-user-space-v2'?equivalentMixedTableOwners(native.blocks,scan?.blocks??[]):new Set<OcrAnyBlock>();
   const duplicateBlockIds=new Set([...duplicateTables].map(b=>b.id));
   const scanOwners=new Map<string,Set<string>>();
   const addOwner=(wordId:string,blockId:string)=>{const owners=scanOwners.get(wordId)??new Set<string>();owners.add(blockId);scanOwners.set(wordId,owners);};
@@ -69,6 +67,8 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
   const suppressed: OcrWord[] = [];
   const conflictingReadings = new Set<string>();
   const words = (scan?.words ?? []).filter((word) => {
+    const owners=scanOwners.get(word.id);
+    if(owners?.size&&[...owners].every(id=>duplicateBlockIds.has(id))){suppressed.push(word);return false;}
     const wordKeys = keys(word.bbox);
     const candidates = wordKeys.length
       ? new Set([...oversized, ...wordKeys.flatMap((key) => buckets.get(key) ?? [])])
@@ -111,7 +111,8 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     const keptLines = (block.lineIds ?? []).flatMap((id) => linesById.get(id) ?? []);
     const keptWords = [...new Map([...(block.wordIds??[]).flatMap(id=>wordsById.get(id)??[]),...(wordsByBlock.get(block.id)??[])].map(w=>[w.id,w])).values()];
     if (!keptLines.length && !keptWords.length) return [];
-    const bbox = unionBoundingBoxes(keptLines.length ? keptLines.map((line) => line.bbox) : keptWords.map((word) => word.bbox));
+    const boxes=keptLines.length?keptLines.map(line=>line.bbox):keptWords.map(word=>word.bbox);
+    const bbox=boxes.length===1?{...boxes[0]}:unionBoundingBoxes(boxes);
     return [{
       ...block, bbox, rect: bbox,
       text: keptLines.length ? keptLines.map((line) => line.text).join('\n') : keptWords.map((word) => word.text).join(' '),
