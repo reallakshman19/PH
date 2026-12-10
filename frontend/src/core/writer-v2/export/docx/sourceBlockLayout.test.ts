@@ -10,6 +10,16 @@ const para=(id:string):PortableParagraphBlock=>({type:'paragraph',elementId:id,p
 const image=(id:string):PortableImageBlock=>({type:'image',elementId:id,pageIndex:0,width:40,height:25,src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kv1sAAAAASUVORK5CYII='});
 const map=(pairs:[string,SourceBlockRect][])=>new Map(pairs);
 describe('source line and leading image layout reconciliation',()=>{
+ it('CF: revisiting a prior physical band never consumes its vertical gap twice',()=>{
+  const result=applySourceBlockLayout([para('a'),para('b'),para('c'),para('d')],map([['a',{x:100,y:100,width:120,height:10}],['b',{x:100,y:300,width:120,height:10}],['c',{x:350,y:150,width:120,height:10}],['d',{x:350,y:400,width:120,height:10}]]),[setup]);
+  expect((result[2] as PortableParagraphBlock).typography?.before).toBe(0);
+  expect((result[3] as PortableParagraphBlock).typography?.before).toBe(90);
+ });
+ it('GF: isolated mid-page image anchors without consuming its blank band twice',()=>{
+  const result=applySourceBlockLayout([para('a'),image('mid'),para('b')],map([['a',{x:100,y:100,width:200,height:10}],['mid',{x:130,y:140,width:40,height:25}],['b',{x:100,y:220,width:200,height:10}]]),[setup]);
+  expect((result[1] as PortableImageBlock).sourceAnchor).toEqual({x:130,y:140});
+  expect((result[2] as PortableParagraphBlock).typography?.before).toBe(110);
+ });
  it('CF1: independently positioned leading images are page anchored, not stacked as body text',async()=>{
   const input:PortableExportBlock[]=[image('a'),image('b'),para('p')];
   const measured=map([['a',{x:80,y:80,width:40,height:25}],['b',{x:450,y:75,width:40,height:25}],['p',{x:80,y:150,width:200,height:10,lineCount:1,lineInkHeight:10}]]);

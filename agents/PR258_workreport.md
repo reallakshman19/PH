@@ -7,10 +7,10 @@
 | PR | [258](https://github.com/reallakshman19/PH/pull/258) draft OPEN |
 | Branch | feat/shared-document-layout-intelligence |
 | Base | 3898f162ed672b738d8d99855c3e693608f0ee1a |
-| Production head before report/test commit | 69c3856f266c86b7c5153122496b22cc487f72b3 |
-| Current stage | 6 — embedded-font replay and physical layout reconciliation |
-| Last completed | Stage 5 embedded-font owner replay |
-| Engineering status | Font recovery validated on real source; pagination correction implemented, execution pending |
+| Production head before report/test commit | df93ca0140ba84b90c5e165d1064a68c66d30816 |
+| Current stage | 7 — cross-document physical layout and mixed ownership |
+| Last completed | Stage 6 exact owner replay and image anchors |
+| Engineering status | Stage 6 layout 20→18 pages verified; Stage 7 cross-document corrections implemented, validation pending |
 | Exact next action | Execute exact-head CI and private 16-page replay; compare font families, page counts, all table/image owners and rendered overflow. No merge. |
 ### Handover in 60 seconds
 Stage 6: exact compiled d5aa5af replay completed 16/16 pages, 10 tables and two source image crops. Auto-flow 19 pages, layout 20 pages. DOCX run font declarations in layout: Arial 399, Times New Roman 10, Symbol 6, Aptos 86 (prior 496 Aptos only). 766/766 tests passed Pages build including 5 font and 5 source-closure cases; OCR CI failed only lint control regex, corrected. Real source render showed sequential logo paragraphs and extra line wraps/leading. Production changes now anchor independent leading images at source coordinates, preserve body spacing, use measured line-envelope blank-margin reserve and account for measured leading once. No font size shrinking. Five added falsifiers not yet executed. Re-run actual rendered benchmark on new exact head; do not report pagination fixed until confirmed. 
@@ -18,6 +18,8 @@ L01 compile failure in old candidate traced to undefined pageIndex in pairedRowS
 ### Stage 4 actual benchmark evidence — 2026-12-10
 Prior compiled artifact 38513d5a3c7a3663c0ade8007219812bd490ab4a (GitHub artifact 16441180314) executed all 16 owner pages locally using exact bundled PDF.js/native reconstruction with real Skia canvas. Managed Chromium policy denied localhost, so this was computational replay, not UI proof. Page 4: 16 uniform-region stored runs omitted, visible heading/footer retained; 2 image footprints measured on cover; 8 reconstructed source tables. Independent source table extraction confirms all 27 page-9 signed values retain row/column association. Exact bundled DOCX exporter produced two native-only outputs; Node image crop backend unavailable (@napi-rs/canvas), therefore images missing from these comparison outputs. LibreOffice rendered auto-flow 19 A4 pages and layout 20 Letter pages; 15 source pages gained native header/footer fields. Cover form and isolated delimiter legend were not recovered. Do not claim actual fidelity closure.
 Stage 4 changes: full-width physical rule cuts isolate image-free form bands; master-cell perimeter evidence supports sparse inner rules in merged forms; aligned explicit delimiter lanes preserve key/value ownership; measured paragraph lane and line pitch remove tight ink-envelope wrapping; source table paragraphs remove extra Word spacing and bound padding from measured row height. Five new executable falsifiers added. No restricted source bytes or exact source content committed.
+### Stage 7 actual independent-render evidence
+Exact 9776214965ef1b2136c5b32cfc6dc3451e5b9268 artifact 16446706811 compiled owner replay: 16 source pages, 10 native tables, 2 source images, both source image anchors (layout); 19 auto-flow pages and 18 layout pages. Two residual overflow pages originate from cover footer and source-page-7 note. Regression build 766/766 passed. Separate repository R01 eight-page synthetic engineering benchmark (not an independent real engineering document) gives 8 auto-flow pages, 15 layout pages, 2 native tables and 4 real image crops. Source page numbers use slash format and were incorrectly retained as overflowing body text; multiple columns can revisit prior vertical bands and accumulate already consumed gaps. Stage 7 production work extends source footer lane recognition (slash fields, corroborated distinct cover footer, measured footer position/clearance, right tab), physical monotonic flow and independent mid-page image anchors, explicit marker/continuation with measured tab/hanging indent, native tall-cell vertical alignment and thin filled-rule styles, plus mixed word/block ownership for equivalent tables and explicit IDs. Actual replay and new exact-head tests pending. No font shrinking, no forced fixed row height, no source text suppression except equivalent owners. No merge. Private source not committed.
 ## 1. Mission and Engineering Intent
 Preserve source relationships, geometry, editable values and source appearance across OCR, native tables, Writer and Word without replacing the existing OCR, Table Pro or serializer. No keyword-specific glossary path, no artificial product gates. Negative uniform paint is not positive glyph recognition. Source clipping may be intentional; the original PDF is not altered. Preserve default editable text unless the owner selects image-only text in layout mode.
 ## 2. Mission Status
@@ -51,6 +53,10 @@ Preserve source relationships, geometry, editable values and source appearance a
 | RISK-004 | risk | P1 | INVESTIGATING | Exact browser owner replay unavailable under managed local Chromium policy; Node image crop backend missing | Yes |
 | DEC-001 | decision | P0 | ACCEPTED | Reuse shared native query, OCR, Table Pro and Writer | Yes |
 | DEC-002 | decision | P0 | ACCEPTED | Image-owned OCR remains editable unless explicit option selected | Yes |
+| ISS-011 | defect | P0 | IMPLEMENTED | Revisited vertical source bands duplicate flow gaps; slash footer not recognized | Yes |
+| ISS-012 | defect | P0 | IMPLEMENTED | Tall-cell label alignment and thin filled rule appearance lost | Yes |
+| ISS-013 | defect | P0 | IMPLEMENTED | Explicit source note marker separated from its continuation | Yes |
+| ISS-014 | defect | P0 | IMPLEMENTED | Mixed partial blocks with missing reverse owner IDs or equivalent segmented table tokens | Yes |
 ## 4. Next three production batches
 1. L02 closure: run 16 source pages, compare 16 clipped readings, 2 image placements and 3 source classes; assess actual browser raster behavior and performance. Prefer existing evidence pipeline rather than alternative OCR engine.
 2. L03 closure: run 9 structures, 8 pairs, 27 signed values and 6 unrelated layouts; resolve source fill, border and complex-form failures using current Table Pro rather than a duplicate topology model.
