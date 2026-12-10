@@ -11,7 +11,7 @@ export function renderHeadingBlock(block: PortableHeadingBlock): Paragraph {
     heading: toDocxHeading(block.tag),
     alignment: toDocxAlignment(block.alignment),
     ...(block.direction==='rtl'?{bidirectional:true}:{}),
-    ...docxParagraphTypography(block.typography, { before: 160, after: 120 }),
+    ...docxParagraphTypography(block.typography, { before: 160, after: 120 },0,block.sourceRightIndent),
     children: renderInlineTextRuns(block.children),
   });
 }

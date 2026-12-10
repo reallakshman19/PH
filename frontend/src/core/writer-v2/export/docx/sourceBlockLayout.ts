@@ -42,7 +42,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    // A line box includes leading outside the source ink envelope. Account
    // for it once in the next gap, rather than progressively adding it.
    if(linePoints&&r.lineCount&&r.lineInkHeight)previous.extraLeading=Math.max(0,linePoints*r.lineCount-r.height);
-   return {...block,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:available-width,before:gap,after:0,linePoints}};
+   return {...block,sourceRightIndent:reserve>0?available-width:undefined,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left,right:Math.max(0,available-width),before:gap,after:0,linePoints}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{

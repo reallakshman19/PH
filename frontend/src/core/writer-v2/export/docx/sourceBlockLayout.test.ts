@@ -22,7 +22,7 @@ describe('source line and leading image layout reconciliation',()=>{
  });
  it('CF2: measured line reserve uses only available blank margin, never changes font size',()=>{
   const input=para('p');const out=applySourceBlockLayout([input],map([['p',{x:100,y:150,width:440,height:40,linePitch:15,lineCount:3,lineInkHeight:10}]]),[setup])[0] as PortableParagraphBlock;
-  expect(out.typography?.right).toBeLessThan(0);expect(out.typography?.right).toBeGreaterThanOrEqual(-10);
+  expect(out.sourceRightIndent).toBeLessThan(0);expect(out.sourceRightIndent).toBeGreaterThanOrEqual(-10);expect(out.typography?.right).toBe(0);
   expect(out.children).toEqual(input.children);expect(out.typography?.linePoints).toBe(15);
  });
  it('CF3: measured line leading is not added a second time to the next physical gap',()=>{
