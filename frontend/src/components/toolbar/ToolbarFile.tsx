@@ -1,9 +1,11 @@
+import {requestPdfToWord} from '@/core/ocr/pdfToWordRequest';
+import {useIsMobile} from '@/hooks/useIsMobile';
 import { cleanupNativeAssets } from '@/core/document/cleanupNativeAssets';
 import { requestRecoveryImport } from '@/core/document/recoveryImportRequest';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
-import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2, LifeBuoy } from 'lucide-react';
+import { FolderOpen, Save, Download, FileOutput, ShieldCheck, Printer, FilePlus2, LifeBuoy, FileText } from 'lucide-react';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { FileAdapter } from '@/adapters/file/FileAdapter';
 import { pdfSaveWriteAccessMessage, requestPdfSaveWriteAccess } from '@/adapters/file/pdfSavePermission';
@@ -90,6 +92,7 @@ const FileToolbarPopup: React.FC<{
 const filePopupRow = 'h-auto min-h-8 w-full justify-start whitespace-normal py-1.5 text-left';
 
 export const ToolbarFile: React.FC = () => {
+  const isMobile=useIsMobile();
   const [signatureWarning, setSignatureWarning] = React.useState<{
     status: Extract<PdfSignatureRiskStatus, 'SIGNED' | 'UNKNOWN'>;
     signatureCount: number;
@@ -370,6 +373,14 @@ export const ToolbarFile: React.FC = () => {
       <Tooltip content="Export flattened PDF">
         <Button variant="ghost" size="icon" aria-label="Export flattened PDF" className="h-8 w-8" onClick={() => void handleFlattenedExport('annotated')} disabled={!workingBytes}>
           <FileOutput className="w-4 h-4" />
+        </Button>
+      </Tooltip>
+
+      <Tooltip content="Convert PDF to Word — all pages, editable DOCX">
+        <Button variant="ghost" size="sm" aria-label="Convert PDF to Word" data-testid="convert-pdf-to-word" className="h-8 shrink-0 gap-1.5" disabled={!workingBytes||!documentKey} onClick={()=>{
+          if(!requestPdfToWord(isMobile))addToast({type:'info',title:'Convert PDF to Word',message:'Open a PDF with pages to convert.'});
+        }}>
+          <FileText className="w-4 h-4"/><span>PDF to Word</span>
         </Button>
       </Tooltip>
 

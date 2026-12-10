@@ -15,8 +15,9 @@ async function openFixture(page: Page, bytes: Uint8Array) {
 }
 async function selectMode(page: Page, count: number) {
   const toggle = page.locator('[data-page="1"]').getByTestId('native-page-fills-toggle');
-  await expect(toggle).toHaveText('Page fills (' + count + ')');
+  await expect(toggle).toBeVisible();
   if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+  await expect(toggle).toHaveText('Page fills (' + count + ')');
   const hits = page.locator('[data-page="1"]').getByTestId('native-page-fill-hit');
   await expect(hits).toHaveCount(count);
   return hits;
@@ -69,4 +70,24 @@ test('embedded fills can be recolored, removed, undone, saved and reopened witho
   await openFixture(reopened, output);
   const reopenedHits = await selectMode(reopened, 3);
   await expect(reopenedHits.first()).toHaveAttribute('data-fill-color', '#00ffff');
+});
+
+test('page fill inventory is explicitly requested per page, including an empty page', async ({ page }) => {
+  const doc = await PDFDocument.create();
+  const first = doc.addPage([612, 792]);
+  first.drawRectangle({ x: 90, y: 600, width: 100, height: 20 });
+  doc.addPage([612, 792]);
+  await openFixture(page, await doc.save());
+  const firstToggle = page.locator('[data-page="1"]').getByTestId('native-page-fills-toggle');
+  await expect(firstToggle).toHaveAttribute('data-load-state', 'idle');
+  await expect(firstToggle).toHaveText('Load page fills');
+  await expect(page.getByTestId('native-page-fill-hit')).toHaveCount(0);
+  await firstToggle.click();
+  await expect(firstToggle).toHaveAttribute('data-load-state', 'ready');
+  await page.getByRole('button', { name: /^Page 2\b/ }).click();
+  const secondToggle = page.locator('[data-page="2"]').getByTestId('native-page-fills-toggle');
+  await expect(secondToggle).toHaveAttribute('data-load-state', 'idle');
+  await secondToggle.click();
+  await expect(secondToggle).toHaveText('Page fills (0)');
+  await expect(secondToggle).toHaveAttribute('data-load-state', 'ready');
 });

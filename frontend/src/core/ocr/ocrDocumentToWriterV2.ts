@@ -1,3 +1,7 @@
+import { throwIfAborted } from '../cancellation/operationCancellation';
+import { findContinuedTablePairs } from './ocrContinuedTableHeaders';
+import { sourceTextEditorState } from './nativeOcrTextRuns';
+import { indexOcrSourcePages } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
 import { assertOcrOutput } from './ocrOutputPolicy';
@@ -31,6 +35,8 @@ export interface OcrWriterConversionOptions {
    * Optional custom timestamp ISO string.
    */
   now?: string;
+  /** Original evidence may contain conflicts withheld from positioned projection. */
+  continuationEvidence?:OcrDocumentResult;
 }
 
 export interface OcrDocumentToWriterConversionResult {
@@ -40,6 +46,12 @@ export interface OcrDocumentToWriterConversionResult {
   tableCount: number;
   textCount: number;
   warnings?: string[];
+  /** Export-only verified linear equation text, keyed by created element. */
+  sourceEquations?: ReadonlyMap<string,string>;
+  sourceRepeatHeaders?: ReadonlySet<string>;
+  sourceTableContinuations?: readonly {previous:string;next:string;caption:string}[];
+  /** Conflicting readings retained as source records, not positioned overlays. */
+  sourceAlternatives?: ReadonlyMap<number,import('./types').OcrPageResult[]>;
 }
 
 /**
@@ -54,6 +66,21 @@ export function convertOcrDocumentToWriterElements(
   result: OcrDocumentResult,
   options: OcrWriterConversionOptions = {},
 ): OcrDocumentToWriterConversionResult {
+  const steps=projectOcrDocument(result,options);
+  let step=steps.next();while(!step.done)step=steps.next();return step.value;
+}
+export async function convertOcrDocumentToWriterElementsAsync(result:OcrDocumentResult,options:OcrWriterConversionOptions={},signal?:AbortSignal){
+  throwIfAborted(signal,'prepare OCR reconstruction');
+  const steps=projectOcrDocument(result,options);
+  let step=steps.next();
+  while(!step.done){
+    if(signal)await new Promise<void>(resolve=>setTimeout(resolve,0));
+    throwIfAborted(signal,'reconstruct OCR pages');
+    step=steps.next();
+  }
+  return step.value;
+}
+function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversionOptions):Generator<void,OcrDocumentToWriterConversionResult,void>{
   assertOcrOutput(result);
   if (!result || !result.pages || result.pages.length === 0) {
     return {
@@ -77,9 +104,18 @@ export function convertOcrDocumentToWriterElements(
   const warnings:string[]=[];
   let lowConfidenceCount=0;
 
-  result.pages.forEach((rawPage, pIdx) => {
+  const sourceEquations=new Map<string,string>();
+  const sourceRepeatHeaders=new Set<string>();
+  const continuations=includeTables?findContinuedTablePairs(options.continuationEvidence??result):[];
+  const elementIds=new Map<string,string|null>();
+  const key=(page:number,id:string)=>JSON.stringify([page,id]);
+  const {byIndex,duplicates,alternatives}=indexOcrSourcePages(result.pages);
+  if(duplicates.length)warnings.push('Duplicate physical OCR page records detected: '+[...new Set(duplicates)].map(i=>i+1).join(', ')+'. Equivalent records coalesced; conflicting records require source review.');
+  let firstPage=true;
+  for(const [pageIndex,rawPage] of byIndex){
+    if(!firstPage)yield;
+    firstPage=false;
     const page = sortPageBlocksInReadingOrder(rawPage);
-    const pageIndex = page.pageIndex ?? pIdx;
     const blocks = page.blocks ?? [];
 
     blocks.forEach((block, bIdx) => {
@@ -88,6 +124,8 @@ export function convertOcrDocumentToWriterElements(
 
       const rect = block.rect ?? block.bbox ?? { x: 50, y: 50, width: 200, height: 30 };
       const baseId = `ocr-elem-p${pageIndex}-b${bIdx}-${Date.now().toString(36)}`;
+      const sourceKey=key(pageIndex,block.id);
+      elementIds.set(sourceKey,elementIds.has(sourceKey)?null:baseId);
 
       if (block.type === 'table') {
         if (!includeTables) return;
@@ -109,7 +147,7 @@ export function convertOcrDocumentToWriterElements(
 
         elements.push({
           id: baseId,
-          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
+          docxOrder:bIdx,
           documentFingerprint: fingerprint,
           ...(page.pageId ? {pageId:page.pageId}:{}),
           pageIndex,
@@ -148,10 +186,15 @@ export function convertOcrDocumentToWriterElements(
           : (block.text ?? '');
 
         if (!plainText.trim()) return;
-
+        const verifiedEquation=block.type==='equation'&&block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'&&isLinearSourceEquation(plainText)?plainText:undefined;
+        if(block.type==='equation'){
+          if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
+          else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
+        }
+        const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading');
         elements.push({
           id: baseId,
-          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
+          docxOrder:bIdx,
           documentFingerprint: fingerprint,
           ...(page.pageId?{pageId:page.pageId}:{}),
           pageIndex,
@@ -163,7 +206,8 @@ export function convertOcrDocumentToWriterElements(
             height: Math.max(10, rect.height ?? 20),
           },
           plainText,
-          ...(block.type==='heading'?{editorStateJson:headingEditorState(plainText,block.headingLevel??2)}:{}),
+          ...(editorStateJson?{editorStateJson}:{}),
+          ...(verifiedEquation?{sourceEquationText:verifiedEquation}:{}),
           review: {
             status: 'open',
             priority: 'medium',
@@ -185,13 +229,23 @@ export function convertOcrDocumentToWriterElements(
         textCount++;
       }
     });
-  });
+  }
 
+  const sourceTableContinuations=continuations.flatMap(pair=>{
+    const previous=elementIds.get(key(pair.previousPage,pair.previousTable)),next=elementIds.get(key(pair.nextPage,pair.nextTable)),caption=elementIds.get(key(pair.nextPage,pair.nextCaption));
+    if(!previous||!next||!caption)return [];
+    sourceRepeatHeaders.add(previous);sourceRepeatHeaders.add(next);
+    return [{previous,next,caption}];
+  });
   if(lowConfidenceCount)warnings.push(lowConfidenceCount+' low-confidence block(s) retained as editable text.');
   return {
     elements,
     ...(warnings.length?{warnings:[...new Set(warnings)]}:{}),
-    pageCount: result.pages.length,
+    sourceEquations,
+    sourceRepeatHeaders,
+    sourceTableContinuations,
+    sourceAlternatives: alternatives,
+    pageCount: byIndex.size,
     convertedBlockCount: elements.length,
     tableCount,
     textCount,
@@ -199,11 +253,8 @@ export function convertOcrDocumentToWriterElements(
 }
 
 
-/** Ordinary Lexical heading node, shared with Writer's existing renderer. */
-function headingEditorState(text:string,level:number){
- return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[
-  {type:'heading',version:1,tag:'h'+level,format:'',indent:0,direction:null,children:[
-   {type:'text',version:1,text,format:0,detail:0,mode:'normal',style:''}
-  ]}
- ]}});
+/** A verified Unicode linear expression can enter Word as an editable math run.
+ * Do not claim a structural LaTeX conversion for unknown syntax. */
+function isLinearSourceEquation(text:string):boolean{
+ return /[=+−×÷≤≥≈∑∫√]/u.test(text)&&/^[\p{L}\p{N}\p{M}\p{Sm} .,:;()%/-]+$/u.test(text)&&!/[\\^_{}\n]/u.test(text);
 }

@@ -1,3 +1,7 @@
+import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection,blockCorrectionReading,correctedEquationEvidence } from './ocrCorrectionOwnership';
+import { editNativeTextRuns } from './nativeOcrTextRuns';
+import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
+import { editRuns } from '../../../packages/table-pro/src/content.js';
 import type { PdfRect } from '../writer-v2/types';
 import type { PageId } from '../pages/types';
 import type {
@@ -218,7 +222,8 @@ export function upsertOcrCorrection(
   next: OcrCorrection,
 ): OcrCorrection[] {
   const existingIndex = corrections.findIndex((correction) =>
-    correction.id === next.id || isSameCorrectionTarget(correction, next),
+    correction.id === next.id || (isSameCorrectionTarget(correction, next)
+      && correction.targetType===next.targetType && (!correction.pageId||!next.pageId||correction.pageId===next.pageId)),
   );
 
   if (existingIndex === -1) {
@@ -235,6 +240,7 @@ export function upsertOcrCorrection(
       ...next,
       id: existing.id,
       createdAt: existing.createdAt,
+      originalText: existing.originalText,
       updatedAt: next.updatedAt,
     };
   });
@@ -281,10 +287,27 @@ export function applyOcrCorrectionsToDocument(
   document: OcrDocumentResult,
   corrections: OcrCorrection[],
 ): OcrDocumentResult {
-  const correctionsByTarget = createCorrectionLookup(corrections);
+  const relevant=corrections.filter(c=>c.documentFingerprint===document.documentFingerprint);
+  const correctionsByTarget = createCorrectionLookup(relevant);
+  const correctedPageIndexes=new Set(relevant.map(c=>c.pageIndex));
+  const applied = new Map<string,OcrCorrection>();
 
-  const pages = document.pages.map((page) => {
-    const pageIndex = page.pageIndex ?? 0;
+  const pages = document.pages.map((page, arrayIndex) => {
+    const pageIndex = resolveOcrSourcePageIndex(page,arrayIndex);
+    // Unaffected pages are immutable input evidence. Keep their word/line
+    // and valid table collections rather than allocating duplicate maps and
+    // cell wrappers merely to discover there are no relevant corrections.
+    if(!correctedPageIndexes.has(pageIndex)){
+      const needsLegacyTableNormalization=page.blocks.some(block=>block.type==='table'&&(!block.rows||block.rows.some(row=>!row.cells)));
+      if(!needsLegacyTableNormalization)return {...page,words:page.words??[],lines:page.lines??[],diagnostics:page.diagnostics??[]};
+    }
+    const pageApplied=new Map<string,OcrCorrection>();
+    const stale:OcrDiagnostic[]=[];
+    const matching=(targetId:string,type:OcrCorrectionTargetType,text:string)=>{
+      const c=getMatchingTargetCorrection(correctionsByTarget,document.documentFingerprint,pageIndex,targetId,type,page.pageId);
+      if(c&&!readingMatchesCorrection(c,text)){stale.push({level:'warning',code:'INVALID_OCR_RESULT',pageIndex,targetId,correctionId:c.id,message:'Saved correction no longer matches the source reading; original reading retained for review.'});return undefined;}
+      if(c){pageApplied.set(c.id,c);applied.set(c.id,c);}return c;
+    };
     const rawWords = page.words ?? [];
     const rawLines = page.lines ?? [];
     const rawBlocks = page.blocks ?? [];
@@ -293,13 +316,7 @@ export function applyOcrCorrectionsToDocument(
     const correctedWordsById = new Map<string, string>();
 
     const words = rawWords.map((word) => {
-      const correction = getMatchingTargetCorrection(
-        correctionsByTarget,
-        document.documentFingerprint,
-        pageIndex,
-        word.id,
-        'word',
-      );
+      const correction = matching(word.id,'word',word.text);
 
       if (!correction) return word;
 
@@ -319,13 +336,7 @@ export function applyOcrCorrectionsToDocument(
     const correctedLinesById = new Map<string, string>();
 
     const lines = rawLines.map((line, lineIdx) => {
-      const explicitLineCorrection = getMatchingTargetCorrection(
-        correctionsByTarget,
-        document.documentFingerprint,
-        pageIndex,
-        line.id,
-        'line',
-      );
+      const explicitLineCorrection = matching(line.id,'line',line.text);
       if (explicitLineCorrection) {
         explicitLineCorrections.set(line.id, explicitLineCorrection);
         correctedLineOriginals.set(line.id, line.text);
@@ -381,13 +392,8 @@ export function applyOcrCorrectionsToDocument(
     const updatedLineById = new Map(lines.map((line) => [line.id, line]));
 
     const blocks = rawBlocks.map((block) => {
-      const correction = getMatchingTargetCorrection(
-        correctionsByTarget,
-        document.documentFingerprint,
-        pageIndex,
-        block.id,
-        'block',
-      );
+      const originalReading=blockCorrectionReading(block);
+      const correction = matching(block.id,'block',originalReading);
 
       if (block.type === 'table') {
         return {
@@ -396,19 +402,14 @@ export function applyOcrCorrectionsToDocument(
           rows: (block.rows ?? []).map((row) => ({
             ...row,
             cells: (row.cells ?? []).map((cell) => {
-              const cellCorrection = getMatchingTargetCorrection(
-                correctionsByTarget,
-                document.documentFingerprint,
-                pageIndex,
-                cell.id,
-                'tableCell',
-              );
+              const cellCorrection = matching(cell.id,'tableCell',cell.text);
 
               if (!cellCorrection) return cell;
 
               return {
                 ...cell,
                 text: cellCorrection.correctedText,
+                ...(cell.runs ? {runs:editRuns(cell.text,cell.runs,cellCorrection.correctedText)} : {}),
               };
             }),
           })),
@@ -420,6 +421,8 @@ export function applyOcrCorrectionsToDocument(
         return {
           ...block,
           text: correction.correctedText,
+          ...correctedEquationEvidence(block,correction.correctedText),
+          ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(originalReading,block.nativeTextRuns,correction.correctedText)}:{}),
         };
       }
 
@@ -432,7 +435,7 @@ export function applyOcrCorrectionsToDocument(
         return block;
       }
 
-      let nextBlockText = block.text ?? '';
+      let nextBlockText = originalReading;
       const rawJoinedLines = blockLineIds
         .map((lid) => rawLineById.get(lid)?.text)
         .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
@@ -464,21 +467,19 @@ export function applyOcrCorrectionsToDocument(
         }
       }
 
-      if (nextBlockText === block.text) {
+      if (nextBlockText === originalReading) {
         return block;
       }
 
       return {
         ...block,
         text: nextBlockText,
+        ...correctedEquationEvidence(block,nextBlockText),
+        ...(block.nativeTextRuns?{nativeTextRuns:editNativeTextRuns(originalReading,block.nativeTextRuns,nextBlockText)}:{}),
       };
     });
 
-    const appliedDiagnostics: OcrDiagnostic[] = corrections
-      .filter((correction) =>
-        correction.documentFingerprint === document.documentFingerprint
-        && correction.pageIndex === pageIndex,
-      )
+    const appliedDiagnostics: OcrDiagnostic[] = [...pageApplied.values()]
       .map((correction) => ({
         level: 'info',
         code: 'CORRECTION_APPLIED',
@@ -497,6 +498,7 @@ export function applyOcrCorrectionsToDocument(
       diagnostics: [
         ...(page.diagnostics ?? []),
         ...appliedDiagnostics,
+        ...stale,
       ],
     };
   });
@@ -506,7 +508,7 @@ export function applyOcrCorrectionsToDocument(
     pages,
     diagnostics: [
       ...document.diagnostics,
-      ...corrections.map((correction) => ({
+      ...[...applied.values()].map((correction) => ({
         level: 'info' as const,
         code: 'CORRECTION_APPLIED' as const,
         pageIndex: correction.pageIndex,
@@ -519,24 +521,6 @@ export function applyOcrCorrectionsToDocument(
   };
 }
 
-function getMatchingTargetCorrection(
-  correctionsByTarget: Map<string, OcrCorrection>,
-  documentFingerprint: string,
-  pageIndex: number,
-  targetId: string,
-  expectedTargetType: OcrCorrectionTargetType,
-): OcrCorrection | undefined {
-  const correction = correctionsByTarget.get(
-    targetKey({
-      documentFingerprint,
-      pageIndex,
-      targetId,
-    }),
-  );
-  if (!correction) return undefined;
-  return correction.targetType === expectedTargetType ? correction : undefined;
-}
-
 function normalizeInlineWs(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
@@ -546,25 +530,6 @@ function replaceTokenOnce(haystack: string, needle: string, replacement: string)
   const idx = haystack.indexOf(needle);
   if (idx === -1) return haystack;
   return `${haystack.slice(0, idx)}${replacement}${haystack.slice(idx + needle.length)}`;
-}
-
-function createCorrectionLookup(
-  corrections: OcrCorrection[],
-): Map<string, OcrCorrection> {
-  return new Map(
-    corrections.map((correction) => [
-      targetKey(correction),
-      correction,
-    ]),
-  );
-}
-
-function targetKey(input: {
-  documentFingerprint: string;
-  pageIndex: number;
-  targetId: string;
-}): string {
-  return `${input.documentFingerprint}:${input.pageIndex}:${input.targetId}`;
 }
 
 function isSameCorrectionTarget(

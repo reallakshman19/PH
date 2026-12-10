@@ -212,6 +212,15 @@ export const useOcrStore = create<OcrStoreState>((set, get) => ({
       return;
     }
     const jobs = upsertJob(previous.jobs, snapshot.job);
+    // Counter-only updates do not clone every settled page and rebuild the
+    // entire corrected text/search/confidence index. A different owner, job,
+    // terminal status or missing result always takes the full path.
+    if(snapshot.progressOnly&&snapshot.job.status==='running'&&previous.activeJobId===snapshot.job.id&&
+      previous.result?.documentFingerprint===snapshot.partialResult.documentFingerprint&&
+      previous.documentFingerprint===snapshot.partialResult.documentFingerprint){
+      set({jobs,lastUpdatedAt:new Date().toISOString()});
+      return;
+    }
 
     const nextState: OcrStoreState = {
       ...previous,

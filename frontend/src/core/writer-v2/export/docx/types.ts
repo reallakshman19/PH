@@ -35,6 +35,9 @@ export interface PortableBlockSource {
 
 export interface PortableParagraphBlock extends PortableBlockSource {
   type: 'paragraph';
+  /** Verified linear source equation; ordinary paragraphs do not set this. */
+  equationText?: string;
+  direction?: 'rtl'|'ltr';
   typography?: WriterParagraphTypography;
   alignment?: PortableTextAlignment;
   indent?: number;
@@ -45,6 +48,7 @@ export interface PortableHeadingBlock extends PortableBlockSource {
   type: 'heading';
   typography?: WriterParagraphTypography;
   tag: PortableHeadingTag;
+  direction?: 'rtl'|'ltr';
   alignment?: PortableTextAlignment;
   children: PortableInlineText[];
 }
@@ -109,6 +113,8 @@ export interface PortableTableCellStyle {
 
 export interface PortableTableBlock extends PortableBlockSource {
   type: 'table';
+  /** Measured logical column widths in points, including covered grid slots. */
+  columnWidths?: number[];
   rows: Array<{
     repeatHeader?: boolean;
     cantSplit?: boolean;

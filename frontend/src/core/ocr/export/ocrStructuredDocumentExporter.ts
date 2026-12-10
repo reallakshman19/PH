@@ -1,3 +1,4 @@
+import { sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
 import { tableRowsForCsv } from '../../writer-v2/table-pro/tableCsv';
 import { importOcrTable } from '../ocrTableImport';
 import { assertOcrOutput } from '../ocrOutputPolicy';
@@ -175,6 +176,7 @@ export function exportOcrToJson(
       ...(entry.outcome?.errorMessage ? { coverageReason: entry.outcome.errorMessage } : {}),
       ...(pageCorrectionIds.length > 0 ? { correctionIds: pageCorrectionIds } : {}),
       ...(page?.unlocatedText?.length ? { unlocatedText: page.unlocatedText } : {}),
+      ...(entry.alternatives?.length?{sourceAlternatives:entry.alternatives}:{}),
       blocks: (page?.blocks ?? []).map((b, bIdx) => {
         const rect = b.rect ?? b.bbox ?? { x: 0, y: 0, width: 0, height: 0 };
         const base = {
@@ -183,6 +185,7 @@ export function exportOcrToJson(
           type: b.type,
           ...(b.headingLevel?{headingLevel:b.headingLevel}:{}),
           ...(b.nativeFontSizePt?{nativeFontSizePt:b.nativeFontSizePt}:{}),
+          ...(b.nativeTextRuns?.length&&b.nativeTextRuns.map(r=>r.text).join('')===b.text?{nativeTextRuns:b.nativeTextRuns}:{}),
           ...(b.wordIds?{wordIds:b.wordIds}:{}),
           text: b.text ?? '',
           confidence: b.confidence ?? 1.0,
@@ -297,9 +300,9 @@ export function exportOcrToPlainText(
       }
     }
 
-    if (entry.page?.unlocatedText?.length) {
-      parts.push('Unlocated OCR text (not positioned on the PDF):', ...entry.page.unlocatedText);
-    }
+    for(const [ordinal,alternative] of (entry.alternatives??[]).entries())parts.push('Conflicting source reading '+(ordinal+1)+' (review; not verified page content):',sourcePageAlternativeText(alternative));
+    const unrepresented=entry.page?sourceUnrepresentedText(entry.page):[];
+    if(unrepresented.length)parts.push('Unlocated OCR text (not positioned on the PDF):',...unrepresented);
 
     if (i < entries.length - 1 && includeBanners) {
       parts.push('\n');

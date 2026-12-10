@@ -37,7 +37,7 @@ const BookmarksSidebar: React.FC = () => {
   const [nativeBookmarks, setNativeBookmarks] = React.useState<
     Array<{ id: string; title: string; pageNumber: number | null; depth: number }>
   >([]);
-  const [customBookmarks, setCustomBookmarks] = React.useState<AppBookmark[]>([]);
+  const [customSnapshot, setCustomSnapshot] = React.useState<{ key: string; generation: number; bookmarks: AppBookmark[] } | null>(null);
   const [title, setTitle] = React.useState('');
 
   React.useEffect(() => {
@@ -99,21 +99,21 @@ const BookmarksSidebar: React.FC = () => {
   ]);
 
   const generation = useSessionStore(() => getDocumentSessionGeneration());
+  const customBookmarks = customSnapshot?.key === documentKey && customSnapshot.generation === generation ? customSnapshot.bookmarks : [];
   React.useEffect(() => {
     let cancelled = false;
-    setCustomBookmarks([]);
     if (documentKey) {
       void loadAppBookmarks(documentKey).then(bookmarks => {
         if (!cancelled && getDocumentSessionGeneration() === generation
-          && useSessionStore.getState().documentKey === documentKey) setCustomBookmarks(bookmarks);
+          && useSessionStore.getState().documentKey === documentKey) setCustomSnapshot({ key: documentKey, generation, bookmarks });
       }).catch(error => warn('session', 'Unable to load custom bookmarks', { documentKey, reason: String(error) }));
     }
     return () => { cancelled = true; };
   }, [documentKey, generation]);
 
   const persistCustomBookmarks = async (next: AppBookmark[]) => {
-    setCustomBookmarks(next);
     if (documentKey) {
+      setCustomSnapshot({ key: documentKey, generation, bookmarks: next });
       await saveAppBookmarks(documentKey, next);
     }
   };

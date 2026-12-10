@@ -74,6 +74,10 @@ export function getNativeEvidenceDiagnostics(){
 export function clearNativeEvidenceCache(){
   recent.clear();totals={items:0,chars:0,estimatedBytes:0};
 }
+/** Check eligibility without recording an artificial cache hit or changing LRU order. */
+export function hasCachedNativeEvidence(page:object,variant:string):boolean{
+ const token=tokens.get(page)?.get(variant);return token!==undefined&&recent.has(token);
+}
 export function getCachedNativeEvidence<T>(page:object,variant:string):T|undefined{
   const token=tokens.get(page)?.get(variant),entry=token?recent.get(token):undefined;
   if(!entry||!token){misses++;return;}

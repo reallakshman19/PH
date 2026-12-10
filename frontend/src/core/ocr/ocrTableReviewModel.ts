@@ -1,3 +1,4 @@
+import { editRuns, runsFor } from '../../../packages/table-pro/src/content.js';
 import { importOcrTable } from './ocrTableImport';
 import { recoverWriterTableDataForLayout } from '../writer-v2/table-pro/writerTableStructureActions';
 import type { PdfRect } from '../writer-v2/types';
@@ -7,7 +8,7 @@ import type {
   WriterTableRow,
 } from '../writer-v2/types';
 import type {
-  OcrTableBlock,
+  OcrTableBlock, OcrAffineTransform,
 } from './types';
 
 export interface OcrTableReviewColumn {
@@ -23,6 +24,8 @@ export interface OcrTableReviewCell {
   rowIndex: number;
   columnIndex: number;
   originalText: string;
+  originalRuns?: WriterTableCell['runs'];
+  runs?: WriterTableCell['runs'];
   text: string;
   confidence: number;
   bbox?: PdfRect;
@@ -35,6 +38,7 @@ export interface OcrTableReviewCell {
 export interface OcrTableReviewRow {
   id: string;
   sourceRowId?: string;
+  height?: number;
   rowIndex: number;
   cells: OcrTableReviewCell[];
 }
@@ -56,24 +60,27 @@ export interface OcrTableReviewModel {
 export interface CreateOcrTableReviewModelOptions {
   useFirstRowAsHeader?: boolean;
   fallbackColumnWidth?: number;
+  viewportTransform?: OcrAffineTransform;
 }
 
 export function createOcrTableReviewModel(
   tableBlock: OcrTableBlock,
   options: CreateOcrTableReviewModelOptions = {},
 ): OcrTableReviewModel {
-  const {data,sources}=importOcrTable(tableBlock,{
-    useFirstRowAsHeader:options.useFirstRowAsHeader??true,fallbackColumnWidth:options.fallbackColumnWidth,
+  const {data,sources,headerSources}=importOcrTable(tableBlock,{
+    useFirstRowAsHeader:options.useFirstRowAsHeader??true,fallbackColumnWidth:options.fallbackColumnWidth,viewportTransform:options.viewportTransform,
   });
   return {
     id:`ocr-table-review-${tableBlock.id}`,pageIndex:tableBlock.pageIndex??0,
     bbox:tableBlock.bbox??tableBlock.rect,confidence:tableBlock.confidence??0,
     hasHeaderRow:data.hasHeaderRow===true,sourceHeaderInLabels:data.hasHeaderRow===true,
-    columns:data.columns.map((c,i)=>({id:c.id,label:c.label??'',width:c.width??120,
-      sourceCellId:data.hasHeaderRow?tableBlock.rows[0]?.cells[i]?.id:undefined})),
-    rows:data.rows.map((row,r)=>({id:row.id,sourceRowId:row.id,rowIndex:r,cells:row.cells.map((cell,c)=>{
+    columns:data.columns.map(c=>({id:c.id,label:c.label??'',width:c.width??120,
+      sourceCellId:headerSources.get(c.id)?.id})),
+    rows:data.rows.map((row,r)=>({id:row.id,sourceRowId:row.id,height:row.height,rowIndex:r,cells:row.cells.map((cell,c)=>{
       const source=sources.get(cell.id);
       return {id:cell.id,sourceCellId:source?.id,rowIndex:r,columnIndex:c,originalText:cell.text,text:cell.text,
+        originalRuns:cell.runs ? runsFor(cell.text,cell.runs) : undefined,
+        runs:cell.runs ? runsFor(cell.text,cell.runs) : undefined,
         confidence:source?.confidence??1,bbox:source?.bbox,rowSpan:cell.rowSpan,colSpan:cell.colSpan,mergedInto:cell.mergedInto,edited:false};
     })})),
     sourceBlockId:tableBlock.id,sourceText:tableBlock.text??'',
@@ -107,6 +114,9 @@ export function updateOcrTableReviewCellText(
           return {
             ...cell,
             text: input.text,
+            runs: input.text === cell.originalText
+              ? cell.originalRuns
+              : cell.runs ? editRuns(cell.text, cell.runs, input.text) : undefined,
             edited: input.text !== cell.originalText,
           };
         }),
@@ -159,7 +169,7 @@ export function ocrTableReviewModelToWriterTableData(
 ): WriterTableData {
   const columns = model.columns.map((column) => ({
     id: column.id,
-    label: column.label || 'Column',
+    label: column.label,
     width: column.width,
     style: {
       alignment: 'left' as const,
@@ -168,6 +178,7 @@ export function ocrTableReviewModelToWriterTableData(
 
   const rows: WriterTableRow[] = model.rows.map((row) => ({
     id: row.id,
+    height: row.height,
     cells: columns.map((_, columnIndex) => {
       const reviewCell = row.cells[columnIndex];
 
@@ -246,6 +257,7 @@ function reviewCellToWriterCell(
   return {
     id: cell.id,
     text: cell.text,
+    ...(cell.runs ? {runs:runsFor(cell.text,cell.runs)} : {}),
     colSpan: cell.colSpan,
     rowSpan: cell.rowSpan,
     mergedInto:cell.mergedInto,

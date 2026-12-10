@@ -1,9 +1,12 @@
 import type { PDFPageProxy,PDFDocumentProxy } from 'pdfjs-dist';
 import type { OcrPageResult,OcrTableBlock,OcrWord,PdfRect } from '../ocr/types';
 import { readNativePageTextContent } from './nativePageTextContent';
-import { readNativeDocumentTables } from './nativeDocumentTables';
+import { readCachedNativePageStructure,retainNativePageStructure } from './nativePageStructureCache';
+import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumentTables';
+import { readNativeFontTypography } from './nativeStandard14Typography';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
+import { recoverCaptionedBorderlessTables } from './nativeCaptionedBorderlessTables';
 import { buildNativeProseLayout } from './nativeProseLayout';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 import { invertAffineMatrix } from '../cad-geometry/matrix';
@@ -16,6 +19,10 @@ import { sortPageBlocksInReadingOrder } from '../ocr/layout/readingOrderSorter';
 export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PDFDocumentProxy,'getData'>,signal:AbortSignal,verifiedImageRegions?:readonly PdfRect[]):Promise<OcrPageResult|undefined>{
  const viewport=page.getViewport({scale:1}),transform=extractScaleOneViewportTransform(viewport);
  if(!transform||page.view?.length!==4)return;
+ signal.throwIfAborted();
+ const tableKey=nativeTableEvidenceKey(transform,verifiedImageRegions?.map(region=>projectRectWithAffineTransform(region,transform)));
+ const structureKey='native-page-structure:'+tableKey;
+ if(!page.destroyed){const cached=readCachedNativePageStructure(page,structureKey);if(cached)return cached;}
  const inverse=invertAffineMatrix([...transform]);if(!inverse)return;
  const [x0,y0,x1,y1]=page.view,pageIndex=page.pageNumber-1;
  const rect={x:Math.min(x0,x1),y:Math.min(y0,y1),width:Math.abs(x1-x0),height:Math.abs(y1-y0)};
@@ -26,11 +33,17 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  signal.throwIfAborted();
  const owned=new Map<string,string>();
  for(const table of tables)for(const id of table.wordIds??[])owned.set(id,table.id);
- const tableWords:OcrWord[]=nativeTableRuns(content.items,pageIndex).filter(w=>owned.has(w.id)).map(w=>({
+ const fontEvidence=new Map<string,ReturnType<typeof readNativeFontTypography>>();
+ const sourceRuns=nativeTableRuns(content.items,pageIndex,name=>{
+  if(!name)return undefined;
+  if(!fontEvidence.has(name))fontEvidence.set(name,readNativeFontTypography(page,name));
+  return fontEvidence.get(name);
+ });
+ const tableWords:OcrWord[]=sourceRuns.filter(w=>owned.has(w.id)).map(w=>({
   id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf',blockId:owned.get(w.id),
  }));
  const items=content.items.flatMap((item,index)=>'str' in item&&!owned.has('native-run-'+pageIndex+'-'+index)?[item]:[]);
- const measured=nativeTableRuns(content.items,pageIndex).filter(w=>!owned.has(w.id));
+ const measured=sourceRuns.filter(w=>!owned.has(w.id));
  // Unsupported nonempty source text remains on the established extraction
  // path, rather than silently disappearing from the new structure.
  const complete=measured.length===items.filter(item=>item.str.trim()).length;
@@ -40,15 +53,27 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
   rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,inverse)}))})),
  }));
  const fallback=complete?undefined:convertTextContentToOcrPageResult({pageIndex,width:viewport.width,height:viewport.height,viewportTransform:transform,items});
- const prose=complete?buildNativeProseLayout(measured,tableBlocks,transform,pageIndex):{
+ let prose=complete?buildNativeProseLayout(measured,tableBlocks,transform,pageIndex):{
   blocks:[...(fallback?.blocks??[]),...tableBlocks],lines:fallback?.lines??[],words:fallback?.words??[],
  };
+ if(complete&&prose.blocks.some(block=>block.type==='caption')){
+  const borderless=recoverCaptionedBorderlessTables(measured,prose.blocks,transform,pageIndex,viewport.width,viewport.height);
+  if(borderless.length){
+   const owners=new Map<string,string>();for(const table of borderless)for(const id of table.wordIds??[])owners.set(id,table.id);
+   tableWords.push(...measured.filter(w=>owners.has(w.id)).map(w=>({id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf' as const,blockId:owners.get(w.id)})));
+   tableBlocks.push(...borderless);
+   prose=buildNativeProseLayout(measured.filter(w=>!owners.has(w.id)),tableBlocks,transform,pageIndex);
+  }
+ }
  const blocks=prose.blocks;
- const diagnostics=tables.flatMap(table=>(table.readingWarnings??[]).map(message=>({
+ const diagnostics=tableBlocks.flatMap(table=>(table.readingWarnings??[]).map(message=>({
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
   geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};
- return complete?{...result,structureReadingOrder:true}:sortPageBlocksInReadingOrder(result);
+ const structured=complete?{...result,structureReadingOrder:true}:sortPageBlocksInReadingOrder(result);
+ signal.throwIfAborted();
+ if(!page.destroyed&&complete)retainNativePageStructure(page,structureKey,tableKey,structured);
+ return structured;
 }

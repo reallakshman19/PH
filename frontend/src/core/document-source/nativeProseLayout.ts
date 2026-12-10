@@ -1,10 +1,11 @@
-import type { OcrAffineTransform,OcrLine,OcrAnyBlock,OcrWord,PdfRect } from '../ocr/types';
+import { compactNativeTextRuns, explicitBulletItems } from '../ocr/nativeOcrTextRuns';
+import type { NativeOcrTextRun,OcrAffineTransform,OcrLine,OcrAnyBlock,OcrWord,PdfRect } from '../ocr/types';
 import type { NativeTableRun } from './nativeTableRuns';
 import { projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 import { sortOcrBlocksInReadingOrder } from '../ocr/layout/readingOrderSorter';
 
 type Positioned={word:NativeTableRun;box:PdfRect;baseline:number;height:number;horizontal:boolean};
-type PhysicalLine={line:OcrLine;display:PdfRect;baseline:number;size:number;horizontal:boolean};
+type PhysicalLine={line:OcrLine;display:PdfRect;baseline:number;size:number;horizontal:boolean;runs:NativeOcrTextRun[]};
 const right=(r:PdfRect)=>r.x+r.width;
 const bottom=(r:PdfRect)=>r.y+r.height;
 function union(a:PdfRect,b:PdfRect):PdfRect{
@@ -43,15 +44,16 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
  groups.push(...positioned.filter(p=>!p.horizontal).map(p=>[p]));
  const lineRecords:PhysicalLine[]=groups.map(group=>{
   const first=group[0],id=first.word.id+':line';
-  let text='',previous:Positioned|undefined;
+  const runs:NativeOcrTextRun[]=[];let previous:Positioned|undefined;
   for(const p of group){
    if(previous&&(previous.word.nativeRun.trailingSpace||p.word.nativeRun.leadingSpace||
-      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))text+=' ';
-   text+=p.word.text;previous=p;
+      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:' ',fontSizePt:previous.word.nativeRun.height,...previous.word.nativeRun.typography});
+   runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height,...p.word.nativeRun.typography});previous=p;
   }
+  const text=runs.map(r=>r.text).join('');
   const bbox=group.map(p=>p.word.bbox).reduce(union);
   return {line:{id,pageIndex,text,bbox,confidence:Math.min(...group.map(p=>p.word.confidence)),wordIds:group.map(p=>p.word.id),source:'native-pdf'},
-   display:group.map(p=>p.box).reduce(union),baseline:first.baseline,size:median(group.map(p=>p.height)),horizontal:first.horizontal};
+   display:group.map(p=>p.box).reduce(union),baseline:first.baseline,size:median(group.map(p=>p.height)),horizontal:first.horizontal,runs:compactNativeTextRuns(runs)};
  });
  // Estimate body size from the actual measured text population, not a
  // hard-coded font. Heading classification is conservative and editable.
@@ -59,11 +61,11 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
  const half=weighted.reduce((n,p)=>n+p.weight,0)/2;let count=0;
  const body=weighted.find(p=>(count+=p.weight)>=half)?.height??0;
  const byId=new Map(lineRecords.map(r=>[r.line.id,r]));
- const provisional:OcrAnyBlock[]=lineRecords.map(({line,size,horizontal})=>{
+ const provisional:OcrAnyBlock[]=lineRecords.map(({line,size,horizontal,runs})=>{
   const heading=horizontal&&body>0&&size>=body*1.25&&line.text.length<=100;
   const caption=/^(?:fig(?:ure)?\.?|table)\s+\d/i.test(line.text);
   return {id:line.id,type:caption?'caption':heading?'heading':'paragraph',pageIndex,text:line.text,rect:line.bbox,bbox:line.bbox,
-   source:'native-pdf',confidence:line.confidence,wordIds:line.wordIds,lineIds:[line.id],nativeFontSizePt:size,
+   source:'native-pdf',confidence:line.confidence,wordIds:line.wordIds,lineIds:[line.id],nativeFontSizePt:size,nativeTextRuns:runs,
    ...(heading?{headingLevel:size>=body*1.65?1:2}:{})};
  });
  const ordered=sortOcrBlocksInReadingOrder([...provisional,...tables],{viewportTransform:transform,geometryProvenance:'pdf-user-space-v2'});
@@ -79,13 +81,16 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
    &&Math.abs(current.display.x-prevLine.display.x)<=.8*prevLine.size
    &&Math.abs(current.size-prevLine.size)<=.15*prevLine.size
    &&Math.min(right(current.display),right(prevLine.display))>Math.max(current.display.x,prevLine.display.x);
-  if(same&&previous&&current){
+  const bulletCompatible=previous?.text?.startsWith('• ')===block.text?.startsWith('• ');
+  if(same&&previous&&current&&bulletCompatible){
    previous.text=(previous.text??'')+'\n'+(block.text??'');
+   previous.nativeTextRuns=compactNativeTextRuns([...(previous.nativeTextRuns??[]),{text:'\n',fontSizePt:previous.nativeFontSizePt},...(block.nativeTextRuns??[])]);
    previous.rect=union(previous.rect,block.rect);previous.bbox=previous.rect;
    previous.wordIds=[...(previous.wordIds??[]),...(block.wordIds??[])];previous.lineIds=[...(previous.lineIds??[]),...(block.lineIds??[])];
   }else blocks.push({...block});
   prevLine=current;
  }
+ for(const block of blocks)if(block.type==='paragraph'&&explicitBulletItems(block.text??''))block.type='list';
  const blockOwner=new Map<string,string>();
  for(const block of blocks)for(const id of block.wordIds??[])blockOwner.set(id,block.id);
  const lineOwner=new Map<string,string>();

@@ -36,6 +36,8 @@ export interface RunWorkerOcrJobInput {
   workerClient?: Pick<OcrWorkerClient, 'recognizePages' | 'dispose'>;
   disposeClientAfterRun?: boolean;
   requestTimeoutMs?: number;
+  /** The live pipeline consumes progress immediately and does not need a history. */
+  retainSnapshots?: boolean;
   onProgress?: (snapshot: OcrJobRunnerSnapshot) => void;
 }
 
@@ -68,7 +70,7 @@ export async function runWorkerOcrJob(
   const completedPages = new Map<number, OcrPageResult>();
 
   const emit = (snapshot: OcrJobRunnerSnapshot) => {
-    snapshots.push(snapshot);
+    if(input.retainSnapshots!==false)snapshots.push(snapshot);
     input.onProgress?.(snapshot);
   };
 

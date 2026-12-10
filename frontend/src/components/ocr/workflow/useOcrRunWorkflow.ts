@@ -87,6 +87,7 @@ export interface UseOcrRunWorkflowResult {
   coverageSummary: EffectiveOcrCoverageSummary;
   telemetry: OcrRasterBoundaryTelemetry | null;
   runSelectedOcr: () => Promise<void>;
+  runAllOcr: () => Promise<OcrDocumentResult|undefined>;
   clearOcr: () => void;
   cancelActiveOcr: () => void;
   cancelBatchQueue: () => void;
@@ -465,6 +466,7 @@ export function useOcrRunWorkflow({
         ...current.slice(-8),
         `OCR completed through ${finalResult.mode}.`,
       ]);
+      return finalResult.cancelled?undefined:finalResult.result;
     } catch (error) {
       if (isCurrentRun(run)) {
         const ocrStore = useOcrStore.getState();
@@ -600,10 +602,10 @@ export function useOcrRunWorkflow({
 
   const retryFailedBatches = retryIncompletePages;
 
-  const runSelectedOcr = React.useCallback(async () => {
-    if (!canRun || activeRunRef.current) return;
+  const runOcrScope=React.useCallback(async (indexes:number[],scope:OcrRunScope) => {
+    if (isRunning || activeRunRef.current || !hasInputSource) return;
 
-    const request = buildFrozenRequest(requestedPageIndexes, effectiveScope);
+    const request = buildFrozenRequest(indexes, scope);
     if (request.requestedPageIndexes.length === 0) return;
     frozenRequestRef.current = request;
 
@@ -614,19 +616,15 @@ export function useOcrRunWorkflow({
     setTelemetry(null);
     setBatchSnapshot(null);
 
-    await executeOcrRequest({
+    return executeOcrRequest({
       request,
       targetPageIndexes: request.requestedPageIndexes,
       existingResult: useOcrStore.getState().result,
       freshRun: true,
     });
-  }, [
-    buildFrozenRequest,
-    canRun,
-    effectiveScope,
-    executeOcrRequest,
-    requestedPageIndexes,
-  ]);
+  },[buildFrozenRequest,isRunning,hasInputSource,executeOcrRequest]);
+  const runSelectedOcr=React.useCallback(async()=>{if(canRun)await runOcrScope(requestedPageIndexes,effectiveScope);},[canRun,runOcrScope,requestedPageIndexes,effectiveScope]);
+  const runAllOcr=React.useCallback(()=>runOcrScope(Array.from({length:pageCount},(_,i)=>i),'all'),[runOcrScope,pageCount]);
 
   const clearOcr = React.useCallback(() => {
     if (!canClear) return;
@@ -663,6 +661,7 @@ export function useOcrRunWorkflow({
     coverageSummary,
     telemetry,
     runSelectedOcr,
+    runAllOcr,
     clearOcr,
     cancelActiveOcr,
     cancelBatchQueue,

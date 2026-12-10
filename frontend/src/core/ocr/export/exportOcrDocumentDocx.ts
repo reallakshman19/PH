@@ -1,5 +1,8 @@
+import { throwIfAborted } from '../../cancellation/operationCancellation';
+import { indexOcrSourcePages, sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
+import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import type { OcrDocumentResult } from '../types';
-import { convertOcrDocumentToWriterElements } from '../ocrDocumentToWriterV2';
+import { convertOcrDocumentToWriterElementsAsync } from '../ocrDocumentToWriterV2';
 import { buildPhysicalExportEntries,formatCoverageMarker } from './ocrMarkdownProjection';
 import { exportWriterDocx } from '../../writer-v2/export/writerDocxExporter';
 import { collectOcrDocxSourceImages,type OcrDocxSourceOptions } from './ocrDocxSourceImages';
@@ -8,19 +11,44 @@ import { collectOcrDocxSourceImages,type OcrDocxSourceOptions } from './ocrDocxS
  * Selected source pages are kept in physical order including blank pages.
  * Incomplete pages retain an explicit advisory note, not a fabricated reading. */
 export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:string,options:OcrDocxSourceOptions={}){
- const source=await collectOcrDocxSourceImages(result,options);
- const entries=buildPhysicalExportEntries(result);
+ throwIfAborted(options.signal,'prepare Word source');
+ const indexed=indexOcrSourcePages(result.pages);
+ // Explicit physical indexes survive a filtered/reordered legacy result.
+ const canonical={...result,pages:[...indexed.byIndex].map(([pageIndex,page])=>({...page,pageIndex}))};
+ const source=await collectOcrDocxSourceImages(canonical,options);
+ throwIfAborted(options.signal,'project Word source');
+ const entries=buildPhysicalExportEntries(canonical);
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
- const conversion=convertOcrDocumentToWriterElements(source.result);
+ const conversion=await convertOcrDocumentToWriterElementsAsync(source.result,{continuationEvidence:result},options.signal);
  const elements=[...conversion.elements,...source.images].flatMap(element=>{
   const pageIndex=ordinal.get(element.pageIndex);
   return pageIndex===undefined?[]:[{...element,pageIndex}];
  });
  const warnings=[...(conversion.warnings??[]),...source.warnings];
+ if(indexed.duplicates.length)warnings.push('Duplicate physical OCR page records detected; equivalent records coalesced and conflicting readings retained as labelled recovery text where available.');
  if(entries.some(e=>(e.page?.pageType==='mixed'&&!e.page.sourceImageRegions?.length)||e.page?.pageType==='scanned'||e.page?.pageType==='imageHeavy'||e.page?.pageType==='engineeringDrawing'||e.page?.blocks.some(b=>b.type==='figure'))){
   warnings.push('Some source graphical content has no verified image footprint for automatic Word export. Retain the original PDF for those graphics.');
  }
  for(const [index,entry] of entries.entries()){
+  const alternatives=indexed.alternatives.get(entry.sourcePageIndex)??[];
+  for(const [ordinal,alternative] of alternatives.entries()){
+   const message='Page '+entry.pageNumber+': conflicting source reading '+(ordinal+1)+' (review; not verified page content).';
+   warnings.push(message+(alternative.sourceImageRegions?.length?' Alternate image placements require source review.':''));
+   const reading=sourcePageAlternativeText(alternative);
+   elements.push({id:'source-conflict-'+entry.sourcePageIndex+'-'+ordinal,documentFingerprint:result.documentFingerprint,pageIndex:index,
+    type:'richTextBox',rect:{x:0,y:0,width:1,height:1},plainText:message+(reading?'\n'+reading:''),style:{zIndex:0},
+    createdAt:result.createdAt,updatedAt:result.createdAt,locked:false,hidden:false});
+  }
+  // Words without physical evidence remain accessible as editable recovery
+  // text, not invented positioned Writer overlays.
+  const unlocated=entry.page?sourceUnrepresentedText(entry.page):[];
+  if(unlocated.length){
+   const timestamp=result.createdAt;
+   const message='Page '+entry.pageNumber+': text without source coordinates or structured ownership (review placement).';
+   warnings.push(message);
+   elements.push({id:'source-unlocated-'+entry.sourcePageIndex,documentFingerprint:result.documentFingerprint,pageIndex:index,
+    type:'richTextBox',rect:{x:0,y:0,width:1,height:1},plainText:message+'\n'+unlocated.join('\n'),style:{zIndex:0},createdAt:timestamp,updatedAt:timestamp,locked:false,hidden:false});
+  }
   const marker=formatCoverageMarker(entry);
   if(!marker||entry.outcome?.status==='blank'||entry.page?.isBlankPage)continue;
   warnings.push(marker.replace(/^> /,''));
@@ -30,6 +58,12 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   elements.push({id:'source-coverage-'+entry.sourcePageIndex,documentFingerprint:result.documentFingerprint,pageIndex:index,
    type:'richTextBox',rect:{x:0,y:0,width:1,height:1},plainText:marker.replace(/^> /,''),style:{zIndex:0},createdAt:timestamp,updatedAt:timestamp,locked:false,hidden:false});
  }
- const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1});
+ const sourcePageSetups=options.preserveSourcePageGeometry?entries.map(entry=>sourceDocxPageSetup(entry.page)):undefined;
+ if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
+ const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourcePageSetups,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,signal:options.signal});
+ if(options.reflowContinuedTables){
+  const candidates=conversion.sourceTableContinuations?.length??0;
+  warnings.push('Continuous table export: '+(output.joinedSourceContinuations??0)+' of '+candidates+' explicit continuation(s) reflowed. Original captions and rows retained; physical page breaks inside joined tables are not preserved. Incompatible fragments remain separate.');
+ }
  return {...output,sourcePageCount:entries.length,warnings};
 }

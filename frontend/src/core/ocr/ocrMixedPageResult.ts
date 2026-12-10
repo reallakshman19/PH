@@ -1,5 +1,8 @@
+import { equivalentMixedTableOwners } from './ocrMixedTableOwnership';
+import { hasVerifiedImageSupplement } from './ocrImageSupplementEvidence';
 import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
 import { sortOcrBlocksInReadingOrder } from './layout/readingOrderSorter';
+import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 import { normalizeOcrText, type OcrPageResult, type OcrWord, type PdfRect } from './types';
 
 function overlap(a: PdfRect, b: PdfRect): number {
@@ -27,7 +30,10 @@ function isSamePlacement(ocr: OcrWord, native: OcrWord): boolean {
 }
 
 export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult): OcrPageResult {
-  const scan = raster?.geometryProvenance === 'pdf-user-space-v2' ? raster : undefined;
+  const foreignRaster = !!raster && (
+    resolveOcrSourcePageIndex(native, 0) !== resolveOcrSourcePageIndex(raster, 0)
+    || (!!native.pageId && !!raster.pageId && native.pageId !== raster.pageId));
+  const scan = !foreignRaster && raster?.geometryProvenance === 'pdf-user-space-v2' ? raster : undefined;
   const nativeWords = (native.words ?? []).map((word) => ({ ...word, source: 'native-pdf' as const }));
   const nativeLines = (native.lines ?? []).map((line) => ({ ...line, source: 'native-pdf' as const }));
   // Fixed-size spatial buckets avoid N×M matching on dense drawing sheets.
@@ -51,13 +57,19 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
       else buckets.set(key, [word]);
     }
   }
+  const duplicateTables=native.geometryProvenance==='pdf-user-space-v2'?equivalentMixedTableOwners(native.blocks,scan?.blocks??[]):new Set();
   const suppressed: OcrWord[] = [];
+  const conflictingReadings = new Set<string>();
   const words = (scan?.words ?? []).filter((word) => {
     const wordKeys = keys(word.bbox);
     const candidates = wordKeys.length
       ? new Set([...oversized, ...wordKeys.flatMap((key) => buckets.get(key) ?? [])])
       : nativeWords;
-    if (![...candidates].some((item) => isSamePlacement(word, item))) return true;
+    const match = [...candidates].find(item => isSamePlacement(word, item));
+    if (!match) return true;
+    if (word.text !== match.text) {
+      conflictingReadings.add('Overlapping OCR alternative: '+word.text+' (native: '+match.text+')');
+    }
     suppressed.push(word);
     return false;
   });
@@ -72,9 +84,12 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     return [{ ...line, bbox, rect: bbox, text: retained.map((word) => word.text).join(' '), wordIds: retained.map((word) => word.id) }];
   });
   const linesById = new Map(lines.map((line) => [line.id, line]));
+  const wordsByBlock=new Map<string,OcrWord[]>();
+  for(const word of words)if(word.blockId){const owned=wordsByBlock.get(word.blockId);if(owned)owned.push(word);else wordsByBlock.set(word.blockId,[word]);}
   const affectedLineIds = new Set(suppressed.flatMap((word) => word.lineId ?? []));
   const affectedBlockIds = new Set(suppressed.flatMap((word) => word.blockId ?? []));
   const blocks = (scan?.blocks ?? []).flatMap((block) => {
+    if(duplicateTables.has(block))return [];
     if (block.type === 'table') {
       // Table cells are the structured source. Page-level word overlaps
       // cannot establish ownership of a cell or replace its original text.
@@ -86,7 +101,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     }
     if (!affectedBlockIds.has(block.id) && !block.lineIds?.some((id) => affectedLineIds.has(id))) return [block];
     const keptLines = (block.lineIds ?? []).flatMap((id) => linesById.get(id) ?? []);
-    const keptWords = words.filter((word) => word.blockId === block.id);
+    const keptWords = wordsByBlock.get(block.id)??[];
     if (!keptLines.length && !keptWords.length) return [];
     const bbox = unionBoundingBoxes(keptLines.length ? keptLines.map((line) => line.bbox) : keptWords.map((word) => word.bbox));
     return [{
@@ -97,19 +112,29 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     }];
   });
 
-  const incomplete = !scan || scan.status === 'failed' || scan.status === 'partial'
-    || (scan.words?.length ?? 0) === 0;
+  const successful=scan?.status==='success'||scan?.status==='complete';
+  const emptySupplement=successful&&hasVerifiedImageSupplement(native)&&
+    scan?.diagnostics?.some(d=>d.code==='OCR_MIXED_IMAGE_NO_TEXT')&&
+    !scan.diagnostics.some(d=>d.level==='error')&&!scan.unlocatedText?.some(text=>text.trim());
+  const incomplete = !successful || ((scan?.words?.length??0)===0&&!emptySupplement);
   return {
     ...native,
     pageType: 'mixed',
     status: incomplete ? 'partial' : 'success',
     words: [...nativeWords, ...words],
-    ...(raster?.unlocatedText?.length?{unlocatedText:[...(native.unlocatedText??[]),...raster.unlocatedText]}:{}),
+    ...((scan?.unlocatedText?.length || conflictingReadings.size) ? {
+      unlocatedText: [...new Set([...(native.unlocatedText??[]), ...(scan?.unlocatedText??[]), ...conflictingReadings])],
+    } : {}),
     lines: [...nativeLines, ...lines],
     blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...native.blocks,...blocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...native.blocks, ...blocks],
     diagnostics: [
       ...(native.diagnostics ?? []),
-      ...(raster?.diagnostics ?? []),
+      ...(scan?.diagnostics ?? []),
+      ...(foreignRaster ? [{
+        level: 'warning' as const, code: 'OCR_MIXED_SCAN_INCOMPLETE' as const,
+        message: 'Raster result belongs to a different physical page; native page retained, OCR needs source review.',
+        pageIndex: native.pageIndex,
+      }] : []),
       ...(incomplete ? [{
         level: 'warning' as const,
         code: 'OCR_MIXED_SCAN_INCOMPLETE' as const,

@@ -1,3 +1,4 @@
+import { measuredColumnGutters, type ColumnBoundary } from './ocrColumnGutters';
 import type { PdfRect } from '../../writer-v2/types';
 import type {
   OcrLine,
@@ -31,10 +32,6 @@ interface RowCandidate {
   words: OcrWord[];
 }
 
-interface ColumnBoundary {
-  xMin: number;
-  xMax: number;
-}
 
 /**
  * Pure client-side table structure detector.
@@ -317,79 +314,7 @@ function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[
  * Detects vertical column gutters (whitespace gaps that are not intersected by words in any row).
  */
 function detectColumnBoundaries(rows: RowCandidate[], minGutterWidth: number): ColumnBoundary[] {
-  // Collect all word bounding x ranges across the table
-  const allWords = rows.flatMap((r) => r.words);
-  if (allWords.length === 0) return [];
-
-  const tableXMin = Math.min(...allWords.map((w) => w.bbox.x));
-  const tableXMax = Math.max(...allWords.map((w) => w.bbox.x + w.bbox.width));
-
-  if (tableXMax - tableXMin <= minGutterWidth) return [];
-
-  // Find candidate vertical gutters across the entire table width:
-  // A vertical gutter [gStart, gEnd] is a region where NO row has any word intersecting [gStart, gEnd].
-  const candidateSplitPoints: number[] = [];
-  const minimumSupportingRows = Math.max(2, Math.ceil(rows.length * 0.5));
-
-  for (const word of allWords) {
-    const afterWordX = word.bbox.x + word.bbox.width;
-    if (afterWordX >= tableXMax - minGutterWidth) continue;
-
-    // Check if there is an empty gap starting around afterWordX
-    // Find the closest word start in all rows that is >= afterWordX
-    const wordsToRight = allWords.filter((w) => w.bbox.x >= afterWordX - 2);
-    if (wordsToRight.length === 0) continue;
-
-    const nextWordX = Math.min(...wordsToRight.map((w) => w.bbox.x));
-    const gapWidth = nextWordX - afterWordX;
-
-    if (gapWidth >= minGutterWidth) {
-      const gutterMid = (afterWordX + nextWordX) / 2;
-
-      // Verify that NO word in ANY row intersects this gutter midpoint
-      const cutsWord = allWords.some((w) =>
-        gutterMid > w.bbox.x + 1 && gutterMid < (w.bbox.x + w.bbox.width - 1),
-      );
-
-      if (!cutsWord && !candidateSplitPoints.some((p) => Math.abs(p - gutterMid) < minGutterWidth)) {
-        // A column separator must recur across rows instead of coming from a single wide word gap.
-        const supportingRows = rows.filter((r) =>
-          r.words.some((w) => w.bbox.x + w.bbox.width <= gutterMid) &&
-          r.words.some((w) => w.bbox.x >= gutterMid),
-        );
-
-        if (supportingRows.length >= minimumSupportingRows) {
-          candidateSplitPoints.push(gutterMid);
-        }
-      }
-    }
-  }
-
-  candidateSplitPoints.sort((a, b) => a - b);
-
-  if (candidateSplitPoints.length === 0) {
-    return [];
-  }
-
-  // Construct column intervals between split points
-  const columns: ColumnBoundary[] = [];
-  let currentXMin = tableXMin;
-
-  for (const splitPoint of candidateSplitPoints) {
-    columns.push({
-      xMin: currentXMin,
-      xMax: splitPoint,
-    });
-    currentXMin = splitPoint;
-  }
-
-  // Final column from last splitPoint to tableXMax
-  columns.push({
-    xMin: currentXMin,
-    xMax: tableXMax,
-  });
-
-  return columns;
+  return measuredColumnGutters(rows.map(row=>row.words.map(word=>word.bbox)),minGutterWidth);
 }
 
 /**

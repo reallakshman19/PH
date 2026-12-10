@@ -73,6 +73,17 @@ describe('Writer table export paths', () => {
     });
   });
 
+  it('retains invalid table warning and recoverable source text in actual Word output', async () => {
+    const element={...makeTableElement(),tableData:undefined,plainText:'Recovered pressure 12.50 MPa'};
+    const before=JSON.stringify(element);
+    const result=await exportWriterDocx({elements:[element],assets:[]});
+    const xml=await (await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');
+    expect(xml).toContain('[Invalid table]');
+    expect(xml.split('Recovered pressure 12.50 MPa')).toHaveLength(2);
+    expect(JSON.stringify(element)).toBe(before);
+    expect(result.fatal).toBe(false);
+  });
+
   it('flattens tableBox into PDF without dropping table element', async () => {
     const source = await createSinglePagePdfBytes();
     const result = await exportFlattenedWriterPdf({

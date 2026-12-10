@@ -1,6 +1,8 @@
 import type { PdfRect } from '../writer-v2/types';
 import type { PageId } from '../pages/types';
-import type { OcrCorrection } from './ocrCorrections';
+import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection,blockCorrectionReading } from './ocrCorrectionOwnership';
+import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
+import type { OcrCorrection,OcrCorrectionTargetType } from './ocrCorrections';
 import type {
   OcrAnyBlock,
   OcrDocumentResult,
@@ -77,95 +79,50 @@ export function buildOcrSearchIndex(
   const includeTableCells = input.includeTableCells ?? true;
   const includeCorrections = input.includeCorrections ?? true;
 
-  const correctionsByTargetId = new Map(
-    (input.corrections ?? []).map((correction) => [
-      correction.targetId,
-      correction,
-    ]),
-  );
-
+  const relevant=(input.corrections??[]).filter(c=>c.documentFingerprint===input.document.documentFingerprint);
+  const lookup=createCorrectionLookup(relevant),matched=new Map<string,OcrSearchCorrection>();
   const items: OcrSearchIndexItem[] = [];
-
-  for (const page of input.document.pages) {
-    if (includeWords) {
-      items.push(
-        ...(page.words ?? []).map((word) =>
-          wordToSearchItem(
-            input.document.documentFingerprint,
-            page,
-            word,
-            correctionsByTargetId.get(word.id),
-          ),
-        ),
-      );
+  const docKey=input.document.documentFingerprint;
+  for(const [index,raw] of input.document.pages.entries()){
+    const pageIndex=resolveOcrSourcePageIndex(raw,index);
+    const page=raw.pageIndex===pageIndex?raw:{...raw,pageIndex};
+    const find=(id:string,type:OcrCorrectionTargetType,text:string)=>{
+      if(!relevant.length)return undefined;
+      const c=getMatchingTargetCorrection(lookup,docKey,pageIndex,id,type,page.pageId);
+      if(!c||!readingMatchesCorrection(c,text))return undefined;
+      matched.set(c.id,c);return c;
+    };
+    if(includeWords||includeCorrections&&relevant.length)for(const word of page.words??[]){
+      const c=find(word.id,'word',word.text);
+      if(includeWords)items.push(wordToSearchItem(docKey,page,word,c));
     }
-
-    if (includeLines) {
-      items.push(
-        ...(page.lines ?? []).map((line) =>
-          lineToSearchItem(
-            input.document.documentFingerprint,
-            page,
-            line,
-            correctionsByTargetId.get(line.id),
-          ),
-        ),
-      );
+    if(includeLines||includeCorrections&&relevant.length)for(const line of page.lines??[]){
+      const c=find(line.id,'line',line.text);
+      if(includeLines)items.push(lineToSearchItem(docKey,page,line,c));
     }
-
-    if (includeBlocks) {
-      items.push(
-        ...page.blocks
-          .filter((block) => block.type !== 'table')
-          .map((block) =>
-            blockToSearchItem(
-              input.document.documentFingerprint,
-              page,
-              block,
-              correctionsByTargetId.get(block.id),
-            ),
-          ),
-      );
-    }
-
-    if (includeTableCells) {
-      items.push(
-        ...page.blocks.flatMap((block) => {
-          if (block.type !== 'table') return [];
-
-          return (block.rows ?? []).flatMap((row) =>
-            row.cells.map((cell) => {
-              const correction = correctionsByTargetId.get(cell.id);
-
-              return {
-                id: `ocr-table-cell:${page.pageIndex ?? 0}:${cell.id}`,
-                documentFingerprint: input.document.documentFingerprint,
-                ...(page.pageId ? { pageId: page.pageId } : {}),
-                pageIndex: page.pageIndex ?? 0,
-                source: 'ocrTableCell' as const,
-                targetId: cell.id,
-                text: correction?.correctedText ?? cell.text,
-                normalizedText: normalizeOcrText(
-                  correction?.correctedText ?? cell.text,
-                ),
-                confidence: cell.confidence,
-                bbox: cell.bbox,
-                blockType: 'table',
-              };
-            }),
-          );
-        }),
-      );
+    for(const block of page.blocks){
+      if(block.type!=='table'){
+        if(includeBlocks||includeCorrections&&relevant.length){
+          const c=find(block.id,'block',blockCorrectionReading(block));
+          if(includeBlocks)items.push(blockToSearchItem(docKey,page,block,c));
+        }
+        continue;
+      }
+      // Table block corrections are searchable without fabricating a cell.
+      if(includeCorrections&&relevant.length)find(block.id,'block',blockCorrectionReading(block));
+      if(includeTableCells||includeCorrections&&relevant.length)for(const row of block.rows??[])for(const cell of row.cells){
+        const correction=find(cell.id,'tableCell',cell.text);
+        if(!includeTableCells)continue;
+        const text=correction?.correctedText??cell.text;
+        items.push({id:`ocr-table-cell:${pageIndex}:${cell.id}`,documentFingerprint:docKey,
+          ...(page.pageId?{pageId:page.pageId}:{}),pageIndex,source:'ocrTableCell',targetId:cell.id,text,
+          normalizedText:normalizeOcrText(text),confidence:cell.confidence,bbox:cell.bbox,blockType:'table'});
+      }
     }
   }
-
-  if (includeCorrections) {
-    items.push(
-      ...(input.corrections ?? []).map((correction) =>
-        correctionToSearchItem(correction),
-      ),
-    );
-  }
+  // Stale or orphaned correction records remain in project history, not in
+  // the active search index as invented source readings.
+  if(includeCorrections)for(const correction of matched.values())items.push(correctionToSearchItem(correction));
 
   return {
     documentFingerprint: input.document.documentFingerprint,
@@ -320,7 +277,7 @@ function blockToSearchItem(
   block: OcrAnyBlock,
   correction?: OcrSearchCorrection,
 ): OcrSearchIndexItem {
-  const text = correction?.correctedText ?? block.text ?? '';
+  const text = correction?.correctedText ?? blockCorrectionReading(block);
 
   return {
     id: `ocr-block:${page.pageIndex ?? 0}:${block.id}`,

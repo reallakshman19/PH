@@ -10,6 +10,7 @@ export function renderHeadingBlock(block: PortableHeadingBlock): Paragraph {
   return new Paragraph({
     heading: toDocxHeading(block.tag),
     alignment: toDocxAlignment(block.alignment),
+    ...(block.direction==='rtl'?{bidirectional:true}:{}),
     ...docxParagraphTypography(block.typography, { before: 160, after: 120 }),
     children: renderInlineTextRuns(block.children),
   });

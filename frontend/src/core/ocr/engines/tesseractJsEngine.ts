@@ -1,3 +1,4 @@
+import { hasVerifiedImageSupplement } from '../ocrImageSupplementEvidence';
 import type { PdfRect } from '../../writer-v2/types';
 import type {
   OcrAnyBlock,
@@ -392,11 +393,17 @@ export function tesseractDataToOcrPageResult(input: {
     unlocatedText.push(...(input.data.text ?? '').split(/\r?\n/).map(sanitizeOcrText).filter(Boolean));
   }
 
+  // An image-only supplement can legitimately produce no OCR text.
+  // This is a completed recognition attempt, not proof of absence of text.
+  const emptySupplement=hasVerifiedImageSupplement(input.page.nativePageResult)&&
+    !!input.page.pixelToPdfTransform&&typeof input.data.text==='string'&&
+    !input.data.text.trim()&&!unlocatedText.length&&!words.some(w=>w.text.trim())&&
+    !lines.some(l=>l.text.trim())&&!blocks.some(b=>b.text?.trim()||b.latex?.trim()||b.rows?.some(row=>row.cells.some(cell=>cell.text.trim())));
   return {
     pageIndex: input.page.pageIndex,
     // Reaching this converter means recognition ran. An empty selected
     // rectangle is a completed crop, unlike an unverified whole scan page.
-    status: unlocatedText.length?'partial':input.page.region || words.length > 0 || lines.length > 0 || blocks.length > 0
+    status: unlocatedText.length?'partial':input.page.region || emptySupplement || words.length > 0 || lines.length > 0 || blocks.length > 0
       ? 'success'
       : 'partial',
     pageType: input.page.region ? 'mixed' : 'scanned',
@@ -412,7 +419,7 @@ export function tesseractDataToOcrPageResult(input: {
     ...(unlocatedText.length?{unlocatedText}:{}),
     lines,
     blocks,
-    diagnostics: unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:[],
+    diagnostics: unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning',code:'OCR_MIXED_IMAGE_NO_TEXT',pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[],
     pageNumber: input.page.pageIndex + 1,
   };
 }

@@ -204,6 +204,10 @@ for (const operation of ['edit', 'move', 'blocked-move'] as const) {
       const frame = surface.getByTestId('frame-drag-body');
       await expect(frame).toBeVisible();
       await expect(frame.locator('.animate-spin')).toHaveCount(0);
+      await expect.poll(()=>frame.evaluate(el=>{
+        const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return hit===el;
+      })).toBe(true);
       const box = await frame.boundingBox();
       const pageBox = await surface.boundingBox();
       if (!box || !pageBox) throw new Error('Native selected text frame geometry is missing');
@@ -260,6 +264,10 @@ test('unsafe native Move offers an editable copy and does not remove the origina
   const frame = surface.getByTestId('frame-drag-body');
   await expect(frame).toBeVisible();
   await expect(frame.locator('.animate-spin')).toHaveCount(0);
+    await expect.poll(()=>frame.evaluate(el=>{
+      const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+      return hit===el;
+    })).toBe(true);
   const box = (await frame.boundingBox())!;
   const display = (await surface.boundingBox())!;
   const move = -42;

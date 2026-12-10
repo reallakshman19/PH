@@ -1,3 +1,4 @@
+import {sameOcrProgressEvidence} from './ocrProgressEvidence';
 import type { PageId } from '../pages/types';
 import type { OcrEnginePageInput } from './engines/ocrEngineContract';
 import type { OcrProfileId } from './ocrProfiles';
@@ -342,6 +343,7 @@ export async function runFinalOcrIntegrationJob(
     tasks: batchPlan.batchTasks,
     concurrency: 1,
     signal: input.signal,
+    retainResults:false,
     recycleAfterBatch: input.recycleAfterBatch ?? Boolean(input.onRecycleWorker),
     onBatchCheckpoint: async (task, batchResult, batchIndex) => {
       if (input.onBatchCheckpoint) {
@@ -380,6 +382,9 @@ export async function runFinalOcrIntegrationJob(
       let blankPageIndexes = new Set<number>();
       const batchPageIndexes = new Set(task.pageIndexes);
       const reportedPages = new Map<number, OcrPageResult>();
+      const lastReportedSource=new Map<number,OcrPageResult>();
+      let liveMergedPages:OcrPageResult[]|undefined;
+      let previousLiveEvidence:OcrDocumentResult|undefined;
       const measurement: OcrBatchBoundaryMeasurement = {
         batchIndex: task.index,
         pageIndexes: [...task.pageIndexes],
@@ -487,21 +492,33 @@ export async function runFinalOcrIntegrationJob(
               }
               const settledBeforeBatch =
                 coverage.counts.completed + coverage.counts.blank;
-              for (const page of attachPageIdsToPages(snapshot.partialResult.pages, input.pageIdsByIndex)) {
-                const pageIndex = page.pageIndex ?? page.pageNumber - 1;
-                if (batchPageIndexes.has(pageIndex)) reportedPages.set(pageIndex, page);
+              // Worker progress often repeats the same completed-page objects
+              // during recognition. Avoid re-normalizing and sorting the entire
+              // settled document when only the progress counters change.
+              let changed=false;
+              for(const raw of snapshot.partialResult.pages){
+                const pageIndex=raw.pageIndex??raw.pageNumber-1;
+                if(!batchPageIndexes.has(pageIndex)||lastReportedSource.get(pageIndex)===raw)continue;
+                lastReportedSource.set(pageIndex,raw);
+                reportedPages.set(pageIndex,attachPageIdsToPages([raw],input.pageIdsByIndex)[0]);changed=true;
               }
-              const liveMergedPages = mergeOcrPageResultsByIdentity({
-                existingPages: cumulativePages,
-                incomingPages: [...reportedPages.values()],
+              if(changed||!liveMergedPages)liveMergedPages=mergeOcrPageResultsByIdentity({
+                existingPages:cumulativePages,incomingPages:[...reportedPages.values()],
               });
               const totalRequested = coverage.counts.requested || executionPlan.allowedPageIndexes.length;
               const currentCompleted = Math.min(
                 totalRequested,
                 settledBeforeBatch + (snapshot.job.progress?.completedPages ?? 0),
               );
+              const liveEvidence:OcrDocumentResult={
+                ...snapshot.partialResult,pages:liveMergedPages,
+                diagnostics:[...cumulativeDiagnostics,...snapshot.partialResult.diagnostics],coverage,
+              };
+              const progressOnly=snapshot.job.status==='running'&&sameOcrProgressEvidence(previousLiveEvidence,liveEvidence);
+              previousLiveEvidence=liveEvidence;
               input.onProgress?.({
                 ...snapshot,
+                progressOnly,
                 job: {
                   ...snapshot.job,
                   id: input.id,
@@ -516,12 +533,7 @@ export async function runFinalOcrIntegrationJob(
                     totalBatches: batchPlan.batchTasks.length,
                   },
                 },
-                partialResult: {
-                  ...snapshot.partialResult,
-                  pages: liveMergedPages,
-                  diagnostics: [...cumulativeDiagnostics, ...snapshot.partialResult.diagnostics],
-                  coverage,
-                },
+                partialResult:liveEvidence,
               });
             },
           }),

@@ -59,6 +59,7 @@ export type OcrDiagnosticCode =
   | 'MOCK_ENGINE_USED'
   | 'OCR_REGION_RASTERIZED'
   | 'OCR_MIXED_IMAGE_REGIONS'
+  | 'OCR_MIXED_IMAGE_NO_TEXT'
   | 'OCR_MIXED_FULL_PAGE_FALLBACK'
   | 'OCR_MIXED_SCAN_INCOMPLETE'
   | 'PAGE_KNOWN_BLANK'
@@ -127,6 +128,8 @@ export interface OcrLine {
   rect?: PdfRect;
 }
 
+export interface NativeOcrTextRun {text:string; fontSizePt?:number; fontFamily?:string; bold?:boolean; italic?:boolean}
+
 export interface OcrBaseBlock {
   id: string;
   pageId?: PageId;
@@ -145,6 +148,8 @@ export interface OcrBaseBlock {
   verificationStatus?: 'unverified' | 'draft' | 'confirmed';
   /** Measured native typography; semantic classification remains editable. */
   nativeFontSizePt?:number;
+  /** Native measured inline text segments. Concatenation must equal block.text. */
+  nativeTextRuns?: NativeOcrTextRun[];
   headingLevel?:1|2|3|4|5|6;
   source?: string;
 }

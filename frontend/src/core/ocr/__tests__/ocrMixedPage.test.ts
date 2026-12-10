@@ -34,6 +34,7 @@ describe('mixed native/raster OCR', () => {
     ]);
     expect(merged.lines?.map((l) => l.id)).not.toContain('duplicate');
     expect(merged.blocks.map((b) => b.id)).not.toContain('duplicate');
+    expect(merged.unlocatedText).toEqual(['Overlapping OCR alternative: CAD-4274 (native: CAD-427A)']);
   });
 
   it('preserves table cells and removes only dangling scan references in a mixed page', () => {
@@ -88,6 +89,16 @@ describe('mixed native/raster OCR', () => {
     const searchableIds = [left.id, boundary.id, right.id, paragraph.id];
     expect(ocrWordsToTextItems(merged).map(({ id }) => id)).toEqual(searchableIds);
     expect(ocrLinesToTextItems(merged).map(({ id }) => id)).toEqual(searchableIds);
+  });
+
+  it('never imports positioned or unlocated readings from a foreign physical page', () => {
+    const foreign = { ...page([word('wrong', 'WRONG PAGE', 300)]), pageIndex: 4, pageNumber: 5,
+      unlocatedText: ['WRONG UNLOCATED'] };
+    const merged = mergeMixedOcrPage(page([nativeWord]), foreign);
+    expect(merged.status).toBe('partial');
+    expect(merged.words?.map(w => w.text)).toEqual(['CAD-427A']);
+    expect(merged.unlocatedText).toBeUndefined();
+    expect(merged.diagnostics?.some(d => d.message.includes('different physical page'))).toBe(true);
   });
 
   it('marks an unreadable image partial without losing usable native words', () => {

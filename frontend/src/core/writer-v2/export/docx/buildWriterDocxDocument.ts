@@ -1,3 +1,4 @@
+import { throwIfAborted } from '../../../cancellation/operationCancellation';
 import { writerFooterAppearance, WRITER_FOOTER_BOTTOM, WRITER_FOOTER_MIN_BOTTOM_MARGIN, WRITER_FOOTER_SEPARATOR } from '../../writerRunningFooter';
 import {
   AlignmentType,
@@ -35,6 +36,8 @@ export interface BuildWriterDocxDocumentInput {
   assets: WriterDocxAssetResolver;
   title?: string;
   pageSetup?: WriterPageSetupV2;
+  sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
+  signal?: AbortSignal;
 }
 
 export interface BuildWriterDocxDocumentResult {
@@ -48,9 +51,17 @@ export async function buildWriterDocxDocument(
   input: BuildWriterDocxDocumentInput,
 ): Promise<BuildWriterDocxDocumentResult> {
   const diagnostics: WriterDocxExportDiagnostic[] = [];
-  const children: DocxDocumentChild[] = [];
-
+  let children: DocxDocumentChild[] = [];
+  const setupAt=(index:number)=>{
+    const source=input.sourcePageSetups?.[index];
+    return source?{...input.pageSetup,...source}:input.pageSetup;
+  };
+  let setup=setupAt(0);
+  const sections:{children:DocxDocumentChild[];setup:WriterPageSetupV2|undefined}[]=[];
+  const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
+  throwIfAborted(input.signal,'build Word sections');
   for (const block of input.blocks) {
+    throwIfAborted(input.signal,'build Word content');
     if (block.type === 'paragraph') {
       children.push(renderParagraphBlock(block));
       continue;
@@ -73,25 +84,24 @@ export async function buildWriterDocxDocument(
 
     if (block.type === 'image') {
       children.push(
-        ...(await renderImageBlock(block, input.assets, diagnostics, input.pageSetup)),
+        ...(await renderImageBlock(block, input.assets, diagnostics, setup)),
       );
       continue;
     }
 
     if (block.type === 'pageBreak') {
-      children.push(renderPageBreakBlock());
+      // Yield at physical page boundaries to allow UI cancellation.
+      if(input.signal){await new Promise<void>(resolve=>setTimeout(resolve,0));throwIfAborted(input.signal,'build Word pages');}
+      const next=setupAt(block.toPageIndex);
+      if(input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&sectionLayoutKey(next)!==sectionLayoutKey(setup)){
+        flush();setup=next;
+      }else children.push(renderPageBreakBlock());
     }
   }
+  flush();
 
-  if (children.length === 0) {
-    children.push(new Paragraph(''));
-  }
-
-  const headerAppearance = writerHeaderAppearance(input.pageSetup);
-  const runningHeader = normalizeWriterRunningHeader(input.pageSetup?.runningHeader);
-  const footer = writerFooterAppearance(input.pageSetup);
   const document = new Document({
-    ...(footer.pageNumbers ? { features: { updateFields: true } } : {}),
+    ...(sections.some(s=>writerFooterAppearance(s.setup).pageNumbers) ? { features: { updateFields: true } } : {}),
     creator: 'DocPlane Writer V2',
     title: input.title ?? 'Writer V2 DOCX Export',
     styles: {
@@ -186,10 +196,13 @@ export async function buildWriterDocxDocument(
         },
       ],
     },
-    sections: [
-      {
+    sections: sections.map(({children,setup},sectionIndex)=>{
+      const headerAppearance=writerHeaderAppearance(setup);
+      const runningHeader=normalizeWriterRunningHeader(setup?.runningHeader);
+      const footer=writerFooterAppearance(setup);
+      return {
         properties: {
-          page: createDocxPageProperties(input.pageSetup),
+          page: createDocxPageProperties(setup),
         },
         ...(runningHeader ? {
           headers: { default: new Header({ children: [new Paragraph({
@@ -203,7 +216,7 @@ export async function buildWriterDocxDocument(
               color: WRITER_HEADER_RULE_COLOR.slice(1),
             })],
           })] }) },
-        } : {}),
+        } : sectionIndex>0&&sections.slice(0,sectionIndex).some(s=>normalizeWriterRunningHeader(s.setup?.runningHeader))?{headers:{default:new Header({children:[new Paragraph('')]})}}:{}),
         ...(footer.text || footer.pageNumbers ? {
           footers: { default: new Footer({ children: [new Paragraph({
             spacing: { before: 0, after: 0 },
@@ -217,14 +230,14 @@ export async function buildWriterDocxDocument(
               font: 'Arial', size: ptToHalfPoints(WRITER_HEADER_FONT_SIZE), color: WRITER_HEADER_RULE_COLOR.slice(1),
             })],
           })] }) },
-        } : {}),
+        } : sectionIndex>0&&sections.slice(0,sectionIndex).some(s=>{const f=writerFooterAppearance(s.setup);return f.text||f.pageNumbers;})?{footers:{default:new Footer({children:[new Paragraph('')]})}}:{}),
         children,
-      },
-    ],
+      };}),
   });
 
-  const blob = await Packer.toBlob(document);
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+  throwIfAborted(input.signal,'pack Word document');
+  const bytes = new Uint8Array(await Packer.toArrayBuffer(document));
+  throwIfAborted(input.signal,'publish Word document');
 
   return {
     bytes,
@@ -232,6 +245,11 @@ export async function buildWriterDocxDocument(
   };
 }
 
+/** Word inherits header/footer from preceding sections unless explicitly
+ * replaced. The layout key includes all represented section-level semantics. */
+function sectionLayoutKey(setup:WriterPageSetupV2|undefined){
+  return JSON.stringify([createDocxPageProperties(setup),normalizeWriterRunningHeader(setup?.runningHeader),writerHeaderAppearance(setup),writerFooterAppearance(setup)]);
+}
 function createDocxPageProperties(pageSetup: WriterPageSetupV2 | undefined) {
   if (!pageSetup) {
     return {

@@ -1,3 +1,4 @@
+import { corroboratedColumnEdges, nearestColumnEdge } from './ocrTableColumnConsensus';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import type { PdfRect, WriterTableData, WriterTableCellStyle } from '../writer-v2/types';
 import type { OcrTableBlock, OcrTableCell, OcrAffineTransform } from './types';
@@ -8,6 +9,7 @@ import { occupancy } from '../../../packages/table-pro/src/core.js';
 export interface OcrTableImportResult {
   data: WriterTableData;
   sources: Map<string,OcrTableCell>;
+  headerSources: Map<string,OcrTableCell>;
   warnings: string[];
 }
 const MAX_CELLS=100000;
@@ -32,11 +34,11 @@ export function importOcrTable(block:OcrTableBlock, options:{
   const physical=rows.flatMap((row,r)=>(row.cells??[]).map(cell=>({r,cell,
     box:finiteRect(cell.bbox)?(options.viewportTransform?projectRectWithAffineTransform(cell.bbox,options.viewportTransform):cell.bbox):undefined})));
   const boxes=physical.map(p=>p.box);
-  let edges:number[]=[];
-  if(physical.length&&boxes.every(finiteRect)){
+  let edges:number[]=[],tol=0;
+  if(boxes.some(finiteRect)){
     const valid=boxes.filter(finiteRect);
     const typical=valid.map(b=>b.width).sort((a,b)=>a-b)[Math.floor(valid.length/2)];
-    const tol=Math.max(.05,Math.min(2,typical*.035));
+    tol=Math.max(.05,Math.min(2,typical*.035));
     const values=valid.flatMap(b=>[b.x,b.x+b.width]).sort((a,b)=>a-b);
     let group:number[]=[];
     for(const v of values){if(group.length&&v-group[0]>tol){edges.push(group.reduce((a,b)=>a+b,0)/group.length);group=[];}group.push(v);}
@@ -50,21 +52,84 @@ export function importOcrTable(block:OcrTableBlock, options:{
     return true;
   };
   const mark=(p:Placed)=>{for(let y=p.item.r;y<p.item.r+p.rs;y++)for(let x=p.col;x<p.col+p.cs;x++)used.add(key(y,x));};
-  const nearest=(v:number)=>edges.reduce((best,x,i)=>Math.abs(x-v)<Math.abs(edges[best]-v)?i:best,0);
+  const nearest=(v:number)=>nearestColumnEdge(edges,v);
   let placed:Placed[]=[];
+  let unresolved:typeof physical=[];
   // Use edges only if every cell's span agrees and every physical cell has a
   // distinct owner. No geometric invention of extra merged cells.
   let geometric=edges.length>1&&(edges.length-1)*nr<=MAX_CELLS;
   if(geometric){
     for(const item of physical){
-      const b=item.box!,col=nearest(b.x),end=nearest(b.x+b.width);
+      if(!item.box)continue;
+      const b=item.box,col=nearest(b.x),end=nearest(b.x+b.width);
       const rs=span(item.cell.rowSpan,nr-item.r),cs=span(item.cell.colSpan,MAX_CELLS);
-      if(end-col!==cs||!fits(item.r,col,rs,cs)){geometric=false;break;}
+      if(end-col!==cs||Math.abs(edges[col]-b.x)>tol||Math.abs(edges[end]-b.x-b.width)>tol||!fits(item.r,col,rs,cs)){geometric=false;break;}
       const p={item,col,rs,cs};mark(p);placed.push(p);
     }
   }
+  if(!geometric&&tol>0){
+    // A single conflicting measurement must not invalidate a grid independently
+    // corroborated by complete rows. Do not infer ownership for rejected boxes.
+    const consensus=corroboratedColumnEdges(physical.flatMap(item=>item.box?[{row:item.r,x:item.box.x,width:item.box.width,span:span(item.cell.colSpan,MAX_CELLS)}]:[]),tol);
+    if(consensus&&(consensus.length-1)*nr<=MAX_CELLS){
+      edges=consensus;used.clear();placed=[];unresolved=[];geometric=true;
+      const candidates:Placed[]=[];
+      for(const item of physical){
+        if(!item.box)continue;
+        const b=item.box,col=nearest(b.x),end=nearest(b.x+b.width);
+        const rs=span(item.cell.rowSpan,nr-item.r),cs=span(item.cell.colSpan,MAX_CELLS);
+        if(end-col!==cs||Math.abs(edges[col]-b.x)>tol||Math.abs(edges[end]-b.x-b.width)>tol){unresolved.push(item);continue;}
+        candidates.push({item,col,rs,cs});
+      }
+      const owners=new Map<string,Placed>();
+      const conflicts=new Set<Placed>();
+      for(const p of candidates)for(let y=p.item.r;y<p.item.r+p.rs;y++)for(let x=p.col;x<p.col+p.cs;x++){
+        const k=key(y,x),prior=owners.get(k);
+        if(prior){conflicts.add(prior);conflicts.add(p);}else owners.set(k,p);
+      }
+      for(const p of candidates){
+        if(conflicts.has(p)){unresolved.push(p.item);continue;}
+        mark(p);placed.push(p);
+      }
+      warnings.push('Conflicting cell geometry: retained corroborated column anchors; unresolvable readings remain editable.');
+    }
+  }
+  if(geometric){
+    // Reserve every located cell first. A missing box may occupy a slot only
+    // when source order, measured neighbors and explicit span leave one choice.
+    // Never shift measured cells merely to accommodate an unlocated reading.
+    const anchors=new Map(placed.map(p=>[p.item,p]));
+    let rowStart=0;
+    for(let i=0;i<physical.length;i++){
+      const item=physical[i];
+      if(i===0||physical[i-1].r!==item.r)rowStart=i;
+      if(item.box)continue;
+      const rs=span(item.cell.rowSpan,nr-item.r),cs=span(item.cell.colSpan,edges.length-1);
+      let lo=0,hi=edges.length-1;
+      for(let j=i-1;j>=rowStart;j--){
+        const prior=anchors.get(physical[j]);
+        if(prior){lo=prior.col+prior.cs;break;}
+      }
+      for(let j=i+1;j<physical.length&&physical[j].r===item.r;j++){
+        const next=anchors.get(physical[j]);
+        if(next){hi=next.col;break;}
+      }
+      const candidates:number[]=[];
+      for(let c=lo;c+cs<=hi;c++){
+        if(fits(item.r,c,rs,cs))candidates.push(c);
+        if(candidates.length>1)break;
+      }
+      // Two consecutive unlocated readings cannot resolve their ownership by
+      // iterating in arbitrary order; keep them separately for review.
+      const adjacentMissing=(i>rowStart&&!physical[i-1].box)||(i+1<physical.length&&physical[i+1].r===item.r&&!physical[i+1].box);
+      if(candidates.length===1&&!adjacentMissing){
+        const p={item,col:candidates[0],rs,cs};mark(p);placed.push(p);anchors.set(item,p);
+      }else unresolved.push(item);
+    }
+    if(unresolved.length)warnings.push(unresolved.length+' cell reading(s) have ambiguous column ownership; retained in editable recovery rows.');
+  }
   if(!geometric){
-    used.clear();placed=[];edges=[];
+    used.clear();placed=[];edges=[];unresolved=[];
     let last=-1,col=0;
     for(const item of physical){
       if(item.r!==last){last=item.r;col=0;}
@@ -77,7 +142,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
     }
     if(physical.some(p=>p.box))warnings.push('Cell geometry was inconsistent; source row order and explicit spans were used.');
   }
-  const nc=placed.reduce((n,p)=>Math.max(n,p.col+p.cs),1);
+  const nc=placed.reduce((n,p)=>Math.max(n,p.col+p.cs),geometric?edges.length-1:1);
   const sums=new Float64Array(nc),counts=new Uint32Array(nc),rowHeights=new Float64Array(nr);
   for(const p of placed)if(p.item.box){
     if(p.cs===1){sums[p.col]+=p.item.box.width;counts[p.col]++;}
@@ -100,10 +165,12 @@ export function importOcrTable(block:OcrTableBlock, options:{
   // Writer synthetic header. A complex heading stays a real editable row.
   const header=options.useFirstRowAsHeader===true&&nr>1&&Array.from({length:nc},(_,c)=>{
     const id=grid[0][c]!,b=bounds.get(id)!;
-    return b.r0===0&&b.r1===0&&b.c0===c&&b.c1===c&&assigned.get(id)!==undefined;
+    return b.r0===0&&b.r1===0&&b.c0===c&&b.c1===c&&assigned.get(id)!==undefined&&!assigned.get(id)?.runs?.length;
   }).every(Boolean);
   if(options.useFirstRowAsHeader&&!header)warnings.push('Complex or incomplete heading retained as an editable body row.');
   const offset=header?1:0;
+  const headerSources=new Map<string,OcrTableCell>();
+  if(header)for(let c=0;c<nc;c++)headerSources.set('ocr-col-'+(c+1),assigned.get(grid[0][c]!)!);
   const data:WriterTableData={
     hasHeaderRow:header,
     columns:Array.from({length:nc},(_,c)=>({
@@ -123,6 +190,13 @@ export function importOcrTable(block:OcrTableBlock, options:{
     }),
     defaultCellStyle:{...defaultCellStyle},headerCellStyle:header?{...headerCellStyle}:undefined,
   };
+  for(const item of unresolved){
+    const r=data.rows.length, id=unique(item.cell.id,'unlocated-cell-'+r);
+    sources.set(id,item.cell);
+    data.rows.push({id:unique(undefined,'unlocated-row-'+r),cells:data.columns.map((_,c)=>c===0?{
+      id,text:item.cell.text??'',...(item.cell.runs?{runs:runsFor(item.cell.text??'',item.cell.runs)}:{}),style:{backgroundColor:'#FEF3C7'},
+    }:{id:unique(undefined,'unlocated-cell-'+r+'-'+c),text:''})});
+  }
   // The packing path avoids collisions. If the kernel ever returns a
   // displaced source, keep its content in ordinary editable recovery rows.
   for(const recovered of result.table.recovered){
@@ -133,5 +207,5 @@ export function importOcrTable(block:OcrTableBlock, options:{
       id:unique(undefined,'recovered-cell-'+r+'-'+c),text:c===0?source.text:'',
     }))});
   }
-  return {data,sources,warnings:[...warnings,...result.warnings]};
+  return {data,sources,headerSources,warnings:[...warnings,...result.warnings]};
 }

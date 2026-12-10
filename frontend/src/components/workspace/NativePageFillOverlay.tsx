@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { PaintBucket } from 'lucide-react';
+import { useSessionStore, getDocumentSessionGeneration } from '@/core/session/store';
+import { pageFillRequests } from './pageFillRequests';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { readNativePageFills, editNativePageFill } from '@/adapters/pdf-mutation/PdfLibNativePageFillEdit';
 import { nativeFillHex, type NativePageFill, type NativePageFillEdit } from '@/core/pdf-content-stream/nativePageFills';
@@ -31,7 +34,15 @@ function readCached(bytes: Uint8Array, revisionId: string, pageId: string, pageN
 export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumber, scale, enabled, onSelect }: Props) {
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [geometry, setGeometry] = useState<{ inventory: Inventory; scale: number; hits: Hit[] } | null>(null);
-  const [mode, setMode] = useState(false);
+  const generation = useSessionStore(getDocumentSessionGeneration);
+  const [, refreshRequest] = useState(0);
+  const request = pageId ? pageFillRequests.read(generation, pageId) : undefined;
+  const mode = request?.visible ?? false;
+  const [requestAttempt, setRequestAttempt] = useState(0);
+  const [failure, setFailure] = useState<{ bytes: Uint8Array; revisionId: string; pageId: string; pageNumber: number; attempt: number } | null>(null);
+  const requested = request !== undefined;
+  const failed = requested && failure?.bytes === bytes && failure.revisionId === revisionId &&
+    failure.pageId === pageId && failure.pageNumber === pageNumber && failure.attempt === requestAttempt;
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dx, setDx] = useState('');
@@ -39,14 +50,17 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
   const [color, setColor] = useState('');
   const toast = useToastStore(state => state.addToast);
   useEffect(() => {
-    if (!enabled || !bytes || !pageId) return;
+    if (!enabled || !requested || !bytes || !pageId) return;
     let active = true;
     void readCached(bytes, revisionId, pageId, pageNumber).then(fills => {
       if (active) setInventory({ bytes, revisionId, pageId, pageNumber, fills });
-    }).catch(() => { if (active) setInventory(null); });
+    }).catch(() => { if (active) {
+      setInventory(null);
+      setFailure({ bytes, revisionId, pageId, pageNumber, attempt: requestAttempt });
+    } });
     return () => { active = false; };
-  }, [bytes, revisionId, pageId, pageNumber, enabled]);
-  const current = enabled && inventory?.bytes === bytes && inventory.revisionId === revisionId &&
+  }, [bytes, revisionId, pageId, pageNumber, enabled, requested, requestAttempt]);
+  const current = enabled && requested && inventory?.bytes === bytes && inventory.revisionId === revisionId &&
     inventory.pageId === pageId && inventory.pageNumber === pageNumber ? inventory : null;
   useEffect(() => {
     if (!current) return;
@@ -64,7 +78,9 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
   }, [doc, current, pageNumber, scale]);
   const hits = current && geometry?.inventory === current && geometry.scale === scale ? geometry.hits : [];
   const hit = hits.find(item => item.fill.id === selected);
-  if (!hits.length) return null;
+  if (!enabled || !bytes || !pageId) return null;
+  const activeMode = requested && mode;
+  const loadState = !requested ? 'idle' : failed ? 'error' : current ? 'ready' : 'loading';
   const commit = async (edit: NativePageFillEdit) => {
     if (!hit || !bytes || !pageId || busy) return;
     const owner = captureDocumentMutationOwner();
@@ -95,12 +111,24 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
   return <>
     <div className="absolute right-1 top-1 z-[45] flex flex-col items-end gap-1"
       onPointerDown={stop} onMouseDown={stop} onClick={stop} onDoubleClick={stop}>
-      <button type="button" data-testid="native-page-fills-toggle" data-revision-id={revisionId} aria-pressed={mode}
-        className="rounded border bg-white px-2 py-1 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white"
-        onClick={() => { setMode(!mode); setSelected(null); onSelect(); }}>
-        Page fills ({hits.length})
+      <button type="button" data-testid="native-page-fills-toggle" data-revision-id={revisionId}
+        data-load-state={loadState} aria-pressed={activeMode} aria-busy={loadState === 'loading'}
+        title={loadState === 'idle' ? 'Load embedded page fills on this page' : 'Show or hide embedded page fills'}
+        className="flex items-center gap-1 rounded border bg-white px-2 py-1 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white"
+        onClick={() => {
+          if (!requested || failed) {
+            pageFillRequests.set(generation, pageId, true);
+            setRequestAttempt(value => value + 1);
+          } else pageFillRequests.set(generation, pageId, !mode);
+          refreshRequest(value => value + 1);
+          setSelected(null);
+          onSelect();
+        }}>
+        <PaintBucket size={14} aria-hidden="true" />
+        {loadState === 'idle' ? 'Load page fills' : loadState === 'loading' ? 'Loading page fills…' :
+          loadState === 'error' ? 'Retry page fills' : 'Page fills (' + current!.fills.length + ')'}
       </button>
-      {mode && hit && <div className="w-56 rounded border bg-white p-2 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white">
+      {activeMode && hit && <div className="w-56 rounded border bg-white p-2 text-xs text-slate-800 shadow dark:bg-slate-800 dark:text-white">
         <p className="font-semibold">Embedded page fill</p>
         <p>Original vector paint, not a PDF annotation.</p>
         <label className="mt-2 flex items-center gap-2">Color
@@ -121,7 +149,7 @@ export function NativePageFillOverlay({ doc, bytes, revisionId, pageId, pageNumb
           onClick={() => void commit({ kind: 'remove' })}>Remove fill</button>
       </div>}
     </div>
-    {mode && hits.map((item, index) => <button key={item.fill.id} type="button"
+    {activeMode && hits.map((item, index) => <button key={item.fill.id} type="button"
       data-testid="native-page-fill-hit" data-fill-color={nativeFillHex(item.fill.fillRgb)}
       aria-label={'Embedded page fill ' + (index + 1) + ' ' + nativeFillHex(item.fill.fillRgb)}
       aria-pressed={selected === item.fill.id}
