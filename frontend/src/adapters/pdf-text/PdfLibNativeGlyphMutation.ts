@@ -14,7 +14,7 @@ import { extractResourceFonts } from './PdfLibFontExtractor';
 import { applyExistingFormTextPlan } from './PdfLibExistingTextForms';
 import { readExistingTextPageContentStreamsFromDocument } from './PdfLibExistingTextContentStreams';
 import { planScopedRowSlots } from '@/core/existing-text/scopedRowSlots';
-import { resolveScopedFormRow } from './scopedFormRows';
+import { resolveScopedFormRowSource } from './scopedFormRows';
 import { installNativePageContentPatch } from './PdfLibExistingTextReplacement';
 
 type Doc = import('pdf-lib').PDFDocument;
@@ -124,9 +124,9 @@ function observedReplacement(text: string, pieces: readonly ShowPiece[], bytes: 
 }
 /** Common physical mutation entry point for direct-page and nested Form shows.
  * It mutates only the caller's private working document; caller owns the transaction and save. */
-function prepareGlyphEdit(document: Doc, lib: Lib, input: NativeGlyphEditIntent) {
+function prepareGlyphEdit(document: Doc, lib: Lib, input: NativeGlyphEditIntent, resolved?: Resolved) {
   const {span,range,edit,signal}=input;
-  const source=resolve(document,lib,span,input.currentRevisionId,signal);
+  const source=resolved??resolve(document,lib,span,input.currentRevisionId,signal);
   const {pieces,state,owned}=inventory(source,lib);
   let mutation: GlyphMutation;
   if (edit.kind==='move') {
@@ -144,7 +144,7 @@ function prepareGlyphEdit(document: Doc, lib: Lib, input: NativeGlyphEditIntent)
 function applyScopedRowGlyphMutation(document: Doc, lib: Lib, input: NativeGlyphEditIntent) {
   const {span,range,edit,signal}=input;
   if(range.start!==0 || range.end!==span.text.length) throw Error('Select a complete Form row for this operation.');
-  const runs=resolveScopedFormRow(document,lib,span,input.currentRevisionId,signal);
+  const {spans:runs,scope,records}=resolveScopedFormRowSource(document,lib,span,input.currentRevisionId,signal);
   const members=span.nativeRow!;
   const replacement=edit.kind==='replace'?edit.text:undefined;
   if(edit.kind==='resize') throw Error('Use the existing semantic frame resize for a multi-show row.');
@@ -152,7 +152,13 @@ function applyScopedRowGlyphMutation(document: Doc, lib: Lib, input: NativeGlyph
   const prepared=slots.map(slot=>{
     const run=runs[slot.index];
     const local:NativeGlyphEdit=edit.kind==='replace'?{kind:'replace',text:slot.replacement!}:edit;
-    return prepareGlyphEdit(document,lib,{...input,span:run,range:{start:0,end:run.text.length},edit:local});
+    const candidate=records[slot.index].candidate;
+    const operation=candidate.placement && scope.program.operations[candidate.placement.operationIndex];
+    const leaf=operation?.rawStart!==undefined && operation.rawEnd!==undefined
+      ? byteSite(scope.content,scope.program,operation.rawStart,operation.rawEnd):undefined;
+    if(!leaf)throw Error('The selected physical show changed.');
+    return prepareGlyphEdit(document,lib,{...input,span:run,range:{start:0,end:run.text.length},edit:local},
+      {content:scope.content,program:scope.program,candidate,leaf,links:scope.links,clips:scope.clips,resources:scope.resources});
   });
   if(!prepared.length) return {expectedAfter:span.text,sourceAdvance:0,warnings:[]};
   const {leaf,links}=prepared[0].source;
