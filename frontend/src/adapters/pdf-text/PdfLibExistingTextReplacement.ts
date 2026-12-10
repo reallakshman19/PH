@@ -1,3 +1,4 @@
+import { planScopedFormRowReplacement, writeScopedFormRowReplacement } from './scopedFormRowReplacement';
 import { verifiedNativeFontMetadata } from './nativeFontInventory';
 import { applyExistingFormTextPlan, planExistingFormTextEdit } from './PdfLibExistingTextForms';
 import { planNativeBytePatches } from '@/core/existing-text/nativeBytePatch';
@@ -564,6 +565,27 @@ export async function applySimpleExistingTextReplacementToDocument(
   lib: PdfLibNs,
   input: ExistingTextSimpleReplacementMutationInput,
 ): Promise<ExistingTextSimpleReplacementMutationResult> {
+  if (input.provenance.formPath && input.span.nativeRow && input.intent.rowRewrite) {
+    validateWriteBoundary(input);
+    if(input.intent.nativeFontEdit!==true) throw provenanceDrift('Invalid scoped row intent.');
+    const root=readExistingTextPageContentStreamsFromDocument(document,input.span.pageIndex,lib,input.signal);
+    const row=planScopedFormRowReplacement(document,lib,root,input.span,input.intent,input.currentRevisionId,input.signal);
+    const {plan,range}=row.first;
+    if(range.start!==input.intent.rowRewrite.start || range.end!==input.intent.rowRewrite.end ||
+       !sameProvenance(plan.provenance,input.provenance) ||
+       JSON.stringify(plan.provenance.formPath)!==JSON.stringify(input.provenance.formPath))
+      throw provenanceDrift('The selected Form row changed before writing.');
+    const contentTopology=writeScopedFormRowReplacement(document,lib,row,input.span.pageIndex,input.signal);
+    const {leaf,payload,token}=plan;
+    const start=leaf.start+payload.indexOf(token);
+    return {pageIndex:input.span.pageIndex,streamIndex:plan.provenance.streamIndex,streamRef:plan.provenance.streamRef,
+      originalText:input.intent.expectedText,replacementText:input.intent.replacementText,encoding:'ascii-hex',
+      fontResourceName:plan.provenance.fontResourceName,baseFont:row.fit.baseFont,
+      proof:{sourceFragments:row.plans.map(p=>p.range),originalOperandRange:plan.provenance.operandRange,
+        replacementOperandRange:{start,end:start+token.length},originalDecodedLength:leaf.stream.decodedBytes.length,
+        rewrittenDecodedLength:leaf.stream.decodedBytes.length+row.plans.reduce((n,{plan:p})=>n+new TextEncoder().encode(p.payload).length-(p.leaf.end-p.leaf.start),0),
+        prefixBytesPreserved:true,suffixBytesPreserved:true,contentTopology,targetStreamIndirect:leaf.stream.streamRef!==null,fit:row.fit}};
+  }
   if (input.provenance.formPath) {
     validateWriteBoundary(input);
     if (input.intent.nativeFontEdit !== true || input.intent.rowRewrite || input.intent.regionReflow || input.intent.styleOverride) {

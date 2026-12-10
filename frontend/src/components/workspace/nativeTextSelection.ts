@@ -1,3 +1,4 @@
+import { listScopedFormRows } from '@/adapters/pdf-text/scopedFormRows';
 import { listNativeTextRowItems } from '@/core/existing-text/nativeTextRows';
 import { compareNativeTextPaintOrder, nativeTextSpanId } from '@/core/existing-text/nativeTextSourceCatalog';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
@@ -30,6 +31,7 @@ export async function readNativeSelectionSpans(bytes: Uint8Array, context: Exist
     .sort((a, b) => compareNativeTextPaintOrder(a.nativeSource!, b.nativeSource!));
   const rows = listNativeTextRowItems(content, context).filter(item => item.nativeRow);
   const spans = [...runs, ...rows].map(item => buildExistingTextSpan(context, item));
+  spans.push(...listScopedFormRows(document, lib, content, context));
   pages.set(key, spans);
   return spans;
 }

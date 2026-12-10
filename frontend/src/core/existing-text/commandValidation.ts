@@ -428,8 +428,10 @@ export function validateReplaceExistingTextCommandPayload(
     );
   }
 
+  const scopedRowRewrite = provenance.formPath !== undefined && isNativeTextRow(span.nativeRow) &&
+    isNativeTextSourceIdentity(span.nativeSource) && !!span.nativeSource.formPath && intent.nativeFontEdit === true;
   if (provenance.formPath !== undefined && (
-    intent.nativeFontEdit !== true || intent.rowRewrite !== undefined || intent.styleOverride !== undefined ||
+    intent.nativeFontEdit !== true || (intent.rowRewrite !== undefined && !scopedRowRewrite) || intent.styleOverride !== undefined ||
     !Array.isArray(provenance.formPath) || provenance.formPath.length === 0 || provenance.formPath.length > 8 ||
     provenance.formPath.some(link => !isRecord(link) || typeof link.streamIndex !== 'number' ||
       !Number.isSafeInteger(link.streamIndex) || link.streamIndex < 0 || typeof link.operandStart !== 'number' ||
@@ -668,7 +670,7 @@ export function validateReplaceExistingTextCommandPayload(
   );
 
   if (intent.rowRewrite !== undefined && (!isExistingTextFragmentRange(intent.rowRewrite, intent.expectedText) ||
-      intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || intent.regionReflow !== undefined || intent.nativeFontEdit !== undefined)) {
+      intent.sourceFragment !== undefined || intent.sourceFragments !== undefined || intent.regionReflow !== undefined || (intent.nativeFontEdit !== undefined && !scopedRowRewrite))) {
     errors.push('The row rewrite must identify its original first text show.');
   }
   const ranges = intent.sourceFragments;

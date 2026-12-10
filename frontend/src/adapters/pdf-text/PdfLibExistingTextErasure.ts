@@ -1,3 +1,5 @@
+import { applyNativeGlyphMutationToDocument } from './PdfLibNativeGlyphMutation';
+import { validateExistingTextDeleteIntentAgainstSpan } from '@/core/existing-text/model';
 import type {
   ExistingTextDeleteIntent,
   ExistingTextDeleteStrategy,
@@ -50,6 +52,20 @@ export async function eraseExistingTextSpanFromDocument(
   const strategy = input.strategy ?? input.intent.strategy ?? 'auto';
   const rotationDegrees = snapRotationDegrees(input.span.rotationDegrees ?? 0);
   const isRotated = Math.abs(rotationDegrees) > 0.5 && Math.abs(rotationDegrees - 360) > 0.5;
+
+  // Physical Form ownership is stronger than displayed geometry. Preserve
+  // source clipping and the original cursor even when the row spans shows.
+  if(input.span.nativeSource?.formPath && strategy !== 'visual-inpaint'){
+    const checked=validateExistingTextDeleteIntentAgainstSpan(input.intent,input.span);
+    if(!checked.ok || input.currentRevisionId!==input.span.revisionId)
+      throw new ExistingTextReplacementError('STALE_EXISTING_TEXT_INTENT','The selected Form text changed.');
+    applyNativeGlyphMutationToDocument(document,lib,{currentRevisionId:input.currentRevisionId,span:input.span,
+      range:{start:0,end:input.span.text.length},edit:{kind:'delete'},signal:input.signal});
+    return {success:true,strategyApplied:'native-excision',spanId:input.span.id,pageIndex:input.span.pageIndex,
+      originalText:input.span.text,bytesModified:true,visualClearanceProved:false,
+      details:{streamIndex:input.span.nativeSource.streamIndex,operatorIndex:input.span.nativeSource.operatorIndex,
+        whiteoutEmitted:false,rotationDegrees}};
+  }
 
   // 1. Try Native Stream Excision if applicable
   const canAttemptNative =

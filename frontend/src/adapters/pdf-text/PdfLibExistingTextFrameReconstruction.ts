@@ -12,7 +12,8 @@ import type {
 } from '@/core/existing-text/frameManipulationTypes';
 import { throwIfAborted } from '@/core/cancellation/operationCancellation';
 import { calculateFrameResizeReflow, sourceTextLayoutBasis } from '@/core/existing-text/frameGeometry';
-import { extractPdfFontFromPage } from './PdfLibFontExtractor';
+import { resolveScopedFormFrame, scopedFrameContains, writeScopedFormFrame } from './scopedFormFrameLayout';
+import { extractPdfFontFromPage, extractResourceFonts } from './PdfLibFontExtractor';
 import { resolveBestMatchingStandard14Font } from './PdfLibExistingTextFont';
 import { pdfLib } from '@/core/pdf/lazyPdfLib';
 import { applyNativeExistingTextMoveToDocument, replaceExistingTextRowsWithLayout } from './PdfLibExistingTextReplacement';
@@ -211,10 +212,17 @@ export async function applyResizeTextFrameToDocument(
           span.revisionId !== frame.revisionId || span.direction === 'ttb')) {
       throw new Error('The selected frame no longer matches its source text.');
     }
-    const content = readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal);
-    const source = resolveIndependentTextRow(content, sources[0]);
-    if ('reason' in source) throw new Error(source.reason);
-    const show = source.fragments[0].show;
+    const scoped = sources.some(span => span.nativeSource?.formPath)
+      ? resolveScopedFormFrame(document, lib, sources, input.pageIndex, input.signal) : undefined;
+    if (scoped && frame.text !== sources.map(span => span.text).join(' '))
+      throw new Error('The selected Form frame text changed.');
+    const show = scoped ? scoped.selected[0] : (() => {
+      const content = readExistingTextPageContentStreamsFromDocument(document, input.pageIndex, lib, input.signal);
+      const source = resolveIndependentTextRow(content, sources[0]);
+      if ('reason' in source) throw new Error(source.reason);
+      return source.fragments[0].show;
+    })();
+    if (!show.placement) throw new Error('The selected frame has no source text placement.');
     const basis = sourceTextLayoutBasis(show.renderMatrix);
     if (!basis || sources.some(span => {
       const other = sourceTextLayoutBasis(span.transform);
@@ -222,7 +230,8 @@ export async function applyResizeTextFrameToDocument(
     })) throw new Error('The selected rows do not share one editable text direction and scale.');
 
     const realFontSize = frame.styleOverride?.fontSizePt ?? basis.sourceFontSizePt;
-    const fontMetadata = extractPdfFontFromPage(page, show.provenance.fontResourceName, lib);
+    const fontMetadata = scoped ? extractResourceFonts(scoped.scope.resources, lib).get(show.provenance.fontResourceName)
+      : extractPdfFontFromPage(page, show.provenance.fontResourceName, lib);
     const face = resolveBestMatchingStandard14Font(fontMetadata, frame.fontName);
     const font = await embedExistingTextLayoutFont(document, lib, resolveStandardFontName(face,
       frame.styleOverride?.bold ?? face.includes('Bold'), frame.styleOverride?.italic ?? /Italic|Oblique/.test(face)),
@@ -245,12 +254,17 @@ export async function applyResizeTextFrameToDocument(
       x <= Math.min(crop.x + crop.width, media.x + media.width) && y <= Math.min(crop.y + crop.height, media.y + media.height);
     if (baselines.some(({ line, x, y }) => {
       const width = measure(line, realFontSize);
-      return !visible(x, y) || !visible(x + basis.baseline.x * width, y + basis.baseline.y * width);
-    })) throw new Error('The resized text would extend outside the visible PDF page. Its original was kept.');
+      const endX = x + basis.baseline.x * width, endY = y + basis.baseline.y * width;
+      return !visible(x, y) || !visible(endX, endY)
+        || Boolean(scoped && (!scopedFrameContains(scoped, x, y) || !scopedFrameContains(scoped, endX, endY)));
+    })) throw new Error('The resized text would extend outside the visible PDF page or source Form. Its original was kept.');
     const lines = baselines.map(({ line, x, y }) =>
       `${basis.matrix.map(n).join(' ')} ${n(x)} ${n(y)} Tm\n${font.encodeText(line)} Tj`);
-    replaceExistingTextRowsWithLayout(document, lib, { spans: sources, currentRevisionId: input.currentRevisionId, pageIndex: input.pageIndex,
-      fontRef: font.ref, signal: input.signal, draw: alias => ['q', paint, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(realFontSize)} Tf`, ...lines, 'ET', 'Q'].join('\n') });
+    const draw = (alias: import('pdf-lib').PDFName) =>
+      ['q', paint, 'BT', '0 Tc 0 Tw 100 Tz 0 Ts 0 Tr', `${alias} ${n(realFontSize)} Tf`, ...lines, 'ET', 'Q'].join('\n');
+    if (scoped) writeScopedFormFrame(document, lib, scoped, input.pageIndex, font.ref, draw, input.signal);
+    else replaceExistingTextRowsWithLayout(document, lib, { spans: sources, currentRevisionId: input.currentRevisionId,
+      pageIndex: input.pageIndex, fontRef: font.ref, signal: input.signal, draw });
     return { mutatedBytes: new Uint8Array(), newBounds: {
       x: Math.min(orig.x, ...baselines.map(line => line.x)),
       y: Math.min(orig.y, ...baselines.map(line => line.y)),
