@@ -1,3 +1,4 @@
+import { throwIfAborted } from '../../../cancellation/operationCancellation';
 import { writerFooterAppearance, WRITER_FOOTER_BOTTOM, WRITER_FOOTER_MIN_BOTTOM_MARGIN, WRITER_FOOTER_SEPARATOR } from '../../writerRunningFooter';
 import {
   AlignmentType,
@@ -35,6 +36,8 @@ export interface BuildWriterDocxDocumentInput {
   assets: WriterDocxAssetResolver;
   title?: string;
   pageSetup?: WriterPageSetupV2;
+  sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
+  signal?: AbortSignal;
 }
 
 export interface BuildWriterDocxDocumentResult {
@@ -48,9 +51,13 @@ export async function buildWriterDocxDocument(
   input: BuildWriterDocxDocumentInput,
 ): Promise<BuildWriterDocxDocumentResult> {
   const diagnostics: WriterDocxExportDiagnostic[] = [];
-  const children: DocxDocumentChild[] = [];
-
+  let children: DocxDocumentChild[] = [];
+  let setup=input.sourcePageSetups?.[0]??input.pageSetup;
+  const sections:{children:DocxDocumentChild[];setup:WriterPageSetupV2|undefined}[]=[];
+  const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
+  throwIfAborted(input.signal,'build Word sections');
   for (const block of input.blocks) {
+    throwIfAborted(input.signal,'build Word content');
     if (block.type === 'paragraph') {
       children.push(renderParagraphBlock(block));
       continue;
@@ -73,19 +80,21 @@ export async function buildWriterDocxDocument(
 
     if (block.type === 'image') {
       children.push(
-        ...(await renderImageBlock(block, input.assets, diagnostics, input.pageSetup)),
+        ...(await renderImageBlock(block, input.assets, diagnostics, setup)),
       );
       continue;
     }
 
     if (block.type === 'pageBreak') {
-      children.push(renderPageBreakBlock());
+      // Yield at physical page boundaries to allow UI cancellation.
+      if(input.signal){await new Promise<void>(resolve=>setTimeout(resolve,0));throwIfAborted(input.signal,'build Word pages');}
+      const next=input.sourcePageSetups?.[block.toPageIndex]??input.pageSetup;
+      if(input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&(next?.width!==setup?.width||next?.height!==setup?.height)){
+        flush();setup=next;
+      }else children.push(renderPageBreakBlock());
     }
   }
-
-  if (children.length === 0) {
-    children.push(new Paragraph(''));
-  }
+  flush();
 
   const headerAppearance = writerHeaderAppearance(input.pageSetup);
   const runningHeader = normalizeWriterRunningHeader(input.pageSetup?.runningHeader);
@@ -186,10 +195,9 @@ export async function buildWriterDocxDocument(
         },
       ],
     },
-    sections: [
-      {
+    sections: sections.map(({children,setup})=>({
         properties: {
-          page: createDocxPageProperties(input.pageSetup),
+          page: createDocxPageProperties(setup),
         },
         ...(runningHeader ? {
           headers: { default: new Header({ children: [new Paragraph({
@@ -219,12 +227,12 @@ export async function buildWriterDocxDocument(
           })] }) },
         } : {}),
         children,
-      },
-    ],
+      })),
   });
 
-  const blob = await Packer.toBlob(document);
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+  throwIfAborted(input.signal,'pack Word document');
+  const bytes = new Uint8Array(await Packer.toArrayBuffer(document));
+  throwIfAborted(input.signal,'publish Word document');
 
   return {
     bytes,

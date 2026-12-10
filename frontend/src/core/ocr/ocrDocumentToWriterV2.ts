@@ -1,3 +1,4 @@
+import { indexOcrSourcePages } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
 import { assertOcrOutput } from './ocrOutputPolicy';
@@ -40,6 +41,10 @@ export interface OcrDocumentToWriterConversionResult {
   tableCount: number;
   textCount: number;
   warnings?: string[];
+  /** Export-only verified linear equation text, keyed by created element. */
+  sourceEquations?: ReadonlyMap<string,string>;
+  /** Conflicting readings retained as source records, not positioned overlays. */
+  sourceAlternatives?: ReadonlyMap<number,import('./types').OcrPageResult[]>;
 }
 
 /**
@@ -77,9 +82,11 @@ export function convertOcrDocumentToWriterElements(
   const warnings:string[]=[];
   let lowConfidenceCount=0;
 
-  result.pages.forEach((rawPage, pIdx) => {
+  const sourceEquations=new Map<string,string>();
+  const {byIndex,duplicates,alternatives}=indexOcrSourcePages(result.pages);
+  if(duplicates.length)warnings.push('Duplicate physical OCR page records detected: '+[...new Set(duplicates)].map(i=>i+1).join(', ')+'. Equivalent records coalesced; conflicting records require source review.');
+  for(const [pageIndex,rawPage] of byIndex){
     const page = sortPageBlocksInReadingOrder(rawPage);
-    const pageIndex = page.pageIndex ?? pIdx;
     const blocks = page.blocks ?? [];
 
     blocks.forEach((block, bIdx) => {
@@ -109,7 +116,7 @@ export function convertOcrDocumentToWriterElements(
 
         elements.push({
           id: baseId,
-          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
+          docxOrder:bIdx,
           documentFingerprint: fingerprint,
           ...(page.pageId ? {pageId:page.pageId}:{}),
           pageIndex,
@@ -148,10 +155,13 @@ export function convertOcrDocumentToWriterElements(
           : (block.text ?? '');
 
         if (!plainText.trim()) return;
-
+        if(block.type==='equation'){
+          if(block.latexVerified===true && isLinearSourceEquation(plainText))sourceEquations.set(baseId,plainText);
+          else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
+        }
         elements.push({
           id: baseId,
-          ...(page.structureReadingOrder?{docxOrder:bIdx}:{}),
+          docxOrder:bIdx,
           documentFingerprint: fingerprint,
           ...(page.pageId?{pageId:page.pageId}:{}),
           pageIndex,
@@ -163,7 +173,7 @@ export function convertOcrDocumentToWriterElements(
             height: Math.max(10, rect.height ?? 20),
           },
           plainText,
-          ...(block.type==='heading'?{editorStateJson:headingEditorState(plainText,block.headingLevel??2)}:{}),
+          ...(block.type==='heading'?{editorStateJson:headingEditorState(plainText,block.headingLevel??2,block.nativeFontSizePt)}:{}),
           review: {
             status: 'open',
             priority: 'medium',
@@ -185,13 +195,15 @@ export function convertOcrDocumentToWriterElements(
         textCount++;
       }
     });
-  });
+  }
 
   if(lowConfidenceCount)warnings.push(lowConfidenceCount+' low-confidence block(s) retained as editable text.');
   return {
     elements,
     ...(warnings.length?{warnings:[...new Set(warnings)]}:{}),
-    pageCount: result.pages.length,
+    sourceEquations,
+    sourceAlternatives: alternatives,
+    pageCount: byIndex.size,
     convertedBlockCount: elements.length,
     tableCount,
     textCount,
@@ -200,10 +212,18 @@ export function convertOcrDocumentToWriterElements(
 
 
 /** Ordinary Lexical heading node, shared with Writer's existing renderer. */
-function headingEditorState(text:string,level:number){
+function headingEditorState(text:string,level:number,measuredSize?:number){
+ // Explicit source measurement takes precedence over authored heading presets.
+ const style=typeof measuredSize==='number'&&Number.isFinite(measuredSize)&&measuredSize>=1&&measuredSize<=144?'font-size:'+measuredSize+'pt':'';
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[
   {type:'heading',version:1,tag:'h'+level,format:'',indent:0,direction:null,children:[
-   {type:'text',version:1,text,format:0,detail:0,mode:'normal',style:''}
+   {type:'text',version:1,text,format:0,detail:0,mode:'normal',style}
   ]}
  ]}});
+}
+
+/** A verified Unicode linear expression can enter Word as an editable math run.
+ * Do not claim a structural LaTeX conversion for unknown syntax. */
+function isLinearSourceEquation(text:string):boolean{
+ return /[=+−×÷≤≥≈∑∫√]/u.test(text)&&/^[\p{L}\p{N}\p{M}\p{Sm} .,:;()%/-]+$/u.test(text)&&!/[\\^_{}\n]/u.test(text);
 }

@@ -1,4 +1,5 @@
 import type { OcrDocumentResult, OcrTableBlock } from './types';
+import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 
 /** Review the first table in the captured OCR scope, not the last viewport
  * page or whichever worker happened to return first. The parent page owns
@@ -6,8 +7,8 @@ import type { OcrDocumentResult, OcrTableBlock } from './types';
 export function selectOcrReviewTable(result: OcrDocumentResult, selectedPages: readonly number[]): OcrTableBlock | null {
   const scope = result.coverage?.requestedPageIndexes ?? selectedPages;
   const order = new Map(scope.map((index, ordinal) => [index, ordinal]));
-  const pages = result.pages.map(page => ({
-    page, index: page.pageIndex ?? page.pageNumber - 1,
+  const pages = result.pages.map((page, ordinal) => ({
+    page, index: resolveOcrSourcePageIndex(page, ordinal),
   })).sort((a, b) =>
     (order.get(a.index) ?? Infinity) - (order.get(b.index) ?? Infinity) || a.index - b.index);
   for (const { page, index } of pages) {
