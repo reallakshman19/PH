@@ -32,7 +32,8 @@ export function resolveScopedFormFrame(document: Doc, lib: Lib, spans: readonly 
   }, signal);
   if (matches.length !== 1) throw Error('The selected Form occurrence changed.');
   const scope = matches[0];
-  const runs = listScopedNativeTextSourceItems(scope.content, scope.program, spans[0], { formPath: path });
+  const context = { revisionId: spans[0].revisionId, pageId: spans[0].pageId, pageIndex };
+  const runs = listScopedNativeTextSourceItems(scope.content, scope.program, context, { formPath: path });
   const candidates = new Map<string, Candidate>();
   for (const candidate of scope.program.shows) {
     const record = physicalNativeTextSource(scope.content, scope.program, candidate);
