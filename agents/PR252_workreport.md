@@ -7,16 +7,16 @@
 | PR number | 252 |
 | Branch | fix/native-edit-source-reflow-b01 |
 | Base commit | 368ce323abaaa70d458cebfafde6a9814582a348 |
-| Current HEAD | dd5230f5183b6f5d5cb85dc49c51e9d272055549 (R02-A baseline; see branch HEAD for subsequent commits) |
+| Current HEAD | cfd7b66 plus Stage 6C; see exact branch HEAD |
 | PR status | Draft open |
-| Current stage | 5 — R02-A retained font resource lifecycle |
+| Current stage | 6C — R02-B1 publication context |
 | Last completed stage | Source-owned reflow and native font control correction |
-| Engineering status | R02-A native font exception reproduced independently; resource lifecycle corrected; dependency replay 100/100 |
-| Validation status | 100/100 isolated replay; actual native browser 60/100 edits inspected; PDF.js normalization mismatch, exact readback rerun pending |
+| Engineering status | Native subset crash corrected, 60 actual browser edits confirmed; shared form/outline context implemented |
+| Validation status | 100/100 isolated replay; 60/100 browser artifacts independently confirmed; successor CI pending |
 | Current blocker | Local checkout/network and browser navigation unavailable; actual CI artifacts and pinned compiled dependencies used |
-| Exact next action | Rerun exact Unicode readback and investigate publication paths; no merge |
+| Exact next action | Read exact-head logs; finish remaining 40 browser edits and mixed publication tests; investigate inherited highlights |
 ### Handover in 60 seconds
-R02-A production change is on the existing draft PR252, not merged. Actual four predecessor browser snapshots report undefined advanceWidth. Independent replay of exact compiled dependencies from artifact 16356878243 reproduces all four failures at the fifth glyph ø after composite é, stack computeWidths. The published-subset lifecycle change succeeds on 100/100 real PDF checkpoints; independent MuPDF reads all 100 glyphs at exact baselines, all four control-page stream hashes and renders match. Existing source-preserving command, transaction and donor paths remain. Browser integration and highlight cases still unverified/unresolved respectively; do not claim end-to-end closure. Next: exact-head CI, particularly four 25-edit local font journeys and full regression. Then R02-B publication boundary investigation.
+Draft PR252 remains unmerged. R02-A independently reproduced the font subset lifecycle crash and corrected it; actual WP05 output at 4ef22fe reaches edit 15 for all four styles (60/100 actual edits), with correct U+00B5 despite PDF.js compatibility normalization. All 4 actual output PDFs independently verify exact edited and untouched rows, native aliases and unchanged control streams/renders. Test readback corrected without weakening equality. R02-B1 now shares form and outline object operations and final page count between editable and flat profiles; preserves standalone APIs and independent recovery. New tests and exact-head CI pending. No claim that all seven routes or original owner PDF have passed. Next read new logs and benchmark form/outline output, remaining native edits and inherited highlights.
 ## 1. Mission and Engineering Intent
 Maintain physical source identity, exact content-stream ownership, untouched graphics and resource semantics through editing and save. Reuse existing native row resolver and reflow clearance, no separate engine. For source-owned ASCII upright rows, derive eligibility from actual text and positive axis-aligned matrix instead of requiring missing PDF.js metadata. Explicit RTL/vertical, reflected/skewed or unresolved source remain on existing correction path with warnings. 
 ## 2. Mission Status
@@ -37,7 +37,9 @@ Maintain physical source identity, exact content-stream ownership, untouched gra
 | ISS-004 | Defect | High | IMPLEMENTED | Writer font control disabled while rich editor open | Yes |
 | ISS-005 | Defect | Critical | IMPLEMENTED | Published font subset reused across retained checkpoints; independent reproduction, integrated CI pending | Yes |
 | DEC-002 | Decision | High | ACCEPTED | Seal published subset resources; reuse existing verified donors | Yes |
-| RISK-001 | Risk | Medium | INVESTIGATING | Newly required glyphs can increase embedded subset count; benchmark real exports | Yes |
+| RISK-001 | Risk | Medium | INVESTIGATING | Newly required glyphs increase embedded subset count: actual outputs 15 aliases after 15 distinct glyphs; benchmark repeated glyph reuse | Yes |
+| DEC-003 | Decision | High | IMPLEMENTED | Shared form and outline context; preserve standalone APIs | Yes |
+| RISK-002 | Risk | High | INVESTIGATING | Mixed publication semantics require exact-head validation | Yes |
 | DEC-001 | Decision | High | ACCEPTED | Do not invent direction in general source catalog; derive narrow reflow compatibility from source and verify owner | Yes |
 ## 4. Stage 1 — actual baseline
 Main 368ce323abaaa70d458cebfafde6a9814582a348; CI https://github.com/reallakshman19/PH/actions/runs/48442991144, jobs 148799281297/148799281437. Actual artifact 16353042696 (9,965,254 bytes) reviewed, all three reflow alerts reproduced in report snapshots. No source runtime replay or new app build yet. A01/A02 separate PR251. No merge authorized for B01.
@@ -74,3 +76,6 @@ Routes reconciled: Save, Save As, editable download use performEditablePdfSave/c
 
 ## Stage 6B — R02-B1 shared form/outline publication context
 Extracted existing form and outline operations to accept caller-owned PDFDocument, retaining both standalone byte APIs. Both strict publication profiles now use one final parsed context for forms/bookmarks, and its actual post-save page count. Mixed form+outline finalization eliminates one PDF load/save and one count-only parse (2 loads + count to 1 load, 2 saves to 1); no performance percentage claimed. No-op preserves exact source bytes. Separate recovery stages remain. No production font changes in this batch. Tests use real two-page PDF, check form values/widgets, flattened tag visibility, actual outline destination, unchanged decoded control page, three repeated no-op bookmark cycles per profile. Existing serializer page-count assertion updated to prove count is sourced from final bytes without another parse. Full CI pending. Scope remains partial: Writer and PDF/A entrypoints reuse existing composer when applicable, no seven-route mixed benchmark yet. 
+
+## Stage 6C — Real artifact falsifiers and empty-page semantics
+Shared reproducible benchmark: https://drive.google.com/file/d/1jCOXJfVsBPR00n3wyE5QqlMX3GrAlGxr/view. C1 60/60 actual browser edited rows match exact Unicode and baseline; C2 4/4 U+00B5 ToUnicode mappings; C3 4/4 native resources (15 aliases each), no PDFHubLayout fallback and 40/40 untouched rows unchanged; G1 4/4 untouched decoded stream hashes equal; G2 4/4 control-page raster hashes and page counts equal. Actual output 26,226–27,107 bytes vs 4,235–4,381 byte source. Not a final size benchmark. Review found an empty page tree with forms and bookmarks could resolve bookmarks before pdf-lib's normal default-page insertion; restore the original behavior explicitly only when forms cause a save and outlines need targets. Real-PDF regression added against sequential legacy writer. No new gate. CI on final head pending. Browser Chromium local attempt timed out, not used as evidence.

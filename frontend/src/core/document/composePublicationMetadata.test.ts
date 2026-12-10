@@ -71,6 +71,18 @@ describe('shared publication form and outline context',()=>{
       cycle=result!.bytes;
     }
   });
+  it('preserves the form serializer default-page insertion before outline resolution',async()=>{
+    const doc=await lib.PDFDocument.create();
+    doc.getForm().createTextField('tag');
+    const bytes=await doc.save({addDefaultPage:false,useObjectStreams:false});
+    const bookmarks=[{id:'new-page',title:'First sheet',pageNumber:1,createdAt:1}];
+    const values={tag:'TAG'};
+    const old=await writeCustomBookmarksToPdfOutlines(await applyAcroFormUpdatesToPdf(bytes,values),bookmarks);
+    const result=await composePublicationMetadata(bytes,{formFieldValues:values,flattenFormFields:false,customBookmarks:bookmarks});
+    const actual=await lib.PDFDocument.load(result!.bytes), expected=await lib.PDFDocument.load(old);
+    expect(result?.pageCount).toBe(expected.getPageCount());
+    expect(outlineTargets(actual)).toEqual({title:'First sheet',page:actual.getPage(0).ref.toString(),count:1});
+  });
   it('returns no work for a metadata-free publication',async()=>{
     expect(await composePublicationMetadata(await fixture(),{flattenFormFields:false})).toBeUndefined();
   });

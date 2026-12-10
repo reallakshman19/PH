@@ -24,6 +24,9 @@ export async function composePublicationMetadata(
   const formChanged = updateForms && applyAcroFormUpdatesToDocument(
     doc, lib, input.formFieldValues ?? {}, { flatten: input.flattenFormFields },
   );
+  // The standalone form serializer adds a default page on an empty page
+  // tree. Preserve that existing behavior before resolving bookmark targets.
+  if (formChanged && updateOutlines && doc.getPageCount() === 0) doc.addPage();
   const outlineChanged = updateOutlines && appendCustomBookmarksToDocument(doc, lib, input.customBookmarks!);
   const next = formChanged || outlineChanged
     ? await doc.save({ useObjectStreams: false, ...(formChanged ? { updateFieldAppearances: false } : {}) })
