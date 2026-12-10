@@ -190,3 +190,63 @@ for (const width of [1080,1440]) {
     });
   }
 }
+
+
+test('same-revision zoom retains a painted raster until its replacement is ready', async ({page})=>{
+  const doc=await PDFDocument.create();
+  const sheet=doc.addPage([612,792]);
+  // Real PDF paint covers the normalized centre at every zoom.
+  const fill=doc.context.register(doc.context.flateStream('q 1 1 0 rg 200 280 220 230 re f Q\n'));
+  sheet.node.set(PDFName.of('Contents'),fill);
+  await stubNativeFilePickers(page);
+  await page.goto('./');
+  const chooser=page.waitForEvent('filechooser');
+  await page.getByRole('button',{name:'Browse Files',exact:true}).click();
+  await (await chooser).setFiles({name:'zoom-raster.pdf',mimeType:'application/pdf',buffer:Buffer.from(await doc.save())});
+  const surface=page.locator('[data-page="1"]');
+  const canvas=surface.locator('canvas[data-raster-current]');
+  const sample=()=>canvas.evaluate(el=>{
+    const c=el as HTMLCanvasElement;
+    if(!c.width||!c.height)return [];
+    return Array.from(c.getContext('2d')!.getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data);
+  });
+  await expect(canvas).toHaveAttribute('data-raster-current','true');
+  expect(await sample()).toEqual([255,255,0,255]);
+  for(const name of ['Zoom in','Zoom out','Zoom in','Zoom out']){
+    const button=page.getByRole('button',{name,exact:true});
+    const before=await canvas.evaluate(el=>(el as HTMLCanvasElement).width);
+    const trace=await canvas.evaluateHandle(el=>{
+      const c=el as HTMLCanvasElement;
+      const state={c,running:true,raf:0,frames:0,blank:0,detached:false};
+      const tick=()=>{
+        if(!state.running)return;
+        state.frames++;
+        if(!c.isConnected)state.detached=true;
+        else if(!c.width||!c.height)state.blank++;
+        else {
+          const rgba=c.getContext('2d')!.getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data;
+          if(rgba[0]!==255||rgba[1]!==255||rgba[2]!==0||rgba[3]!==255)state.blank++;
+        }
+        state.raf=requestAnimationFrame(tick);
+      };
+      state.raf=requestAnimationFrame(tick);
+      return state;
+    });
+    try {
+      await button.click();
+      await expect.poll(()=>canvas.evaluate(el=>(el as HTMLCanvasElement).width)).not.toBe(before);
+      await expect(canvas).toHaveAttribute('data-raster-current','true');
+      expect(await sample()).toEqual([255,255,0,255]);
+      const result=await trace.evaluate(s=>{
+        s.running=false;cancelAnimationFrame(s.raf);
+        return {frames:s.frames,blank:s.blank,detached:s.detached||!s.c.isConnected};
+      });
+      expect(result.frames).toBeGreaterThan(0);
+      expect(result.blank).toBe(0);
+      expect(result.detached).toBe(false);
+    }finally{
+      await trace.evaluate(s=>{s.running=false;cancelAnimationFrame(s.raf);}).catch(()=>undefined);
+      await trace.dispose();
+    }
+  }
+});
