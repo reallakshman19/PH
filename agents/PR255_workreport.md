@@ -9,10 +9,10 @@
 | Branch | fix/docx-ir-a1-b1-table-transfer |
 | Base commit | 204a7365e6f3cbbdbf03d241ae91a2b2519573bc |
 | Current HEAD | Production-code commit 1e33aa7990ec7124d48e4bd6ddca16514da3e8f4; this report rename is its direct descendant. Read PR head for exact test identity. |
-| Current stage | Stage 2 — first implementation checkpoint |
+| Current stage | Stage 3 — reconcile exact-head test results |
 | Last completed stage | Stage 1 — source findings and intended implementation recorded before code |
-| Engineering status | IMPLEMENTED (bounded review/correction repair); production execution not yet verified |
-| Exact next action | Inspect exact-head CI logs for all five new tests, then replay private page 7 through real browser and inspect DOCX/CSV |
+| Engineering status | IMPLEMENTED — exact original-head CI: 4/5 focused cases, C1 assertion mismatch; test repair submitted, verification pending |
+| Exact next action | Verify repaired test on new exact head; then replay private page 7 via permitted production runtime |
 
 ### Handover in 60 seconds
 Review round trip previously dropped cell runs and row height. Direct table-cell correction updated text but left stale runs; canonical importer then discarded formatting. OcrPanel already passes correctedResult to export, so no duplicate correction pipeline is needed. Production repair reuses editRuns/runsFor. Five new real-module regression cases are committed. Authentic page 7 app replay, full source mapping, source style/geometry and cancellation benchmarks remain outstanding. Highest risk: correct-looking table with wrong ownership or script. Next: exact-head CI, then original-byte replay in permitted environment.
@@ -26,8 +26,8 @@ Deliver editable table data without altering engineering values or silently losi
 | Trace correction route | P1 | DONE | 1 | OcrPanel correctedResult at lines 508–511 |
 | Review transfer | P1 | IMPLEMENTED | 2 | ocrTableReviewModel retains runs and heights; edit/revert maintains run content |
 | Correction run fidelity | P1 | IMPLEMENTED | 2 | ocrCorrections uses existing editRuns on table-cell correction |
-| Focused tests | P1 | IMPLEMENTED | 2 | docxIrTableTransfer.test.ts, five cases, execution pending |
-| Authentic page 7 application replay | P1 | INVESTIGATING | 2 | private fixture locally received, GitHub DNS unavailable for local clone |
+| Focused tests | P1 | IMPLEMENTED | 2 | docxIrTableTransfer.test.ts, five cases; original head 4/5, C1 expectation repaired |
+| Authentic page 7 application replay | P1 | INVESTIGATING | 2 | compiled importer/CSV 82/82 source-derived cells; integrated recognition/DOCX pending |
 | Product falsifiers | P1 | NOT_STARTED | 2 | no actual product replay or cancellation workload |
 | Full source ownership trace | P1 | IN_PROGRESS | 2 | original cell IDs retained by importer; source run provenance across Writer remains open |
 
@@ -63,3 +63,6 @@ RISK-002: C1–C3/G1–G2 names in focused tests correspond to bounded checks, n
 ## 5. Next two tasks
 1. B1 verification: 5 focused tests, exact-head CI; authentic page 7 2 tables/82 positions across source, Writer and DOCX/CSV, 3 checkpoints and 5 product falsifiers. Prefer verifying actual transfer over another detector.
 2. A2+C1: 12 docs/30 pages, 6 mixed-page cases, 24 typography/transform variants. Expand only after measuring first slice; preserve existing architecture.
+
+## 6. Stage 3 — CI reconciliation (10 Dec 2026)
+Original exact head 20852884fd46428b0635636ffec2667311b197cd; Frontend CI run 48475737402, job 148910864893: 6299 passed, 1 failed, 5 skipped (6305 total); all four browser shards passed. Five other PR workflows passed. New targeted tests C2/C3/G1/G2 passed; C1 failed only because Writer resolved inherited font/color/size fields omitted from expected sparse runs. Observed mm and superscript 3 correct. ISS-003 (test oracle, medium): compare complete resolved original formatting with explicit source text/script assertions; edit must preserve all formatting except changed text, revert must restore full original. Not weakening semantic assertions. Production source unchanged by this repair; new-head tests pending. C3 produced actual editable Word table XML from generated test inputs, not Owner PDF. Authentic page 7 compiled import and CSV checkpoint 82/82 and five independent negative controls rejected; no native browser/Word validation yet. Chromium local policy prevents local navigation; do not override it. Private output kept in Owner-only Drive. Next: exact new-head CI and integrated PDF->DOCX benchmark. No merge.

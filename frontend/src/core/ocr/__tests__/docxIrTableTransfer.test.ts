@@ -28,10 +28,16 @@ const review=(source=table())=>createOcrTableReviewModel(source,{useFirstRowAsHe
 describe('engineering table transfer — DOCX-IR A1+B1',()=>{
  it('C1 retains text and superscript when editing the base unit and reverting',()=>{
   const raw=review();
+  // Writer materializes its inherited cell style in the canonical runs.
+  // Verify the complete resolved formatting, not just the input's sparse overrides.
+  const original=ocrTableReviewModelToWriterTableData(raw).rows[1].cells[0].runs!;
+  expect(original).toHaveLength(2);
+  expect(original[0]).toMatchObject({text:'cm'});
+  expect(original[1]).toMatchObject({text:'3',script:'super'});
   const edited=updateOcrTableReviewCellText(raw,{rowIndex:1,columnIndex:0,text:'mm3'});
-  expect(ocrTableReviewModelToWriterTableData(edited).rows[1].cells[0].runs).toEqual([{text:'mm'},{text:'3',script:'super'}]);
+  expect(ocrTableReviewModelToWriterTableData(edited).rows[1].cells[0].runs).toEqual([{...original[0],text:'mm'},original[1]]);
   const restored=updateOcrTableReviewCellText(edited,{rowIndex:1,columnIndex:0,text:'cm3'});
-  expect(ocrTableReviewModelToWriterTableData(restored).rows[1].cells[0].runs).toEqual([{text:'cm'},{text:'3',script:'super'}]);
+  expect(ocrTableReviewModelToWriterTableData(restored).rows[1].cells[0].runs).toEqual(original);
  });
  it('C2 retains merged owner, signed value, empty row and source row height in review and CSV',()=>{
   const data=ocrTableReviewModelToWriterTableData(review());
