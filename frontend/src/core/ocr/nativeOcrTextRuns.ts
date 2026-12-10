@@ -36,9 +36,11 @@ export function editNativeTextRuns(original:string,runs:readonly NativeOcrTextRu
 }
 export function sourceTextEditorState(block:OcrBaseBlock,plainText:string,heading:boolean):string|undefined{
  const valid=block.nativeTextRuns?.length&&block.nativeTextRuns.map(r=>r.text).join('')===plainText;
- if(!heading&&!valid)return undefined;
+ const strong=plainText.match(/\p{L}/u)?.[0];
+ const rtl=!!strong&&/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(strong);
+ if(!heading&&!valid&&!rtl)return undefined;
  const runs=compactNativeTextRuns(valid?block.nativeTextRuns!:[{text:plainText,fontSizePt:block.nativeFontSizePt}]);
  const node={type:heading?'heading':'paragraph',version:1,...(heading?{tag:'h'+(block.headingLevel??2)}:{}),
-  format:'',indent:0,direction:null,children:runs.map(r=>({type:'text',version:1,text:r.text,format:0,detail:0,mode:'normal',style:r.fontSizePt===undefined?'':'font-size:'+r.fontSizePt+'pt'}))};
+  format:'',indent:0,direction:rtl?'rtl':null,children:runs.map(r=>({type:'text',version:1,text:r.text,format:0,detail:0,mode:'normal',style:r.fontSizePt===undefined?'':'font-size:'+r.fontSizePt+'pt'}))};
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[node]}});
 }

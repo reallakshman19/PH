@@ -1,7 +1,8 @@
 import type { PDFPageProxy,PDFDocumentProxy } from 'pdfjs-dist';
 import type { OcrPageResult,OcrTableBlock,OcrWord,PdfRect } from '../ocr/types';
 import { readNativePageTextContent } from './nativePageTextContent';
-import { readNativeDocumentTables } from './nativeDocumentTables';
+import { readCachedNativePageStructure,retainNativePageStructure } from './nativePageStructureCache';
+import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumentTables';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
 import { buildNativeProseLayout } from './nativeProseLayout';
@@ -16,6 +17,10 @@ import { sortPageBlocksInReadingOrder } from '../ocr/layout/readingOrderSorter';
 export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PDFDocumentProxy,'getData'>,signal:AbortSignal,verifiedImageRegions?:readonly PdfRect[]):Promise<OcrPageResult|undefined>{
  const viewport=page.getViewport({scale:1}),transform=extractScaleOneViewportTransform(viewport);
  if(!transform||page.view?.length!==4)return;
+ signal.throwIfAborted();
+ const tableKey=nativeTableEvidenceKey(transform,verifiedImageRegions?.map(region=>projectRectWithAffineTransform(region,transform)));
+ const structureKey='native-page-structure:'+tableKey;
+ if(!page.destroyed){const cached=readCachedNativePageStructure(page,structureKey);if(cached)return cached;}
  const inverse=invertAffineMatrix([...transform]);if(!inverse)return;
  const [x0,y0,x1,y1]=page.view,pageIndex=page.pageNumber-1;
  const rect={x:Math.min(x0,x1),y:Math.min(y0,y1),width:Math.abs(x1-x0),height:Math.abs(y1-y0)};
@@ -51,5 +56,8 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
   geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};
- return complete?{...result,structureReadingOrder:true}:sortPageBlocksInReadingOrder(result);
+ const structured=complete?{...result,structureReadingOrder:true}:sortPageBlocksInReadingOrder(result);
+ signal.throwIfAborted();
+ if(!page.destroyed&&complete)retainNativePageStructure(page,structureKey,tableKey,structured);
+ return structured;
 }

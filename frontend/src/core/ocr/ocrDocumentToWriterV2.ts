@@ -1,4 +1,5 @@
 import { throwIfAborted } from '../cancellation/operationCancellation';
+import { findContinuedTableHeaders } from './ocrContinuedTableHeaders';
 import { sourceTextEditorState } from './nativeOcrTextRuns';
 import { indexOcrSourcePages } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
@@ -45,6 +46,7 @@ export interface OcrDocumentToWriterConversionResult {
   warnings?: string[];
   /** Export-only verified linear equation text, keyed by created element. */
   sourceEquations?: ReadonlyMap<string,string>;
+  sourceRepeatHeaders?: ReadonlySet<string>;
   /** Conflicting readings retained as source records, not positioned overlays. */
   sourceAlternatives?: ReadonlyMap<number,import('./types').OcrPageResult[]>;
 }
@@ -100,6 +102,8 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
   let lowConfidenceCount=0;
 
   const sourceEquations=new Map<string,string>();
+  const sourceRepeatHeaders=new Set<string>();
+  const continuedHeaders=includeTables?findContinuedTableHeaders(result):new Map<number,Set<string>>();
   const {byIndex,duplicates,alternatives}=indexOcrSourcePages(result.pages);
   if(duplicates.length)warnings.push('Duplicate physical OCR page records detected: '+[...new Set(duplicates)].map(i=>i+1).join(', ')+'. Equivalent records coalesced; conflicting records require source review.');
   let firstPage=true;
@@ -166,6 +170,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           locked: false,
           hidden: false,
         });
+        if(continuedHeaders.get(pageIndex)?.has(block.id))sourceRepeatHeaders.add(baseId);
         tableCount++;
       } else {
         if (!includeText) return;
@@ -223,6 +228,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     elements,
     ...(warnings.length?{warnings:[...new Set(warnings)]}:{}),
     sourceEquations,
+    sourceRepeatHeaders,
     sourceAlternatives: alternatives,
     pageCount: byIndex.size,
     convertedBlockCount: elements.length,

@@ -16,6 +16,7 @@ export function pdfBlocksToPortableBlocks(
         ...source,
         type: 'paragraph',
         alignment: block.alignment,
+        ...(block.direction?{direction:block.direction}:{}),
         ...(block.typography ? { typography: block.typography } : {}),
         indent: block.indent,
         children: pdfInlineTextToPortableInlineText(block.children),
@@ -28,6 +29,7 @@ export function pdfBlocksToPortableBlocks(
         type: 'heading',
         tag: block.tag,
         alignment: block.alignment,
+        ...(block.direction?{direction:block.direction}:{}),
         ...(block.typography ? { typography: block.typography } : {}),
         children: pdfInlineTextToPortableInlineText(block.children),
       };

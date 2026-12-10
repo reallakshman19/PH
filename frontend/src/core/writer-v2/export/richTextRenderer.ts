@@ -27,6 +27,7 @@ export type PdfBlock =
   | {
       type: 'paragraph';
       typography?: WriterParagraphTypography;
+      direction?: 'rtl'|'ltr';
       alignment?: 'left' | 'center' | 'right' | 'justify';
       indent?: number;
       children: PdfInlineText[];
@@ -35,6 +36,7 @@ export type PdfBlock =
       type: 'heading';
       typography?: WriterParagraphTypography;
       tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+      direction?: 'rtl'|'ltr';
       alignment?: 'left' | 'center' | 'right' | 'justify';
       children: PdfInlineText[];
     }
@@ -69,6 +71,7 @@ interface LexicalJsonNode {
   type: string;
   text?: string;
   format?: number | string;
+  direction?: 'rtl'|'ltr'|null;
   style?: string;
   $?: unknown;
   tag?: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
@@ -187,12 +190,12 @@ function parseLexicalNode(node: LexicalJsonNode): PdfBlock[] {
   if (type === 'paragraph') {
     const alignment = typeof node.format === 'string' ? node.format as 'left' | 'center' | 'right' | 'justify' : undefined;
     blocks.push(...splitInlineParts(parseInlineParts(node.children ?? []), children => ({
-      type: 'paragraph', alignment, ...(layout ? { typography: readWriterParagraphTypography(layout) } : {}), indent: node.indent || node.value || undefined, children,
+      type: 'paragraph', alignment, ...(node.direction?{direction:node.direction}:{}), ...(layout ? { typography: readWriterParagraphTypography(layout) } : {}), indent: node.indent || node.value || undefined, children,
     })));
   } else if (type === 'heading') {
     const alignment = typeof node.format === 'string' ? node.format as 'left' | 'center' | 'right' | 'justify' : undefined;
     blocks.push(...splitInlineParts(parseInlineParts(node.children ?? []), children => ({
-      type: 'heading', tag: node.tag && /^h[1-6]$/.test(node.tag) ? node.tag : 'h1', alignment, ...(layout ? { typography: readWriterParagraphTypography(layout) } : {}), children,
+      type: 'heading', tag: node.tag && /^h[1-6]$/.test(node.tag) ? node.tag : 'h1', alignment, ...(node.direction?{direction:node.direction}:{}), ...(layout ? { typography: readWriterParagraphTypography(layout) } : {}), children,
     })));
   } else if (type === 'list') {
     const isCheck = node.listStyleType === 'check' || node.listType === 'check';

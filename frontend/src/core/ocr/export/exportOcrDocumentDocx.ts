@@ -60,6 +60,6 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  }
  const sourcePageSetups=options.preserveSourcePageGeometry?entries.map(entry=>sourceDocxPageSetup(entry.page)):undefined;
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
- const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourcePageSetups,sourceEquations:conversion.sourceEquations,signal:options.signal});
+ const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourcePageSetups,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,signal:options.signal});
  return {...output,sourcePageCount:entries.length,warnings};
 }

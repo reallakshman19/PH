@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy,PDFPageProxy } from 'pdfjs-dist';
-import type { PdfRect,OcrTableBlock } from '../ocr/types';
+import type { PdfRect,OcrTableBlock,OcrAffineTransform } from '../ocr/types';
 import { getCachedNativeEvidence,rememberNativeEvidence } from './nativeEvidenceCache';
 import { nativeEvidenceExecution } from './nativeEvidenceExecution';
 import { readNativePageTextContent } from './nativePageTextContent';
@@ -12,6 +12,8 @@ import { runNativeEvidenceWorker } from './nativeEvidenceWorker';
 import { raceWithAbort } from '../cancellation/operationCancellation';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 
+export function nativeTableEvidenceKey(transform:OcrAffineTransform,imageBounds?:readonly PdfRect[]){return 'native-tables:'+JSON.stringify([transform,imageBounds??null]);}
+
 /** Shared document table query. Same immutable page, measured raw runs,
  * source-scene worker and Table Pro topology across consumers. Non-native
  * sources keep their established OCR/text fallback. No raster allocation. */
@@ -20,7 +22,7 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
  if(!transform)return [];
  // Mixed-page evidence is a separate policy, never a digital-only cache hit.
  const imageBounds=verifiedImageRegions?.map(region=>projectRectWithAffineTransform(region,transform));
- const key='native-tables:'+JSON.stringify([transform,imageBounds??null]);
+ const key=nativeTableEvidenceKey(transform,imageBounds);
  const bounds=projectRectWithAffineTransform(selection,transform);
  let tables=getCachedNativeEvidence<OcrTableBlock[]>(page,key);
  if(!tables){

@@ -37,6 +37,7 @@ export interface PortableParagraphBlock extends PortableBlockSource {
   type: 'paragraph';
   /** Verified linear source equation; ordinary paragraphs do not set this. */
   equationText?: string;
+  direction?: 'rtl'|'ltr';
   typography?: WriterParagraphTypography;
   alignment?: PortableTextAlignment;
   indent?: number;
@@ -47,6 +48,7 @@ export interface PortableHeadingBlock extends PortableBlockSource {
   type: 'heading';
   typography?: WriterParagraphTypography;
   tag: PortableHeadingTag;
+  direction?: 'rtl'|'ltr';
   alignment?: PortableTextAlignment;
   children: PortableInlineText[];
 }

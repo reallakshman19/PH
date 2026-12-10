@@ -23,6 +23,7 @@ export interface WriterDocxExporterInput {
   sourcePageCount?:number;
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
   sourceEquations?: ReadonlyMap<string,string>;
+  sourceRepeatHeaders?:ReadonlySet<string>;
   signal?: AbortSignal;
 }
 
@@ -43,8 +44,14 @@ export async function exportWriterDocx(
   const blockResult = await writerElementsToPortableBlocksAsync(input.elements,
     input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined,input.sourcePageCount,input.signal);
 
+  const blocks=blockResult.blocks.map(block=>{
+    if(block.type==='table'&&block.elementId&&input.sourceRepeatHeaders?.has(block.elementId)&&block.rows.length){
+      return {...block,rows:block.rows.map((row,i)=>i===0?{...row,repeatHeader:true,cantSplit:true,keepWithNext:true}:row)};
+    }
+    return block;
+  });
   const documentResult = await buildWriterDocxDocument({
-    blocks: blockResult.blocks.map(block=>{
+    blocks: blocks.map(block=>{
       const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;
       return block.type==='paragraph'&&equationText&&block.children.map(run=>run.text).join('')===equationText?{...block,equationText}:block;
     }),
@@ -67,7 +74,7 @@ export async function exportWriterDocx(
     bytes: documentResult.bytes,
     mimeType: DOCX_MIME,
     diagnostics,
-    blockResult,
+    blockResult:{...blockResult,blocks},
     exportedElementCount: blockResult.exportedElementCount,
     skippedHiddenElementCount: blockResult.skippedHiddenElementCount,
     fatal,

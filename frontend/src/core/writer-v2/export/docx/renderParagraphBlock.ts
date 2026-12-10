@@ -14,6 +14,7 @@ import { renderInlineTextRuns } from './renderTextRuns';
 export function renderParagraphBlock(block: PortableParagraphBlock, keepNext?: boolean): Paragraph {
   return new Paragraph({
     alignment: toDocxAlignment(block.alignment),
+    ...(block.direction==='rtl'?{bidirectional:true}:{}),
     keepNext,
     ...docxParagraphTypography(block.typography, { after: 120 }, block.indent),
     children: block.equationText ? [new WordMath({children:[new MathRun(block.equationText)]})] : renderInlineTextRuns(block.children),
