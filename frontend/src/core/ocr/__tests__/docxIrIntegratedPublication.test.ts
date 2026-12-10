@@ -42,7 +42,7 @@ describe('DOCX integrated publication packages',()=>{
   const out=await exportOcrDocumentDocx(source);
   const content=await xml(out.bytes);
   expect(content).toContain('w:gridSpan');expect(content).toContain('w:trHeight');
-  const nested=await buildWriterDocxDocument({assets:createWriterDocxAssetResolver(),blocks:[{type:'table',rows:[{cells:[{children:[portable]}]}]}]});
+  const nested=await buildWriterDocxDocument({assets:createWriterDocxAssetResolver(undefined),blocks:[{type:'table',rows:[{cells:[{children:[portable]}]}]}]});
   expect((await xml(nested.bytes)).match(/<w:tbl[ >]/g)).toHaveLength(2);
  });
  it('G1 uses editable OMML only for verified supported linear equations',async()=>{
