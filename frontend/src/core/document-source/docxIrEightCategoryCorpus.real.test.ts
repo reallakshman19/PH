@@ -63,7 +63,7 @@ describe('IR-01 independent eight-category actual source corpus',()=>{
    const out=await exportOcrDocumentDocx(doc);
    await writeFile(folder+'/editable.docx',out.bytes);
    const actual=pages.map(page=>page.blocks.filter(b=>b.type==='table').map(b=>importOcrTable(b as OcrTableBlock,{viewportTransform:page.viewportTransform}).data));
-   await writeFile(folder+'/actual.json',JSON.stringify(actual.map(t=>t.map(tableRowsForCsv))));
+   await writeFile(folder+'/actual.json',JSON.stringify(actual.map(t=>t.map(data=>tableRowsForCsv(data)))));
    for(const [i,tables] of actual.entries()){
     if(tables.length===1)await writeFile(folder+'/table-'+(i+1)+'.csv',formatTableCsv(tableRowsForCsv(tables[0])));
     expect(tables).toHaveLength(1);
