@@ -53,9 +53,10 @@ describe('retained PDF subset resource lifecycle',()=>{
     }
     expect(prior.size).toBe(25);
     expect(streamBytes(await lib.PDFDocument.load(saved),1)).toEqual(before);
+    // Keep the exact Unicode assertion; PDF.js defaults to compatibility normalization.
     const reopened=await getDocument({data:saved.slice()}).promise;
     try{
-      const items=(await (await reopened.getPage(1)).getTextContent()).items;
+      const items=(await (await reopened.getPage(1)).getTextContent({disableNormalization:true})).items;
       for(const [i,c] of characters.entries()){
         const row=items.filter(item=>'str' in item&&Math.abs(item.transform[5]-(750-i*27))<.01);
         expect(row.map(item=>'str' in item?item.str:'').join('')).toBe(c);
