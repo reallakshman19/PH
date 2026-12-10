@@ -38,9 +38,32 @@ export function sourceTextEditorState(block:OcrBaseBlock,plainText:string,headin
  const valid=block.nativeTextRuns?.length&&block.nativeTextRuns.map(r=>r.text).join('')===plainText;
  const strong=plainText.match(/\p{L}/u)?.[0];
  const rtl=!!strong&&/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(strong);
- if(!heading&&!valid&&!rtl)return undefined;
+ const bulletItems=block.type==='list'?explicitBulletItems(plainText):undefined;
+ if(!heading&&!valid&&!rtl&&!bulletItems)return undefined;
  const runs=compactNativeTextRuns(valid?block.nativeTextRuns!:[{text:plainText,fontSizePt:block.nativeFontSizePt}]);
+ const textNode=(r:NativeOcrTextRun)=>({type:'text',version:1,text:r.text,format:0,detail:0,mode:'normal',style:r.fontSizePt===undefined?'':'font-size:'+r.fontSizePt+'pt'});
+ // Preserve measured inline runs inside a native bullet list. Only an
+ // explicitly classified, uniformly marked list qualifies.
+ if(bulletItems){
+  let offset=0;
+  const children=bulletItems.map((item,index)=>{
+   const start=offset+item.prefix,end=offset+item.raw.length;offset+=item.raw.length+1;
+   let cursor=0;
+   const itemRuns=runs.flatMap(r=>{const a=Math.max(0,start-cursor),b=Math.min(r.text.length,end-cursor);cursor+=r.text.length;return b>a?[textNode({...r,text:r.text.slice(a,b)})]:[];});
+   return {type:'listitem',version:1,value:index+1,format:'',indent:0,direction:rtl?'rtl':null,children:itemRuns};
+  });
+  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[{type:'list',version:1,listType:'bullet',tag:'ul',start:1,format:'',indent:0,direction:rtl?'rtl':null,children}]}});
+ }
  const node={type:heading?'heading':'paragraph',version:1,...(heading?{tag:'h'+(block.headingLevel??2)}:{}),
-  format:'',indent:0,direction:rtl?'rtl':null,children:runs.map(r=>({type:'text',version:1,text:r.text,format:0,detail:0,mode:'normal',style:r.fontSizePt===undefined?'':'font-size:'+r.fontSizePt+'pt'}))};
+  format:'',indent:0,direction:rtl?'rtl':null,children:runs.map(textNode)};
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[node]}});
+}
+
+/** Use a native list only for explicit Unicode bullet evidence, never infer
+ * numbering, indentation or replace engineering dashes/signs. */
+export function explicitBulletItems(text:string){
+ const lines=text.split('\n');
+ if(lines.length<2)return;
+ const items=lines.map(raw=>({raw,prefix:raw.match(/^\s*•[ \t]+/u)?.[0].length??0}));
+ return items.every(item=>item.prefix>0&&item.raw.slice(item.prefix).trim())?items:undefined;
 }

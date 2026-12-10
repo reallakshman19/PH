@@ -6,8 +6,8 @@ const project=(rect:PdfRect,t:OcrAffineTransform)=>projectRectWithAffineTransfor
 const bottom=(r:PdfRect)=>r.y+r.height;
 const right=(r:PdfRect)=>r.x+r.width;
 /** Conservative caption-led reuse of the established borderless OCR detector.
- * A complete compact numeric matrix may be inferred; ordinary prose or
- * sparse/ambiguous rows remain native text. Never consume ruled table owners.
+ * A compact numeric matrix with independently witnessed column alignment may
+ * be inferred, including explicit empty positions. Ambiguous prose stays text. Never consume ruled table owners.
  * This is a draft reading with an advisory, not a new authoritative grid. */
 export function recoverCaptionedBorderlessTables(words:readonly OcrWord[],blocks:readonly OcrAnyBlock[],transform:OcrAffineTransform,pageIndex:number,pageWidth:number,pageHeight:number):OcrTableBlock[]{
  const inverse=invertAffineMatrix([...transform]);if(!inverse)return [];
@@ -35,18 +35,25 @@ export function recoverCaptionedBorderlessTables(words:readonly OcrWord[],blocks
   const table=found[0],ids=new Set(table.wordIds??[]);
   if(ids.size!==tokenIds.size||[...tokenIds].some(id=>!ids.has(id))||table.rows.length!==selected.length)continue;
   const header=table.rows[0].cells,columns=header.length;
-  // A guessed empty or multiword prose cell is not enough to infer a table.
+  // Header and at least one complete numeric body row corroborate the
+  // grid. Sparse rows can occupy existing columns, not invent new ones.
+  const numeric=(text:string)=>/^[+−-]?\d+(?:[.,]\d+)?(?:\s*[%°])?$/u.test(text.trim());
+  const body=table.rows.slice(1);
   if(columns<2||header.some(c=>!c.text.trim()||c.text.split(/\s+/u).length>4)||
-    table.rows.slice(1).some(row=>row.cells.length!==columns||row.cells.some(c=>!c.text.trim())||!row.cells.some(c=>/^[+−-]?\d+(?:[.,]\d+)?(?:\s*[%°])?$/u.test(c.text.trim()))))continue;
+    !body.some(row=>row.cells.length===columns&&row.cells.every(c=>c.text.trim())&&row.cells.some(c=>numeric(c.text)))||
+    body.some(row=>row.cells.length!==columns||!row.cells[0].text.trim()||row.cells.filter(c=>c.text.trim()).length<2||!row.cells.some(c=>numeric(c.text))))continue;
+  const cellOwners=new Map<string,string[]>(),seen=new Set<string>();
   const valid=table.rows.every(row=>row.cells.every(cell=>{
    const owner=tokens.filter(w=>w.bbox.x+w.bbox.width/2>=cell.bbox.x-.05&&w.bbox.x+w.bbox.width/2<right(cell.bbox)+.05&&w.bbox.y+w.bbox.height/2>=cell.bbox.y-.05&&w.bbox.y+w.bbox.height/2<bottom(cell.bbox)+.05);
-   return owner.length>0&&owner.sort((a,b)=>a.bbox.x-b.bbox.x).map(w=>w.text).join(' ').trim()===cell.text;
+   if(owner.some(w=>seen.has(w.id)))return false;
+   owner.forEach(w=>seen.add(w.id));cellOwners.set(cell.id,owner.map(w=>w.id));
+   return owner.sort((a,b)=>a.bbox.x-b.bbox.x).map(w=>w.text).join(' ').trim()===cell.text;
   }));
-  if(!valid)continue;
+  if(!valid||seen.size!==tokenIds.size)continue;
   const id='native-borderless-'+pageIndex+'-'+caption.id;
   tables.push({...table,id,source:'native-pdf',verificationStatus:'draft',readingWarnings:['Borderless table inferred from numbered caption and aligned compact numeric rows; review against the original.'],
    rect:project(table.rect,inverse),bbox:project(table.bbox??table.rect,inverse),
-   rows:table.rows.map((row,r)=>({...row,id:id+':r'+r,cells:row.cells.map((cell,c)=>({...cell,id:id+':r'+r+':c'+c,bbox:project(cell.bbox,inverse)}))}))});
+   rows:table.rows.map((row,r)=>({...row,id:id+':r'+r,cells:row.cells.map((cell,c)=>({...cell,id:id+':r'+r+':c'+c,bbox:project(cell.bbox,inverse),sourceRunIds:cellOwners.get(cell.id)}))}))});
   for(const id of ids)claimed.add(id);
  }
  return tables;

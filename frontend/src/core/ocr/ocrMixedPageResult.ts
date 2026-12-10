@@ -82,6 +82,8 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     return [{ ...line, bbox, rect: bbox, text: retained.map((word) => word.text).join(' '), wordIds: retained.map((word) => word.id) }];
   });
   const linesById = new Map(lines.map((line) => [line.id, line]));
+  const wordsByBlock=new Map<string,OcrWord[]>();
+  for(const word of words)if(word.blockId){const owned=wordsByBlock.get(word.blockId);if(owned)owned.push(word);else wordsByBlock.set(word.blockId,[word]);}
   const affectedLineIds = new Set(suppressed.flatMap((word) => word.lineId ?? []));
   const affectedBlockIds = new Set(suppressed.flatMap((word) => word.blockId ?? []));
   const blocks = (scan?.blocks ?? []).flatMap((block) => {
@@ -96,7 +98,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     }
     if (!affectedBlockIds.has(block.id) && !block.lineIds?.some((id) => affectedLineIds.has(id))) return [block];
     const keptLines = (block.lineIds ?? []).flatMap((id) => linesById.get(id) ?? []);
-    const keptWords = words.filter((word) => word.blockId === block.id);
+    const keptWords = wordsByBlock.get(block.id)??[];
     if (!keptLines.length && !keptWords.length) return [];
     const bbox = unionBoundingBoxes(keptLines.length ? keptLines.map((line) => line.bbox) : keptWords.map((word) => word.bbox));
     return [{

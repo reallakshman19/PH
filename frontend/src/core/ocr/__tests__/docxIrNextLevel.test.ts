@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import JSZip from 'jszip';
 import {importOcrTable} from '../ocrTableImport';
-import {corroboratedColumnEdges} from '../ocrTableColumnConsensus';
+import {corroboratedColumnEdges,nearestColumnEdge} from '../ocrTableColumnConsensus';
 import {mergeMixedOcrPage} from '../ocrMixedPageResult';
 import {tesseractDataToOcrPageResult} from '../engines/tesseractJsEngine';
 import {classifyOcrPageCoverageOutcome} from '../ocrCoverage';
@@ -75,5 +75,18 @@ describe('verified graphics-only image supplements',()=>{
   const p=native(),r=reading(p,'UNLOCATED TAG');
   expect(r.status).toBe('partial');expect(r.unlocatedText).toContain('UNLOCATED TAG');
   expect(mergeMixedOcrPage(p,r).status).toBe('partial');
+ });
+});
+
+describe('column consensus determinism and indexed edge lookup',()=>{
+ it('rejects a competing plurality and produces identical result for reordered complete witnesses',()=>{
+  const witnesses=[50,50,50,60,60,70].flatMap((width,row)=>[0,1,2].map(i=>({row,x:i*width,width,span:1})));
+  expect(corroboratedColumnEdges(witnesses,.5)).toBeUndefined();
+  const majority=witnesses.slice(0,15);expect(corroboratedColumnEdges(majority,.5)).toEqual([0,50,100,150]);
+  expect(corroboratedColumnEdges(majority.slice().reverse(),.5)).toEqual([0,50,100,150]);
+ });
+ it('matches exhaustive nearest-edge search for 10001 measured coordinates',()=>{
+  const edges=Array.from({length:301},(_,i)=>i*i*.03+i);
+  for(let i=0;i<=10000;i++){const x=(i/10000)*edges[300];expect(nearestColumnEdge(edges,x)).toBe(edges.reduce((best,v,index)=>Math.abs(v-x)<Math.abs(edges[best]-x)?index:best,0));}
  });
 });

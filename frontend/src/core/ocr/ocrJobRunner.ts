@@ -4,7 +4,6 @@ import type { OcrRecognitionSettings } from './ocrAreaProcessing';
 import { assertOcrOutput } from './ocrOutputPolicy';
 import { hasUsableOcrPageText } from './ocrCoverage';
 import type {
-  OcrAffineTransform,
   OcrDocumentResult,
   OcrPageResult,
   OcrDiagnostic,

@@ -1,4 +1,4 @@
-import { compactNativeTextRuns } from '../ocr/nativeOcrTextRuns';
+import { compactNativeTextRuns, explicitBulletItems } from '../ocr/nativeOcrTextRuns';
 import type { NativeOcrTextRun,OcrAffineTransform,OcrLine,OcrAnyBlock,OcrWord,PdfRect } from '../ocr/types';
 import type { NativeTableRun } from './nativeTableRuns';
 import { projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
@@ -81,7 +81,8 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
    &&Math.abs(current.display.x-prevLine.display.x)<=.8*prevLine.size
    &&Math.abs(current.size-prevLine.size)<=.15*prevLine.size
    &&Math.min(right(current.display),right(prevLine.display))>Math.max(current.display.x,prevLine.display.x);
-  if(same&&previous&&current){
+  const bulletCompatible=previous?.text?.startsWith('• ')===block.text?.startsWith('• ');
+  if(same&&previous&&current&&bulletCompatible){
    previous.text=(previous.text??'')+'\n'+(block.text??'');
    previous.nativeTextRuns=compactNativeTextRuns([...(previous.nativeTextRuns??[]),{text:'\n',fontSizePt:previous.nativeFontSizePt},...(block.nativeTextRuns??[])]);
    previous.rect=union(previous.rect,block.rect);previous.bbox=previous.rect;
@@ -89,6 +90,7 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   }else blocks.push({...block});
   prevLine=current;
  }
+ for(const block of blocks)if(block.type==='paragraph'&&explicitBulletItems(block.text??''))block.type='list';
  const blockOwner=new Map<string,string>();
  for(const block of blocks)for(const id of block.wordIds??[])blockOwner.set(id,block.id);
  const lineOwner=new Map<string,string>();

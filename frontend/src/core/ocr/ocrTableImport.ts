@@ -1,4 +1,4 @@
-import { corroboratedColumnEdges } from './ocrTableColumnConsensus';
+import { corroboratedColumnEdges, nearestColumnEdge } from './ocrTableColumnConsensus';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import type { PdfRect, WriterTableData, WriterTableCellStyle } from '../writer-v2/types';
 import type { OcrTableBlock, OcrTableCell, OcrAffineTransform } from './types';
@@ -52,7 +52,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
     return true;
   };
   const mark=(p:Placed)=>{for(let y=p.item.r;y<p.item.r+p.rs;y++)for(let x=p.col;x<p.col+p.cs;x++)used.add(key(y,x));};
-  const nearest=(v:number)=>edges.reduce((best,x,i)=>Math.abs(x-v)<Math.abs(edges[best]-v)?i:best,0);
+  const nearest=(v:number)=>nearestColumnEdge(edges,v);
   let placed:Placed[]=[];
   let unresolved:typeof physical=[];
   // Use edges only if every cell's span agrees and every physical cell has a

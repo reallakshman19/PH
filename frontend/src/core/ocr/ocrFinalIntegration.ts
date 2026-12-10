@@ -380,6 +380,8 @@ export async function runFinalOcrIntegrationJob(
       let blankPageIndexes = new Set<number>();
       const batchPageIndexes = new Set(task.pageIndexes);
       const reportedPages = new Map<number, OcrPageResult>();
+      const lastReportedSource=new Map<number,OcrPageResult>();
+      let liveMergedPages:OcrPageResult[]|undefined;
       const measurement: OcrBatchBoundaryMeasurement = {
         batchIndex: task.index,
         pageIndexes: [...task.pageIndexes],
@@ -487,13 +489,18 @@ export async function runFinalOcrIntegrationJob(
               }
               const settledBeforeBatch =
                 coverage.counts.completed + coverage.counts.blank;
-              for (const page of attachPageIdsToPages(snapshot.partialResult.pages, input.pageIdsByIndex)) {
-                const pageIndex = page.pageIndex ?? page.pageNumber - 1;
-                if (batchPageIndexes.has(pageIndex)) reportedPages.set(pageIndex, page);
+              // Worker progress often repeats the same completed-page objects
+              // during recognition. Avoid re-normalizing and sorting the entire
+              // settled document when only the progress counters change.
+              let changed=false;
+              for(const raw of snapshot.partialResult.pages){
+                const pageIndex=raw.pageIndex??raw.pageNumber-1;
+                if(!batchPageIndexes.has(pageIndex)||lastReportedSource.get(pageIndex)===raw)continue;
+                lastReportedSource.set(pageIndex,raw);
+                reportedPages.set(pageIndex,attachPageIdsToPages([raw],input.pageIdsByIndex)[0]);changed=true;
               }
-              const liveMergedPages = mergeOcrPageResultsByIdentity({
-                existingPages: cumulativePages,
-                incomingPages: [...reportedPages.values()],
+              if(changed||!liveMergedPages)liveMergedPages=mergeOcrPageResultsByIdentity({
+                existingPages:cumulativePages,incomingPages:[...reportedPages.values()],
               });
               const totalRequested = coverage.counts.requested || executionPlan.allowedPageIndexes.length;
               const currentCompleted = Math.min(
