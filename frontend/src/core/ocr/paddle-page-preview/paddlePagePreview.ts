@@ -7,6 +7,7 @@ import {
   rasterizePdfPageForOcr,
   type RasterizePdfPageInput,
 } from '../pdfPageRasterizer';
+import type { AlternateOcrLine } from './compareOcrLineReadings';
 import { needsCompactPaddlePageDetector, paddlePageConfig } from './paddlePageConfig';
 
 export interface PaddlePagePreviewInput {
@@ -24,6 +25,8 @@ export interface PaddlePagePreviewResult {
   inputScope: 'page' | 'image-regions' | 'area';
   status: 'recognized' | 'partial' | 'no-text-detected';
   lines: readonly string[];
+  /** Measured line envelopes for review only, not authoritative glyph locations. */
+  positionedLines?: readonly AlternateOcrLine[];
 }
 
 async function rasterizePaddleCrop(
@@ -109,5 +112,6 @@ export async function runPaddlePagePreview({
     inputScope: region ? 'area' : imageRegions ? 'image-regions' : 'page',
     status: evidence.raw.status,
     lines: evidence.page.lines.map(line => line.text),
+    positionedLines: evidence.page.lines.map(({id,text,bbox})=>({id,text,bbox:{...bbox}})),
   };
 }

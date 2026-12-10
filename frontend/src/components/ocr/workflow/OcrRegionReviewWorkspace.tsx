@@ -46,6 +46,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
   onWriterElementCreated,
   onInsertWriterElements,
 }) => {
+  const currentOcr=useOcrStore(state=>state.correctedResult);
   const [lastWriterElementType, setLastWriterElementType] = React.useState<string | null>(null);
   const reviewRef=React.useRef<HTMLDivElement>(null);
 
@@ -189,6 +190,7 @@ export const OcrRegionReviewWorkspace: React.FC<OcrRegionReviewWorkspaceProps> =
             pageIndex={selectedRegion.pageIndex}
             pdfBytes={paddlePreviewPdfBytes}
             region={selectedRegion}
+            primaryPage={currentOcr?.documentFingerprint===documentFingerprint?currentOcr.pages.find(p=>selectedRegion.pageId&&p.pageId?selectedRegion.pageId===p.pageId:(p.pageIndex??p.pageNumber-1)===selectedRegion.pageIndex):undefined}
           />
         )}
       {selectedRegion && pdfBytes && (

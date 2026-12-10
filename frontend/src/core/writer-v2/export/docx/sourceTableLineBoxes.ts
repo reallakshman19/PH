@@ -7,6 +7,12 @@ type Cell=PortableTableBlock['rows'][number]['cells'][number];
 export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Cell{
  if(!rowHeight||!Number.isFinite(rowHeight)||cell.rowSpan&&cell.rowSpan>1||!cell.children.length||cell.children.some(b=>b.type!=='paragraph'))return cell;
  const paragraphs=cell.children.flatMap(b=>b.type==='paragraph'?[b]:[]);
+ // A physically blank source cell has no observed text inset. Removing
+ // invented padding prevents default empty Word paragraphs inflating a
+ // ruled grid. Keep normal line height so later user typing stays editable.
+ if(paragraphs.length===1&&!paragraphs[0].equationText&&paragraphs[0].children.every(r=>r.text==='')){
+  return {...cell,style:{...cell.style,padding:0}};
+ }
  const measures=paragraphs.map(p=>{
   const runs=p.children.filter(r=>r.text.length);
   if(!runs.length||runs.some(r=>!r.style.fontFamily||!Number.isFinite(r.style.fontSize)||r.style.fontSize!<=0||r.style.script))return;

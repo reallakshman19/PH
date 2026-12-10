@@ -4,6 +4,17 @@ import type {PortableTableBlock,PortableParagraphBlock} from './types';
 type Cell=PortableTableBlock['rows'][number]['cells'][number];
 const cell=(text:string,fontFamily:string|undefined='Arial'):Cell=>({width:60,style:{padding:2},children:[{type:'paragraph',children:[{text,style:{fontFamily,fontSize:10}}]}]});
 describe('measured source cell line boxes',()=>{
+ it('CF: measured blank cells remove invented padding without a tiny fixed text line',()=>{
+  const input=cell('');const out=fitSourceTableLineBoxes(input,17.2);
+  expect(out.style?.padding).toBe(0);expect(out.children).toEqual(input.children);
+  expect((out.children[0] as PortableParagraphBlock).typography?.linePoints).toBeUndefined();
+ });
+ it('GF: deliberate whitespace and verified equations do not become blank placeholders',()=>{
+  const blank=cell('');const equation:Cell={...blank,children:[{type:'paragraph',equationText:'x²',children:[]}]};
+  expect(fitSourceTableLineBoxes(equation,17.2)).toBe(equation);
+  expect(fitSourceTableLineBoxes({...blank,rowSpan:2},17.2).style?.padding).toBe(2);
+  expect(fitSourceTableLineBoxes(cell('\n'),17.2).style?.padding).toBe(2);
+ });
  it('CF2: measured text retains exact text and font; padding fits physical row without fixing row height',()=>{
   const input=cell('-012.50'),output=fitSourceTableLineBoxes(input,12.5);
   expect(output.style?.padding).toBeCloseTo(.5);

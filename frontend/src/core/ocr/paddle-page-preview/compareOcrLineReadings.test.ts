@@ -1,0 +1,34 @@
+import {describe,it,expect} from 'vitest';
+import {compareOcrLineReadings,type AlternateOcrLine} from './compareOcrLineReadings';
+import type {OcrPageResult,OcrLine} from '../types';
+const alt=(id:string,text:string,x:number,y:number,width=100):AlternateOcrLine=>({id,text,bbox:{x,y,width,height:12}});
+const line=(id:string,text:string,x:number,y:number,width=100):OcrLine=>({...alt(id,text,x,y,width),pageIndex:0,confidence:.94,wordIds:[]});
+const page=(lines:OcrLine[]):OcrPageResult=>({pageIndex:0,pageNumber:1,status:'success',pageType:'mixed',geometryProvenance:'pdf-user-space-v2',lines,blocks:[]});
+describe('geometry-owned OCR comparison',()=>{
+ it('CF1: preserves mathematical differences without editing either reading',()=>{
+  const p=page([line('a','m/s?',20,100),line('b','012.50',20,80),line('c','GM/r2',20,60)]);
+  const b=[alt('x','m/s²',21,100),alt('y','012.50',20,80),alt('z','GM/r²',20,60)];
+  const snapshot=JSON.stringify([p,b]);const out=compareOcrLineReadings(p,0,b)!;
+  expect(out.pairs.map(x=>x.agrees)).toEqual([false,true,false]);expect(JSON.stringify([p,b])).toBe(snapshot);
+ });
+ it('CF2: same text in another column or row cannot acquire the wrong owner',()=>{
+  const p=page([line('a','PS-0017',20,100),line('b','PS-0017',220,100)]);
+  const out=compareOcrLineReadings(p,0,[alt('x','PS-0017',220,100),alt('y','PS-0017',20,200)])!;
+  expect(out.pairs.map(x=>x.primary.id)).toEqual(['b']);expect(out.unmatchedPrimary).toBe(1);expect(out.unmatchedAlternate).toBe(1);
+ });
+ it('CF3: split/duplicate line evidence remains unmatched rather than choosing by confidence',()=>{
+  const p=page([line('a','a whole line',20,100)]);
+  const out=compareOcrLineReadings(p,0,[alt('x','part 1',20,100,70),alt('y','part 2',50,100,70)])!;
+  expect(out.pairs).toHaveLength(0);expect(out.unmatchedAlternate).toBe(2);
+ });
+ it('GF1: measured area excludes crossing and native lines',()=>{
+  const p=page([line('a','inside',20,100),{...line('n','native',20,80),source:'native-pdf'},line('o','outside',20,200)]);
+  const out=compareOcrLineReadings(p,0,[alt('x','inside',20,100),alt('y','native',20,80),alt('z','outside',20,200)],{x:0,y:50,width:150,height:100})!;
+  expect(out.pairs).toHaveLength(1);expect(out.unmatchedPrimary).toBe(0);expect(out.unmatchedAlternate).toBe(1);
+ });
+ it('GF2: foreign or unmeasured primary pages cannot produce spatial comparison',()=>{
+  const p=page([line('a','same',20,100)]);const b=[alt('x','same',20,100)];
+  expect(compareOcrLineReadings(p,1,b)).toBeUndefined();
+  expect(compareOcrLineReadings({...p,geometryProvenance:undefined},0,b)).toBeUndefined();
+ });
+});

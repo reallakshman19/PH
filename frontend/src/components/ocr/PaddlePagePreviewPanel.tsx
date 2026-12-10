@@ -1,6 +1,8 @@
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import type { PaddlePagePreviewResult } from '@/core/ocr/paddle-page-preview/paddlePagePreview';
+import { compareOcrLineReadings } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
+import type { OcrPageResult } from '@/core/ocr/types';
 import type { PdfRect } from '@/core/writer-v2/types';
 
 export type PaddlePagePreviewPanelProps = {
@@ -9,6 +11,7 @@ export type PaddlePagePreviewPanelProps = {
   region?: { id: string; bbox: PdfRect };
   disabled?: boolean;
   isSourceCurrent?: () => boolean;
+  primaryPage?: OcrPageResult;
 } & (
   | { pdfBytes: Uint8Array; loadPdfBytes?: never }
   | { pdfBytes?: never; loadPdfBytes: (signal: AbortSignal) => Promise<Uint8Array> }
@@ -28,6 +31,7 @@ export function PaddlePagePreviewPanel({
   region,
   disabled = false,
   isSourceCurrent,
+  primaryPage,
 }: PaddlePagePreviewPanelProps) {
   const source = React.useMemo(() => ({
     key: Symbol(),
@@ -80,6 +84,8 @@ export function PaddlePagePreviewPanel({
 
   const result = preview?.kind === 'complete' ? preview.result : null;
   const resultText = result?.lines.join('\n');
+  const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,region?.bbox):undefined,[primaryPage,pageIndex,result,region]);
+  const disagreements=comparison?.pairs.filter(pair=>!pair.agrees)??[];
   const targetLabel = region ? 'area' : `page ${pageIndex + 1}`;
   const noTextLocation = result?.inputScope === 'image-regions' ? 'in the scanned image regions'
     : region ? 'in this area' : 'on this page';
@@ -119,6 +125,18 @@ export function PaddlePagePreviewPanel({
           {result.inputScope === 'image-regions' ? 'Scanned image regions only' : 'Original pixels'}
           {' · '}{result.rasterWidth} × {result.rasterHeight} px · Review only
         </p>
+      )}
+      {comparison && (
+        <section aria-label="OCR line reading differences" className="space-y-2 border-t border-slate-200 pt-2 dark:border-slate-700">
+          <p className="font-medium">Matched source lines: {comparison.pairs.length} · Different readings: {disagreements.length}</p>
+          <p className="text-slate-600 dark:text-slate-400">Unmatched current: {comparison.unmatchedPrimary} · Unmatched PaddleOCR: {comparison.unmatchedAlternate}. Matching readings are not proof of accuracy. No text has been replaced.</p>
+          {disagreements.length>0&&<div className="max-h-64 overflow-auto space-y-2">
+            {disagreements.map(({primary,alternate})=><div key={primary.id} className="grid grid-cols-2 gap-2 rounded border border-amber-200 p-2 dark:border-amber-800">
+              <div className="min-w-0 break-words"><span className="font-semibold">Current reading</span><p className="whitespace-pre-wrap">{primary.text}</p></div>
+              <div className="min-w-0 break-words"><span className="font-semibold">PaddleOCR</span><p className="whitespace-pre-wrap">{alternate.text}</p></div>
+            </div>)}
+          </div>}
+        </section>
       )}
       {resultText && (
         <pre

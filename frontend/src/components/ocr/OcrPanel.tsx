@@ -463,6 +463,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
               documentFingerprint={runWorkflow.effectiveDocumentFingerprint}
               pageIndex={currentPageIndex}
               pdfBytes={previewPdfBytes}
+              primaryPage={hasCurrentResult?store.correctedResult?.pages.find(p=>(p.pageIndex??p.pageNumber-1)===currentPageIndex):undefined}
               disabled={readAreas || runWorkflow.isRunning}
             />
           ) : null}
