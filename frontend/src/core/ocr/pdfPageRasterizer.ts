@@ -177,7 +177,9 @@ export async function loadPdfDocumentForOcrRasterizer(
   pdfBytes: Uint8Array,
 ): Promise<PdfRasterizerDocumentLike> {
   const data = new Uint8Array(pdfBytes);
-  const task = getDocument({ data });
+  // Retain sanitized embedded font metadata only for the dedicated OCR proxy.
+  // The normal viewer retains its existing memory policy; disposal releases this proxy.
+  const task = getDocument({ data, fontExtraProperties: true });
   return task.promise as unknown as Promise<PdfRasterizerDocumentLike>;
 }
 

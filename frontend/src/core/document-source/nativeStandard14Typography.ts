@@ -1,3 +1,4 @@
+import {embeddedOpenTypeTypography} from './embeddedOpenTypeTypography';
 import type {NativeOcrTextRun} from '../ocr/types';
 export type NativeFontTypography=Pick<NativeOcrTextRun,'fontFamily'|'bold'|'italic'>;
 /** Only explicit, resolved Standard-14 base font names. PDF.js generic
@@ -23,8 +24,17 @@ export function embeddedFontTypography(font:unknown):NativeFontTypography|undefi
  const variant=match[2]??'';
  return {fontFamily:family,bold:variant.includes('Bold'),italic:variant.includes('Italic')||variant.includes('Oblique')};
 }
+const typographyCache=new WeakMap<object,NativeFontTypography|undefined>();
 export function readNativeFontTypography(page:object,fontName:string|undefined):NativeFontTypography|undefined{
  if(!fontName)return;
  const objects=(page as {commonObjs?:{has:(name:string)=>boolean;get:(name:string)=>unknown}}).commonObjs;
- try{return objects?.has(fontName)?(standard14Typography(objects.get(fontName))??embeddedFontTypography(objects.get(fontName))):undefined;}catch{return undefined;}
+ try{
+  if(!objects?.has(fontName))return;
+  const face=objects.get(fontName);
+  if(!face||typeof face!=='object')return;
+  if(typographyCache.has(face))return typographyCache.get(face);
+  const actual=standard14Typography(face)??embeddedFontTypography(face)??embeddedOpenTypeTypography((face as {data?:unknown}).data);
+  typographyCache.set(face,actual);
+  return actual;
+ }catch{return undefined;}
 }
