@@ -4,6 +4,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import { validateReconstructExistingTextCommandPayload, validateReplaceExistingTextCommandPayload } from '@/core/existing-text/commandValidation';
 import { buildExistingTextSpan } from '@/core/existing-text/model';
+import { listNativeTextSourceItems } from '@/core/existing-text/nativeTextSourceCatalog';
+import { readExistingTextPageContentStreams } from '../PdfLibExistingTextContentStreams';
 import { evaluateExistingTextUiCapability } from '../PdfLibExistingTextUiEvaluation';
 import { applySimpleExistingTextReplacementToDocument } from '../PdfLibExistingTextReplacement';
 
@@ -64,6 +66,41 @@ async function check(mode: Mode = 'clear', widthPt = 128, heightPt = 73) {
 }
 
 describe('explicit native-text region reflow', () => {
+  it.each(['clear','drawing','rule'] as const)('uses real source-owned ASCII rows with no PDF.js direction (%s)',async mode=>{
+    const v=await fixture(mode);
+    const context={revisionId:revision,pageId:'p1',pageIndex:0};
+    const content=await readExistingTextPageContentStreams(v.bytes,0);
+    const item=listNativeTextSourceItems(content,context).find(row=>row.text==='OLD HEADER');
+    if(!item)throw Error('Missing source-owned text show');
+    const span=buildExistingTextSpan(context,item);
+    expect(span.direction).toBeUndefined();
+    expect(span.nativeSource).toBeDefined();
+    const cap=await evaluateExistingTextUiCapability({pdfBytes:v.bytes,currentRevisionId:revision,span,replacementText,
+      regionReflow:{widthPt:128,heightPt:73}});
+    if(cap.status!=='reflow-proved')throw Error(JSON.stringify(cap));
+    if(mode==='drawing')expect(cap.preview.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/paint/i)]));
+    if(mode==='rule')expect(cap.preview.spacedAroundPaint).toBe(true);
+    await applySimpleExistingTextReplacementToDocument(v.doc,lib,{currentRevisionId:revision,span,intent:cap.intent,provenance:cap.provenance});
+    const fixed=v.doc.context.lookup(v.fixedStream,lib.PDFRawStream);
+    expect(new TextDecoder().decode(lib.decodePDFRawStream(fixed).decode())).toBe(v.fixed);
+    const reopened=await getDocument({data:await v.doc.save()}).promise;
+    try{
+      const text=(await (await reopened.getPage(1)).getTextContent()).items.flatMap(i=>'str' in i?[i.str]:[]).join(' ').replace(/ +/g,' ').trim();
+      expect(text).toBe('UNRELATED '+replacementText);
+    }finally{await reopened.destroy();}
+  });
+  it('does not convert unknown or explicit RTL direction into native reflow authority',async()=>{
+    const v=await fixture();
+    const context={revisionId:revision,pageId:'p1',pageIndex:0};
+    const content=await readExistingTextPageContentStreams(v.bytes,0);
+    const item=listNativeTextSourceItems(content,context).find(row=>row.text==='OLD HEADER')!;
+    const span=buildExistingTextSpan(context,item);
+    for(const bad of [{...span,nativeSource:undefined},{...span,direction:'rtl'},{...span,text:'\u05d0\u05d1'},{...span,transform:[-12,0,0,12,60,380] as typeof span.transform}]){
+      const cap=await evaluateExistingTextUiCapability({pdfBytes:v.bytes,currentRevisionId:revision,span:bad,replacementText,
+        regionReflow:{widthPt:128,heightPt:73}});
+      expect(cap.status).toBe('unavailable');
+    }
+  });
   it.each(['clear', 'multiline'] as const)('excises the old text and emits the previewed selectable lines (%s)', async mode => {
     const { doc, cap, span, fixedStream, fixed, resources } = await check(mode);
     if (cap.status !== 'reflow-proved') throw Error(JSON.stringify(cap));

@@ -676,7 +676,7 @@ export const ExistingTextInspectorTab: React.FC<{ onFindReplace?: () => void }> 
 
           <label className="block space-y-1 text-xs">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Replacement font</span>
-            <select
+            <select aria-label="Replacement font"
               className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               value={replacementFont ?? ''}
               disabled={!selectedSpan || replacing}
