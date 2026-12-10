@@ -41,6 +41,7 @@ import {
   OcrPageProfileControl,
   OcrRunActions,
 } from './workflow/OcrRunControls';
+import {usePdfToWordCommand} from './workflow/usePdfToWordCommand';
 import { useOcrRunWorkflow } from './workflow/useOcrRunWorkflow';
 import { OcrReviewWorkspace } from './workflow/OcrReviewWorkspace';
 import { PaddlePagePreviewPanel } from './PaddlePagePreviewPanel';
@@ -316,6 +317,10 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
     regionFocusId?: string;
     target: 'pages' | 'areas';
   }>();
+  const wordCommand=usePdfToWordCommand(runWorkflow,pdfBytes,()=>{
+    setPageScope('all');
+    setTargetChoice({documentFingerprint:runWorkflow.effectiveDocumentFingerprint,regionFocusId,target:'pages'});
+  });
   const choice = targetChoice?.documentFingerprint === runWorkflow.effectiveDocumentFingerprint
     ? targetChoice : undefined;
   const showAreaChoice = canMarkArea || hasCurrentRegions;
@@ -353,6 +358,7 @@ export const OcrPanel: React.FC<OcrPanelProps> = ({
       data-peak-live-raster-pages={runWorkflow.telemetry?.peakSimultaneousRasterPages ?? undefined}
       data-peak-live-raster-bytes={runWorkflow.telemetry?.peakSimultaneousRasterBytes ?? undefined}
     >
+      {(wordCommand.status||wordCommand.busy)&&<div className="rounded border p-2 text-xs space-y-2" data-testid="pdf-to-word-status" role="status"><p>{wordCommand.status||'Preparing Word conversion…'}</p>{wordCommand.busy&&<Button size="sm" variant="secondary" onClick={wordCommand.cancel}>Cancel PDF to Word</Button>}</div>}
       {store.admissionNotice && <p role="status" className="rounded border px-2 py-2 text-xs">{store.admissionNotice}</p>}
       {showAreaChoice && (
         <div role="group" aria-label="What to read" className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
