@@ -15,16 +15,19 @@ export function hasPublishedPdfFlowRevision(key: string) {
     && revision.bytes === useSessionStore.getState().workingBytes && useWriterV2Store.getState().currentDocumentFingerprint === key;
 }
 
+export function ownsPdfOverlayRevision(current: WriterV2StoreState, key: string | null): boolean {
+  return Boolean(key && current.currentDocumentFingerprint === key
+    && current.documentMeta?.mode === 'pdfOverlay' && current.documentMeta.documentFingerprint === key
+    && current.elements.every(element => element.documentFingerprint === key)
+    && current.assetRecords.every(asset => asset.documentFingerprint === key));
+}
+
 export function rekeyPdfFlowWriterRevision(
   current: WriterV2StoreState, previousKey: string | null, nextKey: string, pageCount: number,
   elements: WriterElementV2[],
-  preserveGeometryRevision = false,
 ): Partial<WriterV2StoreState> | null {
-  if (!previousKey || current.currentDocumentFingerprint !== previousKey
-      || current.documentMeta?.mode !== 'pdfOverlay' || current.documentMeta.documentFingerprint !== previousKey
-      || current.elements.some(element => element.documentFingerprint !== previousKey)
-      || current.assetRecords.some(asset => asset.documentFingerprint !== previousKey)
-      || (!preserveGeometryRevision && ![...current.elements, ...elements].some(element => element.pdfFlowSlots !== undefined))) return null;
+  if (!ownsPdfOverlayRevision(current, previousKey) || !current.documentMeta
+      || elements.some(element => element.documentFingerprint !== previousKey && element.documentFingerprint !== nextKey)) return null;
   return {
     currentDocumentFingerprint: nextKey,
     documentMeta: { ...current.documentMeta, documentFingerprint: nextKey, pageCount },
