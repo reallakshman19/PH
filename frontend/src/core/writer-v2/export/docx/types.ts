@@ -38,6 +38,8 @@ export interface PortableParagraphBlock extends PortableBlockSource {
   /** Verified linear source equation; ordinary paragraphs do not set this. */
   equationText?: string;
   sourceRightIndent?: number;
+  /** Source-derived spacing must expand to fit Word glyphs. */
+  sourceLineMinimum?:boolean;
   direction?: 'rtl'|'ltr';
   typography?: WriterParagraphTypography;
   alignment?: PortableTextAlignment;
@@ -48,6 +50,7 @@ export interface PortableParagraphBlock extends PortableBlockSource {
 export interface PortableHeadingBlock extends PortableBlockSource {
   type: 'heading';
   sourceRightIndent?: number;
+  sourceLineMinimum?:boolean;
   typography?: WriterParagraphTypography;
   tag: PortableHeadingTag;
   direction?: 'rtl'|'ltr';

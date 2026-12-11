@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import type { PaddlePagePreviewResult } from '@/core/ocr/paddle-page-preview/paddlePagePreview';
+import { reviewLineCrop } from '@/core/ocr/paddle-page-preview/reviewLineCrop';
 import { compareOcrLineReadings } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
 import type { OcrPageResult } from '@/core/ocr/types';
 import type { PdfRect } from '@/core/writer-v2/types';
@@ -20,7 +21,7 @@ export type PaddlePagePreviewPanelProps = {
 type PreviewState = { source: symbol } & (
   | { kind: 'running' | 'canceled' }
   | { kind: 'error'; message: string }
-  | { kind: 'complete'; result: PaddlePagePreviewResult }
+  | { kind: 'complete'; result: PaddlePagePreviewResult; crop?: PdfRect }
 );
 
 export function PaddlePagePreviewPanel({
@@ -41,6 +42,7 @@ export function PaddlePagePreviewPanel({
     disabled,
   }), [documentFingerprint, pageIndex, pdfBytes, loadPdfBytes, region, disabled]);
   const [state, setState] = React.useState<PreviewState | null>(null);
+  const [cropDpi,setCropDpi]=React.useState(300);
   const active = React.useRef<AbortController | null>(null);
   const preview = state?.source === source.key ? state : null;
 
@@ -52,7 +54,7 @@ export function PaddlePagePreviewPanel({
 
   React.useLayoutEffect(() => abortActive, [source, abortActive]);
 
-  const runPreview = async () => {
+  const runPreview = async (crop?:PdfRect) => {
     if (source.disabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -65,13 +67,14 @@ export function PaddlePagePreviewPanel({
       const bytes = source.pdfBytes ?? await source.loadPdfBytes?.(controller.signal);
       controller.signal.throwIfAborted();
       if (!bytes?.byteLength) throw new Error('The original PDF bytes are unavailable.');
-      const result = await runPaddlePagePreview({ ...source.input, pdfBytes: bytes, signal: controller.signal });
+      const selected=crop??source.input.region;
+      const result = await runPaddlePagePreview({ ...source.input, ...(selected?{region:selected,cropDpi}:{}), pdfBytes: bytes, signal: controller.signal });
       if (active.current !== controller || controller.signal.aborted) return;
       if (isSourceCurrent?.() === false) throw new Error('The source PDF changed before the comparison finished.');
       if (result.pageIndex !== source.input.pageIndex) {
         throw new Error('The preview returned a different page.');
       }
-      setState({ source: source.key, kind: 'complete', result });
+      setState({ source: source.key, kind: 'complete', result, crop });
     } catch (error) {
       if (active.current === controller && !controller.signal.aborted) {
         const message = error instanceof Error && error.message ? error.message : 'Try again.';
@@ -84,7 +87,8 @@ export function PaddlePagePreviewPanel({
 
   const result = preview?.kind === 'complete' ? preview.result : null;
   const resultText = result?.lines.join('\n');
-  const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,region?.bbox):undefined,[primaryPage,pageIndex,result,region]);
+  const retryCrop=preview?.kind==='complete'?preview.crop:undefined;
+  const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,retryCrop??region?.bbox):undefined,[primaryPage,pageIndex,result,region,retryCrop]);
   const disagreements=comparison?.pairs.filter(pair=>!pair.agrees)??[];
   const targetLabel = region ? 'area' : `page ${pageIndex + 1}`;
   const noTextLocation = result?.inputScope === 'image-regions' ? 'in the scanned image regions'
@@ -96,7 +100,12 @@ export function PaddlePagePreviewPanel({
       className="space-y-2 rounded border border-slate-200 p-3 text-xs dark:border-slate-800"
     >
       <h4 className="font-semibold">PaddleOCR text comparison</h4>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1">Crop resolution
+          <select aria-label="PaddleOCR crop resolution" value={cropDpi} disabled={disabled||preview?.kind==='running'} onChange={event=>setCropDpi(Number(event.target.value))} className="rounded border border-slate-300 bg-transparent p-1 dark:border-slate-700">
+            <option value={300}>300 DPI</option><option value={450}>450 DPI</option><option value={600}>600 DPI</option>
+          </select>
+        </label>
         <Button
           type="button"
           size="sm"
@@ -122,7 +131,7 @@ export function PaddlePagePreviewPanel({
       {result?.status === 'no-text-detected' && <p role="status">PaddleOCR detected no text {noTextLocation}.</p>}
       {result && (
         <p className="text-slate-600 dark:text-slate-400">
-          {result.inputScope === 'image-regions' ? 'Scanned image regions only' : 'Original pixels'}
+          {retryCrop?'Selected source line crop':result.inputScope === 'image-regions' ? 'Scanned image regions only' : 'Original pixels'}
           {' · '}{result.rasterWidth} × {result.rasterHeight} px · Review only
         </p>
       )}
@@ -131,10 +140,11 @@ export function PaddlePagePreviewPanel({
           <p className="font-medium">Matched source lines: {comparison.pairs.length} · Different readings: {disagreements.length}</p>
           <p className="text-slate-600 dark:text-slate-400">Unmatched current: {comparison.unmatchedPrimary} · Unmatched PaddleOCR: {comparison.unmatchedAlternate}. Matching readings are not proof of accuracy. No text has been replaced.</p>
           {disagreements.length>0&&<div className="max-h-64 overflow-auto space-y-2">
-            {disagreements.map(({primary,alternate})=><div key={primary.id} className="grid grid-cols-2 gap-2 rounded border border-amber-200 p-2 dark:border-amber-800">
+            {disagreements.map(pair=>{const {primary,alternate}=pair;const crop=reviewLineCrop(pair,region?.bbox);return <div key={primary.id} className="grid grid-cols-2 gap-2 rounded border border-amber-200 p-2 dark:border-amber-800">
               <div className="min-w-0 break-words"><span className="font-semibold">Current reading</span><p className="whitespace-pre-wrap">{primary.text}</p></div>
               <div className="min-w-0 break-words"><span className="font-semibold">PaddleOCR</span><p className="whitespace-pre-wrap">{alternate.text}</p></div>
-            </div>)}
+              {crop&&<Button type="button" size="sm" variant="secondary" disabled={disabled||preview?.kind==='running'} onClick={()=>void runPreview(crop)}>Re-read source line at {cropDpi} DPI</Button>}
+            </div>;})}
           </div>}
         </section>
       )}

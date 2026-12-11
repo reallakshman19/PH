@@ -49,10 +49,13 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
  for(let i=0;i<rows.length;i++){
   const pair=asPair(rows[i],input.minGutterWidth);
   if(!pair){
-   const previous=band.at(-1),next=rows[i+1]&&asPair(rows[i+1],input.minGutterWidth);
-   // A wrapped value line must be bounded by two explicit key/value rows.
+   const previous=band.at(-1);
+   let nextIndex=i+1;
+   while(nextIndex<rows.length&&!asPair(rows[nextIndex],input.minGutterWidth))nextIndex++;
+   const next=rows[nextIndex]&&asPair(rows[nextIndex],input.minGutterWidth);
+   // Validate a complete continuation interval before claiming any line.
    // Unowned prose outside that interval stays in the existing layout path.
-   if(previous&&next&&attachContinuation(previous,rows[i],next))continue;
+   if(previous&&next&&attachContinuation(previous,rows.slice(i,nextIndex),next)){i=nextIndex-1;continue;}
    flush();continue;
   }
   const prev=band.at(-1);
@@ -137,26 +140,27 @@ function asPair(row:Item[],minGutter?:number):Pair|undefined{
  return {left,right:rightItems,l,r,y:(mid(l)+mid(r))/2,height:h,delimiter};
 }
 
-/** Associate a single intervening physical line only where the neighboring
- * explicit separator and value lanes corroborate its ownership. No lexical
- * rewrite: a continuation extends the original value, not another row. */
-function attachContinuation(previous:Pair,items:Item[],next:Pair):boolean{
- if(!previous.delimiter||!next.delimiter||previous.lastY!==undefined||!items.length)return false;
- const h=median([previous.height,next.height,...items.map(i=>i.box.height)]);
+/** Associate bounded physical lines only where the neighboring explicit
+ * separator and value lanes corroborate ownership. Mutation is atomic. */
+function attachContinuation(previous:Pair,lines:Item[][],next:Pair):boolean{
+ if(!previous.delimiter||!next.delimiter||previous.lastY!==undefined||!lines.length)return false;
+ const h=median([previous.height,next.height,...lines.flat().map(i=>i.box.height)]);
  if(!h||Math.abs(previous.l.x-next.l.x)>.6*h||
    Math.abs(previous.delimiter.box.x-next.delimiter.box.x)>.5*h||
    Math.abs(previous.r.x-next.r.x)>.6*h)return false;
- const ordered=items.slice().sort((a,b)=>a.box.x-b.box.x);
- const b=union(ordered.map(i=>i.box)),y=mid(b);
- if(Math.abs(b.x-previous.r.x)>.6*h||b.x<right(previous.delimiter.box)||
-   right(b)>Math.max(right(previous.r),right(next.r))+h||
-   ordered.some(i=>/^[:=]$/.test(i.word.text.trim())))return false;
- const a=y-previous.y,c=next.y-y;
- if(a<.85*h||a>1.8*h||c<.85*h||c>3.2*h)return false;
- // A continuation is separated from the next key by a greater pitch than
- // its own line pitch; equally spaced independent lines are ambiguous.
- if(c<=a)return false;
- previous.right=[...previous.right,...ordered];
- previous.r=union([previous.r,b]);previous.lastY=y;
+ const start=previous.r.x,end=Math.max(right(previous.r),right(next.r))+h;
+ const additions:Item[]=[];let box=previous.r,lastY=previous.y,lastPitch=0;
+ for(const items of lines){
+  if(!items.length)return false;
+  const ordered=items.slice().sort((a,b)=>a.box.x-b.box.x);
+  const b=union(ordered.map(i=>i.box)),y=mid(b),pitch=y-lastY;
+  if(Math.abs(b.x-start)>.6*h||b.x<right(previous.delimiter.box)||right(b)>end||
+    ordered.some(i=>/^[:=]$/.test(i.word.text.trim()))||pitch<.85*h||pitch>1.8*h||
+    lastPitch&&Math.abs(pitch-lastPitch)>.25*h)return false;
+  additions.push(...ordered);box=union([box,b]);lastY=y;lastPitch=pitch;
+ }
+ const gap=next.y-lastY;
+ if(gap<=lastPitch||gap>3.2*h)return false;
+ previous.right=[...previous.right,...additions];previous.r=box;previous.lastY=lastY;
  return true;
 }

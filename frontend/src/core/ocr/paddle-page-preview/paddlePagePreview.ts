@@ -15,6 +15,8 @@ export interface PaddlePagePreviewInput {
   pageIndex: number;
   pdfBytes: Uint8Array;
   region?: PdfRect;
+  /** Explicit user choice for review of a selected physical crop. */
+  cropDpi?: number;
   signal: AbortSignal;
 }
 
@@ -44,7 +46,7 @@ async function rasterizePaddleCrop(
       document.getPage(pageIndex + 1), signal, 'read PaddleOCR crop source page',
     );
     const { width, height } = sourcePage.getViewport({ scale: 1 });
-    const raster = await rasterizePdfPageForOcr({ ...options, document, scale: 300 / 72 });
+    const raster = await rasterizePdfPageForOcr({ ...options, document });
     return { ...raster, fullViewport: { width, height } };
   } finally {
     await document.destroy?.().catch(() => undefined);
@@ -56,13 +58,16 @@ export async function runPaddlePagePreview({
   pageIndex,
   pdfBytes,
   region,
+  cropDpi,
   signal,
 }: PaddlePagePreviewInput): Promise<PaddlePagePreviewResult> {
   signal.throwIfAborted();
+  if(cropDpi!==undefined&&(!Number.isFinite(cropDpi)||cropDpi<=0||cropDpi>600))throw new Error('Select a crop resolution up to 600 DPI.');
   const maxCanvasPixels = paddlePageConfig.pipeline.limits.maxPixels;
   const options: RasterizePdfPageInput = {
     pageIndex,
     region: region && { ...region },
+    ...(region ? { scale: (cropDpi ?? 300) / 72 } : {}),
     mimeType: 'image/png',
     maxCanvasPixels,
     skipNativePageRaster: true,

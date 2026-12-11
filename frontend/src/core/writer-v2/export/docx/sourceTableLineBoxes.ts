@@ -31,7 +31,7 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Ce
  const total=measures.reduce((n,m)=>n+m!.pitch*m!.count,0);
  if(total>rowHeight)return cell;
  const padding=Math.min(cell.style?.padding??0,Math.max(0,(rowHeight-total)/2));
- return {...cell,style:{...cell.style,padding},children:paragraphs.map((p,i)=>({...p,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...p.typography,before:0,after:0,linePoints: p.typography?.linePoints??measures[i]!.pitch}}))};
+ return {...cell,style:{...cell.style,padding},children:paragraphs.map((p,i)=>({...p,sourceLineMinimum:true,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...p.typography,before:0,after:0,linePoints: p.typography?.linePoints??measures[i]!.pitch}}))};
 }
 
 /** Use available browser font metrics in physical points. If the font is

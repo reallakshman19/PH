@@ -58,6 +58,18 @@ describe('shared paired-row source intelligence',()=>{
   const unrelated=w.map(x=>x.id==='continuation'?{...x,bbox:{...x.bbox,x:250}}:x);
   expect(recoverPairedRowTables({words:unrelated,pageIndex:3,coordinateOrigin:'top-left'})).toEqual([]);
  });
+ it('CF6: multiple wrapped definition lines remain owned atomically',()=>{
+  const w=[word('k1','CA',20,100,12),word('d1',':',50,100,4),word('v1','CORROSION',100,100,60),
+   word('v1b','DESIGN',100,112,40),word('v1c','ALLOWANCE',100,124,65),
+   word('k2','OD',20,144,12),word('d2',':',50,144,4),word('v2','OUTSIDE DIAMETER',100,144,110)]
+   .map(x=>({...x,source:'native-pdf' as const}));
+  const tables=recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left'});
+  expect(tables).toHaveLength(1);
+  expect(matrix(tables[0])).toEqual([['CA :','CORROSION DESIGN ALLOWANCE'],['OD :','OUTSIDE DIAMETER']]);
+  expect(tables[0].rows[0].cells[1].sourceRunIds).toEqual(['v1','v1b','v1c']);
+  const invalid=w.map(x=>x.id==='v1c'?{...x,bbox:{...x.bbox,x:250}}:x);
+  expect(recoverPairedRowTables({words:invalid,pageIndex:3,coordinateOrigin:'top-left'})).toEqual([]);
+ });
  it('GF2: partially consumed prose retains only its remaining evidence and measured bounds',()=>{
   const w=[...fixture(),word('heading','ABBREVIATIONS',290,60,86)];
   const blocks=structureRecognizedOcrPage({pageIndex:3,width:612,height:792,words:w,lines:[],detectTables:true,coordinateOrigin:'top-left',

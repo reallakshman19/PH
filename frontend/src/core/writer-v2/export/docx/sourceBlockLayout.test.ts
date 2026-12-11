@@ -48,6 +48,15 @@ describe('source line and leading image layout reconciliation',()=>{
   const output=applySourceBlockLayout([para('p')],map([['p',{x:100,y:100,width:180,height:40,lineCount:3,lineInkHeight:10,laneRight:300}]]),[setup])[0] as PortableParagraphBlock;
   expect(output.typography?.right).toBe(setup.width-setup.marginRight-300);
  });
+ it('CF4: measured source pitch is an expanding Word minimum, explicit Writer exact spacing is unchanged',async()=>{
+  const ordinary={...para('ordinary'),typography:{linePoints:10}} as PortableParagraphBlock;
+  const output=applySourceBlockLayout([para('measured')],map([['measured',{x:100,y:100,width:200,height:36,linePitch:12,lineCount:3,lineInkHeight:10}]]),[setup]);
+  expect(output[0]).toMatchObject({sourceLineMinimum:true,typography:{linePoints:12}});
+  const doc=await buildWriterDocxDocument({blocks:[...output,ordinary],assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});
+  const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+  expect(xml).toMatch(/w:line="240"[^>]*w:lineRule="atLeast"|w:lineRule="atLeast"[^>]*w:line="240"/);
+  expect(xml).toMatch(/w:line="200"[^>]*w:lineRule="exact"|w:lineRule="exact"[^>]*w:line="200"/);
+ });
  it('GF2: overlapping or captioned images remain editable inline content',()=>{
   const output=applySourceBlockLayout([image('a'),{...image('b'),caption:'Measured caption'},para('p')],map([['a',{x:80,y:130,width:40,height:25}],['b',{x:450,y:75,width:40,height:25}],['p',{x:80,y:150,width:200,height:10}]]),[setup]);
   expect((output[0] as PortableImageBlock).sourceAnchor).toBeUndefined();expect((output[1] as PortableImageBlock).sourceAnchor).toBeUndefined();

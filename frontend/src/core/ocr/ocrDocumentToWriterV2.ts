@@ -1,6 +1,6 @@
 import { throwIfAborted } from '../cancellation/operationCancellation';
 import { findContinuedTablePairs } from './ocrContinuedTableHeaders';
-import { sourceTextEditorState } from './nativeOcrTextRuns';
+import { reflowSourceParagraph,sourceTextEditorState } from './nativeOcrTextRuns';
 import { indexOcrSourcePages } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
@@ -37,6 +37,8 @@ export interface OcrWriterConversionOptions {
   now?: string;
   /** Original evidence may contain conflicts withheld from positioned projection. */
   continuationEvidence?:OcrDocumentResult;
+  /** Auto-flow Word only: remove corroborated physical paragraph wraps. */
+  reflowSourceParagraphs?:boolean;
 }
 
 export interface OcrDocumentToWriterConversionResult {
@@ -118,7 +120,8 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     const page = sortPageBlocksInReadingOrder(rawPage);
     const blocks = page.blocks ?? [];
 
-    blocks.forEach((block, bIdx) => {
+    blocks.forEach((sourceBlock, bIdx) => {
+      const block=options.reflowSourceParagraphs&&sourceBlock.type==='paragraph'?reflowSourceParagraph(sourceBlock):sourceBlock;
       const confidence = block.confidence ?? 1.0;
       if (block.type !== 'table' && confidence < minConfidence) lowConfidenceCount++;
 
