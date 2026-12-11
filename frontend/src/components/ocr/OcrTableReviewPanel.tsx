@@ -5,6 +5,7 @@ import {
   Table2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import type {TableReviewActionResult} from './workflow/saveOcrTableReviewCorrections';
 import {reconcileTableReviewDraft} from '@/core/ocr/reconcileTableReviewDraft';
 import type { WriterTableData } from '@/core/writer-v2/types';
 import type { OcrTableBlock, OcrAffineTransform } from '@/core/ocr/types';
@@ -22,8 +23,10 @@ export interface OcrTableReviewPanelProps {
   tableBlock: OcrTableBlock | null;
   onAcceptTable?: (tableData: WriterTableData, model: OcrTableReviewModel) => void;
   viewportTransform?: OcrAffineTransform;
-  onSaveCorrections?: (model:OcrTableReviewModel)=>{saved:number;notice:string};
-  onRevertCorrections?:()=>{saved:number;notice:string};
+  onSaveCorrections?: (model:OcrTableReviewModel)=>TableReviewActionResult;
+  onRevertCorrections?:()=>TableReviewActionResult;
+  readCurrentTable?:()=>OcrTableBlock|undefined;
+  focusCell?:{id:string;request:number};
   inserting?:boolean;
   directInsertion?:boolean;
 }
@@ -34,12 +37,15 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
   viewportTransform,
   onSaveCorrections,
   onRevertCorrections,
+  readCurrentTable,focusCell,
   inserting=false,
   directInsertion=true,
 }) => {
   const [model, setModel] = React.useState<OcrTableReviewModel | null>(null);
   const [saveNotice,setSaveNotice]=React.useState('');
   const savedDraft=React.useRef<OcrTableReviewModel|null>(null);
+  const panelRef=React.useRef<HTMLDivElement|null>(null);
+  const lastFocus=React.useRef<number|undefined>(undefined);
 
   React.useEffect(() => {
     if (!tableBlock) {
@@ -53,6 +59,21 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
     // created slots or the user's chosen presentation of the same table.
     setModel(reconcileTableReviewDraft(draft,next));
   }, [tableBlock, viewportTransform]);
+
+  React.useEffect(()=>{
+    if(!focusCell||lastFocus.current===focusCell.request||!panelRef.current)return;
+    const elements=Array.from(panelRef.current.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('[data-source-cell-id]')).filter(el=>el.dataset.sourceCellId===focusCell.id);
+    if(elements.length!==1)return;
+    lastFocus.current=focusCell.request;
+    elements[0].focus({preventScroll:true});elements[0].scrollIntoView?.({block:'nearest',inline:'nearest'});
+  },[focusCell,model]);
+  const discardDraft=()=>{
+    const latest=readCurrentTable?readCurrentTable():tableBlock;
+    if(!latest){setSaveNotice('Current source table unavailable. Local edits retained for review.');return;}
+    savedDraft.current=null;
+    setModel(createOcrTableReviewModel(latest,{useFirstRowAsHeader:true,viewportTransform}));
+    setSaveNotice('Unsaved table edits discarded. Saved source corrections retained.');
+  };
 
   if (!tableBlock || !model) {
     return (
@@ -77,6 +98,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
   return (
     <div
       className="rounded border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950"
+      ref={panelRef}
       data-testid="ocr-table-review-panel"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -133,6 +155,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
                     className="w-full rounded border border-slate-300 bg-white px-1 py-0.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                     value={column.label}
                     data-testid="ocr-table-column-label"
+                    data-source-cell-id={column.sourceCellId}
                     onChange={(event) => {
                       const value = event.currentTarget.value;
                       setModel((current) =>
@@ -174,6 +197,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
                         className="min-h-12 w-full resize-y rounded border border-slate-300 bg-white px-1 py-0.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                         value={cell.text}
                         data-testid="ocr-table-cell-input"
+                        data-source-cell-id={cell.sourceCellId}
                         onChange={(event) => {
                           const value = event.currentTarget.value;
                           setModel((current) =>
@@ -212,10 +236,10 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
           {model.rows.length} rows × {model.columns.length} columns
         </div>
 
-        {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={()=>{savedDraft.current=null;setModel(createOcrTableReviewModel(tableBlock,{useFirstRowAsHeader:true,viewportTransform}));setSaveNotice('Unsaved table edits discarded. Saved source corrections retained.');}}>Discard unsaved edits</Button>}
-        {onRevertCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={()=>{savedDraft.current=null;const result=onRevertCorrections();setSaveNotice(result.notice);}}>Revert saved table corrections</Button>}
+        {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={discardDraft}>Discard unsaved edits</Button>}
+        {onRevertCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={()=>{savedDraft.current=null;const result=onRevertCorrections();if(result.table)setModel(createOcrTableReviewModel(result.table,{useFirstRowAsHeader:true,viewportTransform}));setSaveNotice(result.notice);}}>Revert saved table corrections</Button>}
         {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting}
-          onClick={()=>{const result=onSaveCorrections(model);if(result.saved)savedDraft.current=model;setSaveNotice(result.notice);}}>Save corrections</Button>}
+          onClick={()=>{const result=onSaveCorrections(model);if(result.table){const rebased=reconcileTableReviewDraft(model,createOcrTableReviewModel(result.table,{useFirstRowAsHeader:true,viewportTransform}));savedDraft.current=rebased;setModel(rebased);}setSaveNotice(result.notice);}}>Save corrections</Button>}
         <Button
           type="button"
           size="sm"

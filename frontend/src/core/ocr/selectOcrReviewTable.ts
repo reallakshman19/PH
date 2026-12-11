@@ -21,3 +21,11 @@ export function listOcrReviewTables(result: OcrDocumentResult, selectedPages: re
 export function selectOcrReviewTable(result: OcrDocumentResult, selectedPages: readonly number[]): OcrTableBlock | null {
   return listOcrReviewTables(result,selectedPages)[0]?.block??null;
 }
+
+/** Physical source review must target a unique cell, not merely the first
+ * detected table or an identical text value in another cell. */
+export function findOcrReviewCellOwner(tables:ReturnType<typeof listOcrReviewTables>,target:{pageIndex:number;pageId?:OcrTableBlock['pageId'];blockId:string;cellId:string}){
+ const pageTables=tables.filter(t=>t.block.pageIndex===target.pageIndex&&t.block.pageId===target.pageId);
+ const owners=pageTables.flatMap(t=>(t.block.rows??[]).flatMap(r=>r.cells.filter(c=>c.id===target.cellId).map(()=>t)));
+ return owners.length===1&&owners[0].block.id===target.blockId?owners[0]:undefined;
+}

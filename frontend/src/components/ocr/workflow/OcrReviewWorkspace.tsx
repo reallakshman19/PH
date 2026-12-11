@@ -4,7 +4,7 @@ import type { OcrJobRunnerPageInput } from '@/core/ocr/ocrJobRunner';
 import { useShallow } from 'zustand/react/shallow';
 import { useOcrStore } from '@/core/ocr/ocrStore';
 import type { OcrTableBlock } from '@/core/ocr/types';
-import { listOcrReviewTables } from '@/core/ocr/selectOcrReviewTable';
+import { listOcrReviewTables,findOcrReviewCellOwner } from '@/core/ocr/selectOcrReviewTable';
 import type { OcrExecutionPolicy } from '@/core/ocr/ocrExecutionPolicy';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import {
@@ -129,6 +129,8 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     ? listOcrReviewTables(currentResult, selectedPages)
     : [], [currentResult, selectedPages]);
   const [tableChoice,setTableChoice]=React.useState<{document:string;key:string}|null>(null);
+  const [cellFocus,setCellFocus]=React.useState<{document:string;key:string;id:string;request:number}|null>(null);
+  const focusSequence=React.useRef(0);
   const documentTable = (tableChoice?.document===documentFingerprint
     ? documentTables.find(table=>table.key===tableChoice.key) : undefined)??documentTables[0];
   const documentTableBlock=documentTable?.block??null;
@@ -229,8 +231,8 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
             lowConfidenceCount={currentLowConfidenceWords.length}
           />
           <NativeReadingReviewPanel result={currentResult} pdfBytes={useOcrStore.getState().sourceFingerprintMismatch?null:pdfBytes} onInspect={target=>{
-            const matching=documentTables.filter(table=>table.block.pageIndex===target.pageIndex&&table.block.id===target.ref.blockId&&(!target.pageId||table.block.pageId===target.pageId));
-            if(target.ref.cellId&&matching.length===1)setTableChoice({document:documentFingerprint,key:matching[0].key});
+            const matching=target.ref.cellId?findOcrReviewCellOwner(documentTables,{pageIndex:target.pageIndex,pageId:target.pageId,blockId:target.ref.blockId,cellId:target.ref.cellId}):undefined;
+            if(matching&&target.ref.cellId){setLastRegionTableBlock(null);setTableChoice({document:documentFingerprint,key:matching.key});setCellFocus({document:documentFingerprint,key:matching.key,id:target.ref.cellId,request:++focusSequence.current});}
             useOcrStore.getState().focusOcrTarget({documentFingerprint,pageId:target.pageId,pageIndex:target.pageIndex,bbox:target.ref.ownerRect,targetId:target.ref.cellId??target.ref.blockId,source:'search',label:'Source visibility review'});
           }}/>
           <OcrConfidenceLegend compact />
@@ -317,6 +319,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           viewportTransform={regionTableBlock?undefined:documentTable?.viewportTransform}
           geometryProvenance={regionTableBlock?selectedRegion?.geometryProvenance:documentTable?.geometryProvenance}
           persistSourceCorrections={!regionTableBlock}
+          focusCell={!regionTableBlock&&cellFocus?.document===documentFingerprint&&cellFocus.key===documentTable?.key?cellFocus:undefined}
           documentFingerprint={documentFingerprint}
           tableBlock={activeTableBlock}
           selectedRegion={regionTableBlock ? selectedRegion : null}

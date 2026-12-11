@@ -122,8 +122,10 @@ test('native Table Review saves, re-edits, reopens and reverts its source correc
  const input=cells.nth(index);
  await input.fill('-9.70');await panel.getByRole('button',{name:'Save corrections',exact:true}).click();
  await expect(panel.getByRole('status')).toContainText('1 source correction(s) saved.');
+ await expect(input).toHaveValue('-9.70');
  await input.fill('-9.71');await panel.getByRole('button',{name:'Save corrections',exact:true}).click();
  await expect(panel.getByRole('status')).toContainText('1 source correction(s) saved.');
+ await expect(input).toHaveValue('-9.71');
  await input.fill('-9.99');await panel.getByRole('button',{name:'Discard unsaved edits',exact:true}).click();await expect(input).toHaveValue('-9.71');
  const save=async(p:import('@playwright/test').Page)=>{
   await p.getByRole('tab',{name:'Write',exact:true}).click();
