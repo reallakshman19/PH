@@ -3,6 +3,7 @@ import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOu
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
 import { cloneOcrAffineTransform } from './ocrViewportGeometry';
+import {cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
 import type { OcrCorrection } from './ocrCorrections';
 import { isOcrRegionImageCleanup, type OcrRegion } from './ocrRegionModel';
 import type { OcrWriterInsertionQueueState } from './ocrWriterInsertion';
@@ -437,6 +438,7 @@ export function normalizeOcrDocumentResultFingerprint(
       return {
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
+        nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
         unlocatedText: Array.isArray(page.unlocatedText) ? page.unlocatedText.filter((text) => typeof text === 'string') : undefined,
         words: page.words?.map((word) => ({
         ...word,

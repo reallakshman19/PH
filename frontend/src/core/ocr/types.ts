@@ -213,6 +213,8 @@ export interface OcrPageResult {
   status: OcrPageStatus;
   /** Source ownership and order already established by common page structure. */
   structureReadingOrder?:boolean;
+  /** Original PDF reading references whose visible projection lacks paint evidence. No stored text. */
+  nativeStoredReadingReferences?: import('./nativeStoredReadingRefs').NativeStoredReadingReference[];
   /** Verified PDF-user-space painted image footprints, not decoded asset IDs. Distinct placements are retained. */
   sourceImageRegions?: PdfRect[];
   /** Bounding boxes are in fixed unrotated source PDF user space. */
