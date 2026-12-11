@@ -114,7 +114,7 @@ export function PaddlePagePreviewPanel({
   const resultText = result?.lines.join('\n');
   const wordAlternative=result&&wordReview?wordCropAlternative(result,wordReview.word,region?.bbox):undefined;
   const retryCrop=preview?.kind==='complete'?preview.crop:undefined;
-  const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,retryCrop??region?.bbox,Boolean(retryCrop??region?.bbox)):undefined,[primaryPage,pageIndex,result,region,retryCrop]);
+  const comparison=React.useMemo(()=>!wordReview&&result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,retryCrop??region?.bbox,Boolean(retryCrop??region?.bbox)):undefined,[primaryPage,pageIndex,result,region,retryCrop,wordReview]);
   const disagreements=comparison?.pairs.filter(pair=>!pair.agrees)??[];
   const targetLabel = wordReview?'selected word':region ? 'area' : `page ${pageIndex + 1}`;
   const noTextLocation = result?.inputScope === 'image-regions' ? 'in the scanned image regions'

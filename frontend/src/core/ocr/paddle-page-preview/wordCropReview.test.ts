@@ -36,3 +36,12 @@ it('GF: overlapping owners, unknown viewport and zero requested margin do not ex
  expect(measuredWordReviewCrop(doc,'source',word,4)).toEqual(bbox);
  expect(measuredWordReviewCrop(d,'source',word,0)).toEqual(bbox);
 });
+
+
+describe('physical word review ownership',()=>{
+ it('CF: foreign physical page word cannot authorize a crop',()=>{expect(measuredWordReviewCrop({...doc,pages:[{...doc.pages[0],words:[{...word,pageIndex:1}]}]},'source',word)).toBeUndefined();});
+ it('CF: conflicting persisted word page identity cannot authorize a crop',()=>{const physical={...doc,pages:[{...doc.pages[0],pageId:'physical-a' as NonNullable<OcrWord['pageId']>,words:[{...word,pageId:'physical-b' as NonNullable<OcrWord['pageId']>}]}]};expect(measuredWordReviewCrop(physical,'source',{...word,pageId:physical.pages[0].pageId})).toBeUndefined();});
+ it('CF: duplicate source word identities cannot authorize a crop',()=>{expect(measuredWordReviewCrop({...doc,pages:[{...doc.pages[0],words:[word,word]}]},'source',word)).toBeUndefined();});
+ it('GF: uniquely owned legacy page without persistent ID retains original exact crop',()=>{expect(measuredWordReviewCrop(doc,'source',word)).toEqual(bbox);});
+ it('GF: foreign neighbor does not expand otherwise valid crop',()=>{const d:OcrDocumentResult={...doc,pages:[{...doc.pages[0],width:100,height:100,viewportTransform:[1,0,0,-1,0,100],words:[word,{...word,id:'foreign',pageIndex:1,bbox:{x:80,y:30,width:10,height:10}}]}]};expect(measuredWordReviewCrop(d,'source',word,4)).toEqual(bbox);});
+});

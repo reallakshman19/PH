@@ -8,3 +8,12 @@ describe('physical raster prose margins',()=>{
  it('CF: rejects a foreign page or duplicate word identity as margin evidence',()=>{for(const words of [[{...word,pageIndex:1}],[word,word]])expect(sourceDocxPageSetup({...page,words})?.marginLeft).toBe(72);});
  it('GF: no source transform or detached coordinates retain existing margins',()=>{expect(sourceDocxPageSetup({...page,viewportTransform:undefined})?.marginLeft).toBe(72);expect(sourceDocxPageSetup({...page,words:[{...word,bbox:{...word.bbox,x:200}}]})?.marginLeft).toBe(72);});
 });
+
+
+describe('exclusive physical prose margin ownership',()=>{
+ it('CF: two competing blocks cannot both establish a margin',()=>{expect(sourceDocxPageSetup({...page,blocks:[page.blocks[0],{...page.blocks[0],id:'other'}]})?.marginLeft).toBe(72);});
+ it('CF: legacy pageNumber must not allow foreign page words',()=>{expect(sourceDocxPageSetup({...page,pageIndex:undefined,pageNumber:2})?.marginLeft).toBe(72);});
+ it('CF: duplicated word claims within one block are not source authority',()=>{expect(sourceDocxPageSetup({...page,blocks:[{...page.blocks[0],wordIds:['a','a']}]})?.marginLeft).toBe(72);});
+ it('GF: uniquely owned legacy pageNumber resolves correct physical page',()=>{expect(sourceDocxPageSetup({...page,pageIndex:undefined})?.marginLeft).toBe(12);});
+ it('GF: native witnessed source geometry is not changed by raster custody rules',()=>{expect(sourceDocxPageSetup({...page,words:[],blocks:[{...page.blocks[0],source:'native-pdf'}]})?.marginLeft).toBe(12);});
+});

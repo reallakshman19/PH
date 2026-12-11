@@ -10,7 +10,7 @@ export function measuredWordReviewCrop(document:OcrDocumentResult|null,documentF
  const pages=document.pages.filter((page,i)=>resolveOcrSourcePageIndex(page,i)===word.pageIndex);
  if(pages.length!==1||pages[0].geometryProvenance!=='pdf-user-space-v2'||word.pageId&&pages[0].pageId!==word.pageId)return;
  const matching=pages[0].words?.filter(w=>w.id===word.id)??[];
- if(matching.length!==1||matching[0].text!==word.text||!same(matching[0].bbox,word.bbox))return;
+ if(matching.length!==1||matching[0].pageIndex!==word.pageIndex||matching[0].pageId!==word.pageId||(pages[0].pageId!==undefined&&matching[0].pageId!==pages[0].pageId)||matching[0].text!==word.text||!same(matching[0].bbox,word.bbox))return;
  if(!Number.isFinite(margin)||margin<=0)return {...word.bbox};
  const page=pages[0],t=page.viewportTransform,inv=t&&invertAffineMatrix([...t]);
  if(!t||!inv||!Number.isFinite(page.width)||!Number.isFinite(page.height)||page.width!<=0||page.height!<=0)return {...word.bbox};
@@ -19,7 +19,7 @@ export function measuredWordReviewCrop(document:OcrDocumentResult|null,documentF
  let x=Math.max(0,b.x-margin),y=Math.max(0,b.y-margin),r=Math.min(page.width!,right+margin),z=Math.min(page.height!,bottom+margin);
  for(const w of page.words??[]){
   if(w===matching[0])continue;
-  if(!valid(w.bbox))return {...word.bbox};
+  if(w.pageIndex!==word.pageIndex||w.pageId!==matching[0].pageId||!valid(w.bbox))return {...word.bbox};
   const q=projectRectWithAffineTransform(w.bbox,t),qr=q.x+q.width,qb=q.y+q.height;
   if(q.x>=r||qr<=x||q.y>=z||qb<=y)continue;
   // A neighboring measured word is not part of this crop. A pre-existing

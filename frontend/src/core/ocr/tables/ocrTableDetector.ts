@@ -70,9 +70,14 @@ export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
   }
 
   // 1. Group words into horizontal row bands based on vertical overlap
-  const paired = minColumns <= 2 ? recoverPairedRowTables({words,pageIndex,coordinateOrigin,minRows,minGutterWidth}) : [];
+  // Page-local duplicate IDs are ambiguous ownership, not extra readings.
+  // Leave them in the original OCR result instead of claiming a table cell.
+  const local=words.filter(word=>word.pageIndex===pageIndex);
+  const counts=new Map<string,number>();for(const word of local)counts.set(word.id,(counts.get(word.id)??0)+1);
+  const owned=local.filter(word=>counts.get(word.id)===1&&[word.bbox.x,word.bbox.y,word.bbox.width,word.bbox.height].every(Number.isFinite)&&word.bbox.width>0&&word.bbox.height>0);
+  const paired = minColumns <= 2 ? recoverPairedRowTables({words:owned,pageIndex,coordinateOrigin,minRows,minGutterWidth}) : [];
   const pairedIds=new Set(paired.flatMap(table=>table.wordIds??[]));
-  const rows = clusterWordsIntoRows(words.filter(word=>word.pageIndex===pageIndex&&!pairedIds.has(word.id)), coordinateOrigin);
+  const rows = clusterWordsIntoRows(owned.filter(word=>!pairedIds.has(word.id)), coordinateOrigin);
   if (rows.length < minRows) {
     return paired;
   }
@@ -404,10 +409,12 @@ function buildTableBlock(input: {
       cellWords.sort((a, b) => a.bbox.x - b.bbox.x);
       const text = cellWords.map((w) => w.text).join(' ').trim();
 
-      const confidences = cellWords.map((w) => w.confidence).filter((c) => c > 0);
+      // OCR's shared contract is fractional [0,1]. Legacy percent input
+      // can occur in older imported results. Unknown readings stay unknown.
+      const confidences = cellWords.map(({confidence:c})=>Number.isFinite(c)&&c>=0&&c<=100?(c>1?c/100:c):0);
       const cellConfidence = confidences.length > 0
-        ? Math.round(confidences.reduce((a, b) => a + b, 0) / confidences.length)
-        : (text.length > 0 ? 80 : 0);
+        ? confidences.reduce((a, b) => a + b, 0) / confidences.length
+        : 0;
 
       if (confidences.length > 0) {
         tableConfidenceSum += cellConfidence;
@@ -448,8 +455,8 @@ function buildTableBlock(input: {
   };
 
   const tableConfidence = tableConfidenceCount > 0
-    ? Math.round(tableConfidenceSum / tableConfidenceCount)
-    : 85;
+    ? tableConfidenceSum / tableConfidenceCount
+    : 0;
 
   return {
     id: `ocr-table-${pageIndex}-${tableIndex + 1}`,
