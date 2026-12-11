@@ -5,6 +5,7 @@ import { finalizeCoverageSnapshot } from './ocrCoverage';
 import {bindNativeReadingReferences,cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
 import {
   cloneOcrAffineTransform,
+  cloneNativeLineBaseline,
   rotateViewportTransformClockwise,
 } from './ocrViewportGeometry';
 import type { OcrCorrection } from './ocrCorrections';
@@ -483,6 +484,7 @@ export function transformOcrPageResult(
     bbox: rotateRect(line.bbox),
     rect: line.rect ? rotateRect(line.rect) : undefined,
     wordIds: [...line.wordIds],
+    nativeBaseline: nativePdfSpace&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
   }));
 
   const blocks = page.blocks.map((block) => {
@@ -573,6 +575,7 @@ function cloneOcrDocumentResult(document: OcrDocumentResult): OcrDocumentResult 
           bbox: { ...line.bbox },
           rect: line.rect ? { ...line.rect } : undefined,
           wordIds: [...line.wordIds],
+          nativeBaseline: page.geometryProvenance==='pdf-user-space-v2'&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
         })),
         blocks: page.blocks.map((block) => ({
           ...block,
