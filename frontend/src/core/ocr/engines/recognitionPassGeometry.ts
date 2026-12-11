@@ -58,3 +58,13 @@ export function preservesRecognitionEvidence(primary:readonly Reading[],alternat
  }
  return true;
 }
+
+/** Optional rule-cleaned read: additive measured evidence only. No alternate
+ * can replace an unchanged complete reading just because it scores higher. */
+export function chooseRuleRecoveryReading(primary:readonly Reading[],alternate:readonly Reading[],primaryConfidence:number,alternateConfidence:number):boolean{
+ const a=primary.filter(w=>text(w)),b=alternate.filter(w=>text(w));
+ if(b.length<=a.length||![primaryConfidence,alternateConfidence].every(Number.isFinite)||!preservesRecognitionEvidence(a,b))return false;
+ const positions=new Set<string>();
+ for(const w of b){const p=box(w);if(!p)return false;const key=[p.x0,p.y0,p.x1,p.y1].join(':');if(positions.has(key))return false;positions.add(key);}
+ return alternateConfidence*Math.log2(b.length+1)>primaryConfidence*Math.log2(a.length+1);
+}

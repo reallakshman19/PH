@@ -23,6 +23,9 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
   if(local.length<4||local.some(({word,box})=>counts.get(word.id)!==1||!contains(region,box,evidence.tolerance)))continue;
   const table=ruledTableFromGeometry({region,lines,words:local.map(i=>i.word),pageIndex:page.pageIndex,source:'ocr-straight-rules',transform:inv,tolerance:evidence.tolerance});
   if(!table)continue;
+  const byPixelId=new Map(local.map(i=>[i.word.id,i.box]));
+  const cells=table.rows.flatMap(row=>row.cells),ids=cells.flatMap(cell=>cell.wordIds??[]);
+  if(ids.length!==local.length||new Set(ids).size!==local.length||cells.some(cell=>(cell.wordIds??[]).some(id=>{const b=byPixelId.get(id);return !b||!contains(cell.bbox,b,evidence.tolerance);})))continue;
   const restore=(r:PdfRect)=>projectRectWithAffineTransform(r,t);
   const byId=new Map(local.map(({word})=>[word.id,word]));
   const rows=table.rows.map(row=>({...row,cells:row.cells.map(cell=>{
@@ -36,7 +39,8 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
    return {...cell,bbox,...(inferredInkLeft===undefined?{}:{inferredInkLeft})};
   })}));
   const rect=restore(table.rect);
-  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n')});
+  const unread=cells.filter(cell=>!cell.text.trim()).length;
+  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[])]});
  }
  const claims=new Map<string,number>();for(const table of tables)for(const id of table.wordIds??[])claims.set(id,(claims.get(id)??0)+1);
  return tables.filter(table=>(table.wordIds??[]).every(id=>claims.get(id)===1));
