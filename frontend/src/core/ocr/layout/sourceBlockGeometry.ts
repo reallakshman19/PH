@@ -52,7 +52,13 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
   const words=(line.wordIds??[]).flatMap(id=>byWord.get(id)??[]).map(w=>({w,box:projectRectWithAffineTransform(w.bbox,transform)})).sort((a,b)=>a.box.x-b.box.x);
   return words.length>=2&&isSourceNoteMarker(words[0].w.text,block.nativeTextRuns?.[0]?.fontFamily)&&line.text.includes('\t')&&Math.abs(words[0].box.x-firstWords[0].box.x)<=words[0].box.width&&Math.abs(words[1].box.x-bodyStart)<=words[0].box.width;
  });
- return {...rect,...(Number.isFinite(laneRight)?{laneRight}:{}),...(linePitch?{linePitch}:{}),
+ // Width evidence is in the original owned line order, never in sorted
+ // bounding-box order. A different start, stale owner or changed literal
+ // keeps the established editable layout rather than fabricating spacing.
+ const lineAdvances=exactNativeLines&&block.type==='paragraph'&&bodyStart===undefined&&baselines?.every(y=>y!==undefined)
+  &&baselines.every((y,i)=>i===0||y!>baselines[i-1]!)&&lines.every(r=>[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0&&Math.abs(r.x-rect.x)<=1/20)
+  ?sourceLines.map(line=>({text:line.text,width:projectRectWithAffineTransform(line.bbox,transform).width})):undefined;
+ return {...rect,...(lineAdvances?{lineAdvances}:{}),...(Number.isFinite(laneRight)?{laneRight}:{}),...(linePitch?{linePitch}:{}),
   ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height)),...(exactNativeLines?{exactNativeLines:true}:{})}:{}),...(bodyStart!==undefined?{hangingBodyX:bodyStart,...(repeatedMarker?{repeatedMarker:true}:{})}:{})};
 }
 }

@@ -1,5 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {applySourceBlockLayout,type SourceBlockRect} from './sourceBlockLayout';
+import {fitSourceParagraphAdvances,sourceSpaceAdvance} from './sourceTableLineBoxes';
 import {WRITER_PAGE_PRESETS} from '../../types';
 import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock,PortableTableBlock} from './types';
 import {buildWriterDocxDocument} from './buildWriterDocxDocument';
@@ -103,4 +104,31 @@ it('CF: source-only measured alignment preserves native text origin without chan
  const fixed=applySourceBlockLayout([table],map([['table',{x:100,y:100,width:100,height:40}]]),[setup]);
  const render=async(blocks:PortableExportBlock[])=>{const result=await buildWriterDocxDocument({blocks,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});return(await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');};
  const physical=await render(fixed),flow=await render([table]);expect(physical).toContain('w:val="left"');expect(physical).toMatch(/<w:left [^>]*w:w="500"/);expect(flow).toContain('w:val="right"');expect(flow).toMatch(/<w:left [^>]*w:w="40"/);
+});
+
+describe('measured native whitespace advance',()=>{
+ it('CF: positive width difference is apportioned only to real spaces at twip resolution',()=>{
+  const delta=sourceSpaceAdvance(100.13,90,4)!;
+  expect(delta).toBe(2.5);
+  expect(90+4*delta).toBeLessThanOrEqual(100.13);
+  expect(sourceSpaceAdvance(90,100,4)).toBeUndefined();
+  expect(sourceSpaceAdvance(100,90,0)).toBeUndefined();
+  expect(sourceSpaceAdvance(NaN,90,4)).toBeUndefined();
+ });
+ it('CF: changed text, missing evidence and authored spacing are not overwritten',()=>{
+  const input=para('source');
+  expect(fitSourceParagraphAdvances(input,[{text:'Changed',width:200}],300)).toBe(input.children);
+  expect(fitSourceParagraphAdvances(input,undefined,300)).toBe(input.children);
+  const authored={...input,children:[{text:input.children[0].text,style:{...input.children[0].style,letterSpacing:1}}]};
+  expect(fitSourceParagraphAdvances(authored,[{text:authored.children[0].text,width:200}],300)).toBe(authored.children);
+ });
+ it('GF: existing Word character spacing serializes measured spaces without changing literal text or size',async()=>{
+  const input=para('source');
+  const delta=sourceSpaceAdvance(100,90,2)!;
+  const output={...input,children:[{text:'A',style:{fontSize:10}},{text:' ',style:{fontSize:10,letterSpacing:delta}},{text:'B',style:{fontSize:10}}]};
+  const doc=await buildWriterDocxDocument({blocks:[output],assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});
+  const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+  expect(xml).toContain('w:spacing w:val="100"');
+  expect(xml).toContain('w:sz w:val="20"');expect(xml).toContain('>A</w:t>');expect(xml).toContain('>B</w:t>');
+ });
 });

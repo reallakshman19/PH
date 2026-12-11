@@ -64,3 +64,20 @@ describe('baseline custody across existing projections',()=>{
   expect(pitch({...observed,geometryProvenance:undefined})).toBeUndefined();
  });
 });
+
+describe('exclusive measured line advance custody',()=>{
+ const block:OcrAnyBlock={...a,source:'native-pdf'};
+ const observed:OcrPageResult={...page,blocks:[block,b],lines:page.lines!.map((line,i)=>({...line,source:'native-pdf' as const,blockId:'a',nativeBaseline:{origin:[30,512-i*12],axis:[1,0]}}))};
+ const rect={x:30,y:80,width:120,height:20};
+ const read=(p:OcrPageResult,target=block)=>measureSourceBlockGeometry(p,target,rect).lineAdvances;
+ it('CF: retains the distinct measured advance in physical source order',()=>expect(read(observed)).toEqual([{text:'First',width:80},{text:'Second',width:90}]));
+ it('CF: rejects changed text, competing owner and foreign page',()=>{
+  expect(read(observed,{...block,text:'Changed\nSecond'})).toBeUndefined();
+  expect(read({...observed,blocks:[block,{...b,lineIds:['a1']}]})).toBeUndefined();
+  expect(read({...observed,lines:[observed.lines![0],{...observed.lines![1],pageIndex:1}]})).toBeUndefined();
+ });
+ it('CF: a different line start cannot be distributed as ordinary spaces',()=>{
+  const second=observed.lines![1];
+  expect(read({...observed,lines:[observed.lines![0],{...second,bbox:{...second.bbox,x:35}}]})).toBeUndefined();
+ });
+});

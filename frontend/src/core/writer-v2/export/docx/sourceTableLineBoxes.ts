@@ -1,4 +1,5 @@
-import type {PortableTableBlock,PortableTableCellStyle} from './types';
+import type {PortableTableBlock,PortableTableCellStyle,PortableParagraphBlock,PortableHeadingBlock,PortableInlineText} from './types';
+import {ptToHalfPoints} from './docxUnits';
 type Cell=PortableTableBlock['rows'][number]['cells'][number];
 /** Keep a measured row minimum, not a fixed height. When a nonspanning cell
  * has complete native font metrics, use a conservative measured line-box
@@ -40,6 +41,18 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Ce
 type Run=Extract<Cell['children'][number],{type:'paragraph'}>['children'][number];
 type LineMetrics={count:number;inkHeight:number};
 let measurementCanvas:HTMLCanvasElement|undefined;
+let offscreenContext:OffscreenCanvasRenderingContext2D|null|undefined;
+/** Reuse the established canvas font measurement for prose and tables. */
+function sourceMeasureContext(){
+ try{
+  if(typeof document!=='undefined'&&document.fonts){
+   if(!measurementCanvas||measurementCanvas.ownerDocument!==document)measurementCanvas=document.createElement('canvas');
+   return measurementCanvas.getContext('2d');
+  }
+  if(typeof OffscreenCanvas!=='undefined')return offscreenContext??=new OffscreenCanvas(1,1).getContext('2d');
+ }catch{return null;}
+ return null;
+}
 /** Count legal whitespace boundaries across style runs; never invent a
  * break inside an engineering identifier split into differently styled runs. */
 function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined,insets:PortableTableCellStyle['sourceInsets']):LineMetrics|undefined{
@@ -47,11 +60,7 @@ function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:numb
  if(!width||!Number.isFinite(width)||typeof document==='undefined'||!document.fonts)return explicit;
  const available=width-(insets?.left??padding??0)-(insets?.right??padding??0)-(left??0)-(right??0);
  if(available<=0)return undefined;
- let context:CanvasRenderingContext2D|null;
- try{
-  if(!measurementCanvas||measurementCanvas.ownerDocument!==document)measurementCanvas=document.createElement('canvas');
-  context=measurementCanvas.getContext('2d');
- }catch{return explicit;}
+ const context=sourceMeasureContext();
  if(!context)return explicit;
  let count=1,used=0,pendingSpace=0,word=0,ascent=0,descent=0;
  const flushWord=()=>{
@@ -79,4 +88,51 @@ function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:numb
  }
  if(!flushWord())return;
  return {count,inkHeight:ascent+descent};
+}
+
+/** Keep physical source whitespace advances in the existing Word run-spacing
+ * contract. Do not change text, font sizes or natural-flow paragraphs. */
+export function fitSourceParagraphAdvances(block:PortableParagraphBlock|PortableHeadingBlock, measurements:readonly {text:string;width:number}[]|undefined, available:number):PortableInlineText[]{
+ const original=block.children;
+ if(!Number.isFinite(available)||available<=0||block.type!=='paragraph'||!measurements?.length||measurements.some(l=>l.text.includes('\n'))||block.direction==='rtl'||(block.alignment&&block.alignment!=='left')||
+  original.some(r=>r.href||r.style.script||r.style.letterSpacing!==undefined||/[\t\p{Script=Arabic}\p{Script=Hebrew}]/u.test(r.text)))return original;
+ const text=original.map(r=>r.text).join('');
+ if(text!==measurements.map(l=>l.text).join('\n'))return original;
+ // Use the host's real font metrics and the same half-point rounding as Word.
+ // If a face or metric is unavailable, preserve the ordinary editable text.
+ const ctx=sourceMeasureContext();
+ if(!ctx)return original;
+ const lines:PortableInlineText[][]=[[]],breaks:PortableInlineText[]=[];
+ for(const run of original){
+  const parts=run.text.split('\n');
+  for(let i=0;i<parts.length;i++){
+   if(i){breaks.push({...run,text:'\n'});lines.push([]);}
+   if(parts[i])lines.at(-1)!.push({...run,text:parts[i]});
+  }
+ }
+ let changed=false;
+ const fitted=lines.flatMap((runs,index)=>{
+  const before=index?[breaks[index-1]]:[];
+  const measured=measurements[index].width;
+  const count=runs.reduce((n,r)=>n+(r.text.match(/ /g)?.length??0),0);
+  if(!count||!Number.isFinite(measured)||measured<=0||measured>available||runs.some(r=>!r.style.fontFamily||!r.style.fontSize||!Number.isFinite(r.style.fontSize)||r.style.fontSize<=0||/[^\S ]/u.test(r.text)))return [...before,...runs];
+  let natural=0;
+  for(const run of runs){
+   const s=run.style,font=(s.italic?'italic ':'')+(s.bold?'bold ':'')+ptToHalfPoints(s.fontSize!)/2+'pt '+JSON.stringify(s.fontFamily);
+   if(typeof document!=='undefined'&&document.fonts&&!document.fonts.check(font,run.text))return [...before,...runs];
+   ctx!.font=font;natural+=ctx!.measureText(run.text).width*72/96;
+  }
+  const gap=sourceSpaceAdvance(measured,natural,count);
+  if(gap===undefined)return [...before,...runs];
+  changed=true;
+  return [...before,...runs.flatMap(run=>run.text.split(/( +)/u).filter(Boolean).map(text=>({ ...run,text,style:/^ +$/u.test(text)?{...run.style,letterSpacing:gap}:run.style})))];
+ });
+ return changed?fitted:original;
+}
+
+/** Quantize the positive observed excess to Word's existing twip resolution. */
+export function sourceSpaceAdvance(measured:number,natural:number,count:number):number|undefined{
+ if(!Number.isFinite(measured)||!Number.isFinite(natural)||natural<=0||!Number.isSafeInteger(count)||count<=0)return;
+ const gap=Math.floor((measured-natural)*20/count)/20;
+ return Number.isFinite(gap)&&gap>0?gap:undefined;
 }
