@@ -8,6 +8,8 @@ import {inferRunningFurniture} from '../ocr/layout/runningFurniture';
 import {exportOcrDocumentDocx} from '../ocr/export/exportOcrDocumentDocx';
 import {measureSourceBlockGeometry} from '../ocr/layout/sourceBlockGeometry';
 import {projectRectWithAffineTransform} from '../ocr/ocrViewportGeometry';
+import {createOcrProjectPayload,readOcrProjectPayloadFromZip,writeOcrProjectPayloadToZip} from '../ocr/ocrProjectCodec';
+import {transformOcrPageResult} from '../ocr/ocrPageAnchor';
 import type {OcrDocumentResult,OcrPageResult} from '../ocr/types';
 const signal=()=>new AbortController().signal;
 const proxy=async(pdf:PDFDocument)=>getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise;
@@ -78,4 +80,33 @@ describe('physical source ownership and editable Word geometry',()=>{
    expect(cells.find(c=>c.text==='Bottom label')?.sourceStyle?.borders?.bottom?.color).toMatch(/^#[0-9a-f]{6}$/i);
   }finally{await doc.destroy();}
  });
+});
+
+it('retains actual PDF.js line baselines through existing OCR ZIP and PageGraph projection',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+ p.drawText('Measured first text',{x:60,y:650,size:11,font});
+ p.drawText('Measured second text',{x:60,y:636,size:10,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  const block=page.blocks.find(b=>b.text?.includes('Measured first text')&&b.text?.includes('Measured second text'))!;
+  expect(block).toBeDefined();
+  const lines=page.lines!.filter(l=>block.lineIds?.includes(l.id));
+  expect(lines).toHaveLength(2);
+  expect(lines.map(l=>l.nativeBaseline?.origin[1])).toEqual([650,636]);
+  const before=JSON.stringify(page);
+  const input=result([page]);
+  const payload=createOcrProjectPayload({documentFingerprint:input.documentFingerprint,result:input});
+  const zip=new JSZip();await writeOcrProjectPayloadToZip(zip,payload);
+  const reopened=await readOcrProjectPayloadFromZip(await JSZip.loadAsync(await zip.generateAsync({type:'uint8array'})));
+  const saved=reopened!.result!.pages[0],savedBlock=saved.blocks.find(b=>b.id===block.id)!;
+  expect(saved.lines!.map(l=>l.nativeBaseline)).toEqual(page.lines!.map(l=>l.nativeBaseline));
+  expect(payload.result!.pages[0].lines![0].nativeBaseline).not.toBe(page.lines![0].nativeBaseline);
+  expect(payload.result!.pages[0].lines![0].nativeBaseline!.origin).not.toBe(page.lines![0].nativeBaseline!.origin);
+  expect(measureSourceBlockGeometry(saved,savedBlock,projectRectWithAffineTransform(savedBlock.rect,saved.viewportTransform!)).linePitch).toBeCloseTo(14,4);
+  const rotated=transformOcrPageResult(saved,saved.pageId,0,90,612,792);
+  expect(rotated.lines!.map(l=>l.nativeBaseline)).toEqual(saved.lines!.map(l=>l.nativeBaseline));
+  expect(rotated.lines![0].nativeBaseline!.origin).not.toBe(saved.lines![0].nativeBaseline!.origin);
+  expect(JSON.stringify(page)).toBe(before);
+ }finally{await doc.destroy();}
 });
