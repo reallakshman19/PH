@@ -2,7 +2,7 @@ import { decodeChartDraft } from '../chart/chartCodec';
 import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOutputPolicy';
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
-import { cloneOcrAffineTransform } from './ocrViewportGeometry';
+import { cloneOcrAffineTransform, cloneNativeLineBaseline } from './ocrViewportGeometry';
 import {cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
 import type { OcrCorrection } from './ocrCorrections';
 import { isOcrRegionImageCleanup, type OcrRegion } from './ocrRegionModel';
@@ -449,6 +449,7 @@ export function normalizeOcrDocumentResultFingerprint(
         ...line,
         bbox: { ...line.bbox },
         wordIds: [...line.wordIds],
+        nativeBaseline: page.geometryProvenance==='pdf-user-space-v2'&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
       })),
       blocks: page.blocks.map((block) => {
         if (block.type === 'table') {
