@@ -29,20 +29,23 @@ export function structureRecognizedOcrPage(input: {
   const sourceBlocks = input.blocks ?? [];
   if (!claimed.size) return [...sourceBlocks, ...equations, ...tables];
 
-  const wordsById = new Map(input.words.map((word) => [word.id, word]));
+  const wordsById = new Map(input.words.filter(word=>word.pageIndex===input.pageIndex).map((word) => [word.id, word]));
   const linesById = new Map(input.lines.map((line) => [line.id, line]));
   const prose = sourceBlocks.flatMap((block) => {
     if (!block.wordIds?.some((id) => claimed.has(id))) return [block];
-    const wordIds = block.wordIds.filter((id) => !claimed.has(id));
-    if (!wordIds.length) return [];
-    const lineIds = (block.lineIds ?? []).filter((id) => {
-      const line = linesById.get(id);
-      return !line || !line.wordIds.length || line.wordIds.some((wordId) => !claimed.has(wordId));
+    // A table can interrupt an OCR paragraph. Keep residual runs separate;
+    // linking a partially claimed engine line duplicates its table readings.
+    const groups:string[][]=[];let group:string[]=[];
+    for(const id of block.wordIds){if(claimed.has(id)){if(group.length)groups.push(group);group=[];}else group.push(id);}
+    if(group.length)groups.push(group);
+    return groups.map((wordIds,index)=>{
+      const owned=new Set(wordIds);
+      const lineIds=(block.lineIds??[]).filter(id=>{const line=linesById.get(id);return !!line&&line.pageIndex===input.pageIndex&&line.wordIds.length>0&&line.wordIds.every(wordId=>owned.has(wordId));});
+      const retained=wordIds.flatMap(id=>wordsById.get(id)??[]);
+      const text=retained.map(word=>word.text).filter(Boolean).join(' ');
+      const rect=retained.length===1?{...retained[0].bbox}:retained.length?unionBoundingBoxes(retained.map(word=>word.bbox)):block.rect;
+      return {...block,id:index===0?block.id:block.id+':residual:'+index,wordIds,lineIds,text,rect,bbox:rect,nativeTextRuns:undefined};
     });
-    const retained=wordIds.flatMap(id=>wordsById.get(id)??[]);
-    const text = retained.map(word=>word.text).filter(Boolean).join(' ');
-    const rect=retained.length===1?{...retained[0].bbox}:retained.length?unionBoundingBoxes(retained.map(word=>word.bbox)):block.rect;
-    return [{ ...block, wordIds, lineIds, text,rect,bbox:rect,nativeTextRuns:undefined }];
   });
   return [...prose, ...equations, ...tables];
 }

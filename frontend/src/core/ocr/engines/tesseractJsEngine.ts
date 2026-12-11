@@ -1,3 +1,4 @@
+import {hasSeparatedRecognitionLanes,preservesRecognitionEvidence} from './recognitionPassGeometry';
 import { inferEngineeringScripts } from './engineeringScriptGeometry';
 import { engineeringLiteralReview } from './engineeringLiteralReview';
 import { hasVerifiedImageSupplement } from '../ocrImageSupplementEvidence';
@@ -173,7 +174,7 @@ function replaceWeakTextBlock(
     const y = (bbox.y0 + bbox.y1) / 2;
     return !(x >= left && x < left + width && y >= top && y < top + height);
   });
-  if (outsideRegion) return primary;
+  if (outsideRegion||!preservesRecognitionEvidence(selected.words,fallbackWords)) return primary;
   const confidence = recognitionConfidencePercent(fallbackWords);
   if (confidence <= selected.confidence) return primary;
   const best = selectBestRecognitionPass(
@@ -556,13 +557,15 @@ export function createDefaultTesseractRecognizer(input: {
           || profileId === 'engineering-drawing'
           || profileId === 'low-quality-scan'
         );
-        const selected = isMultiPassActive && !isRegionCrop && !userPreferredPsm && profileId !== 'engineering-drawing'
+        const separated=isMultiPassActive&&!userPreferredPsm&&hasSeparatedRecognitionLanes(words);
+        const layoutRetry=separated&&(primaryPsm===TESSERACT_PSM.AUTO||primaryPsm===TESSERACT_PSM.SPARSE_TEXT);
+        const selected = isMultiPassActive && !layoutRetry && !isRegionCrop && !userPreferredPsm && profileId !== 'engineering-drawing'
           ? weakTextBlock(data, page)
           : undefined;
 
         if (
           isMultiPassActive
-          && (selected || shouldTriggerMultiPass({
+          && (selected || layoutRetry || shouldTriggerMultiPass({
             wordsCount: words.length,
             averageConfidence: avgConf,
             primaryPsm,
@@ -570,8 +573,8 @@ export function createDefaultTesseractRecognizer(input: {
           }))
         ) {
           try {
-            const fallbackPsm = selected ? TESSERACT_PSM.SINGLE_BLOCK
-              : userPreferredPsm ?? determineFallbackPsm(primaryPsm, isRegionCrop);
+            const fallbackPsm = selected ? (hasSeparatedRecognitionLanes(selected.words)?TESSERACT_PSM.SPARSE_TEXT:TESSERACT_PSM.SINGLE_BLOCK)
+              : userPreferredPsm ?? (layoutRetry?determineFallbackPsm(primaryPsm,false):determineFallbackPsm(primaryPsm,isRegionCrop));
             if (worker.setParameters) {
               await raceWithAbort(
                 worker.setParameters({
@@ -602,7 +605,7 @@ export function createDefaultTesseractRecognizer(input: {
                 { wordsCount: fallbackWords.length, averageConfidence: fallbackAvgConf, text: fallbackData.text },
               );
 
-              if (best === 'B') {
+              if (best === 'B' && preservesRecognitionEvidence(words,fallbackWords)) {
                 data = fallbackData;
               }
             }
