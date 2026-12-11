@@ -40,3 +40,19 @@ Source PDF remains canonical and unmodified. Distinguish visible content, suppre
 Baseline only: actual native reading 16/16, loss at each of 4 real raster scales, latest actual OOXML 0/16, 8/8 earlier exact matrices, 19-page independent render. Original source and output hashes matched. No production package yet completed; its 3 critical / 2 general falsifiers remain due. Browser blocked by environment; local real Skia/Node compatibility adapter used for deployed native kernel, no mocks.
 ## 5. Next consolidated production tasks
 R11-A: 16 source associations; 8 paired rows; four full actual export journeys; explicit source review and save/reopen. R11-B: 16 pages, 2 logos, 11 matrices, >=100 geometry anchors; source and flow modes. R11-C: 25 TOC entries, 27 engineering values and 6 node IDs; 4 export and 3 persistence journeys. No auto merge.
+
+## Stage 2 — Candidate source custody checkpoint (2026-12-11)
+PR: https://github.com/reallakshman19/PH/pull/260 (draft, unmerged). Production HEAD: bda2eaf9cb2438b3184a205b43c85e8583f82b6c; report-only commit follows. Six files changed. R11-A remains IN_PROGRESS; R11-B/C NOT_STARTED. Candidate uses a page-scoped native source reference ledger, keeping original cell/run IDs, geometry, page identity, and suppressed-run references separate from visible OCR. No concealed literal storage, automatic reveal, alternate conversion engine or runtime gates. Restore clones allowed ledger fields; evidence key includes ledger. Exact candidate source blob hashes checked against repository and executed with deployed PDF.js and real Skia rasterizer; not a complete rebuilt browser application.
+
+| Scoped falsifier | Result |
+|---|---|
+| CF1: all 16 suppressed cell associations retained at 1x,2x,3x,4x | PASS 4/4, 16/16 each |
+| CF2: exact original cell/run ownership and geometry, unique references | PASS at all four scales |
+| CF3: unchanged visible cells/words, no concealed text field | PASS at all four scales |
+| GF1: JSON round trip / reference cloning / repeat deduplication | PASS scoped kernel |
+| GF2: visible blocks and words on independent pages 2,5,6 unchanged | PASS 3/3; pages 1,3 not tested due to native canvas dependency |
+
+These are scoped falsifiers only; complete package falsifiers, actual UI save/reopen, four real export journeys and before/after candidate DOCX remain unexecuted. No claim of recovered visible cell content or improved Word pagination. Main frontend lint failed independently of this candidate; candidate CI not yet established. Browser launch/navigation unavailable in current environment. Preserve owner-only source and output; share aggregate counts only.
+
+## Current concept note
+Canonical immutable PDF is the authority. Preserve source ownership separately from visible projection and from explicit owner-approved recovery. The next agent should wire the ledger through actual review/transfer and export/save-reopen, without revealing non-painted readings by default. Then solve physical reconstruction and editable semantic structure using existing engines. Current checkpoint is a production source-custody slice, not R11-A completion. Never merge without Owner approval.
