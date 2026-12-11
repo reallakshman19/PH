@@ -119,6 +119,8 @@ export interface OcrWord {
 
 export interface OcrLine {
   source?: 'native-pdf';
+  /** Measured PDF user-space baseline and writing axis; not an ink-box edge. */
+  nativeBaseline?: {origin:[number,number];axis:[number,number]};
   id: string;
   pageId?: PageId;
   pageIndex: number;
