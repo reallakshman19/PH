@@ -47,6 +47,17 @@ describe('shared paired-row source intelligence',()=>{
   expect(recoverPairedRowTables({words:w.filter(x=>!x.id.startsWith('d')),pageIndex:3,coordinateOrigin:'top-left'})).toEqual([]);
   expect(recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left',minRows:3})).toEqual([]);
  });
+ it('CF5: a corroborated wrapped value extends its own cell and not the next key',()=>{
+  const w=[word('k1','CA',20,100,12),word('d1',':',50,100,4),word('v1','CORROSION',100,100,60),
+   word('continuation','ALLOWANCE',100,112,65),word('k2','OD',20,132,12),word('d2',':',50,132,4),
+   word('v2','OUTSIDE DIAMETER',100,132,110)].map(x=>({...x,source:'native-pdf' as const}));
+  const t=recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left'});
+  expect(t).toHaveLength(1);expect(matrix(t[0])).toEqual([['CA :','CORROSION ALLOWANCE'],['OD :','OUTSIDE DIAMETER']]);
+  expect(t[0].rows[0].cells[1].sourceRunIds).toEqual(['v1','continuation']);
+  expect(t[0].rows[0].cells[1].bbox.y+t[0].rows[0].cells[1].bbox.height).toBeLessThan(t[0].rows[1].cells[1].bbox.y+1e-8);
+  const unrelated=w.map(x=>x.id==='continuation'?{...x,bbox:{...x.bbox,x:250}}:x);
+  expect(recoverPairedRowTables({words:unrelated,pageIndex:3,coordinateOrigin:'top-left'})).toEqual([]);
+ });
  it('GF2: partially consumed prose retains only its remaining evidence and measured bounds',()=>{
   const w=[...fixture(),word('heading','ABBREVIATIONS',290,60,86)];
   const blocks=structureRecognizedOcrPage({pageIndex:3,width:612,height:792,words:w,lines:[],detectTables:true,coordinateOrigin:'top-left',

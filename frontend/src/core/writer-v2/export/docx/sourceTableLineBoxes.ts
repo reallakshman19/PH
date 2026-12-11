@@ -20,9 +20,12 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Ce
   const runs=p.children.filter(r=>r.text.length);
   if(!runs.length||runs.some(r=>!r.style.fontFamily||!Number.isFinite(r.style.fontSize)||r.style.fontSize!<=0||r.style.script))return;
   const font=Math.max(...runs.map(r=>r.style.fontSize!));
-  const count=sourceWrappedLineCount(runs,cell.width,cell.style?.padding,p.typography?.left,p.typography?.right);
-  if(count===undefined)return;
-  return {pitch:p.typography?.linePoints??font*1.15,count};
+  const measured=sourceWrappedLineMetrics(runs,cell.width,cell.style?.padding,p.typography?.left,p.typography?.right);
+  if(!measured)return;
+  const pitch=p.typography?.linePoints??font*1.15;
+  // Preserve measured source pitch unless observed ink cannot fit in it.
+  if(measured.inkHeight>pitch)return;
+  return {pitch,count:measured.count};
  });
  if(measures.some(m=>!m))return cell;
  const total=measures.reduce((n,m)=>n+m!.pitch*m!.count,0);
@@ -34,15 +37,29 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Ce
 /** Use available browser font metrics in physical points. If the font is
  * unavailable or the cell geometry is unmeasured, keep the established
  * explicit-line estimate; Word is always allowed to grow the row. */
-function sourceWrappedLineCount(runs:Extract<Cell['children'][number],{type:'paragraph'}>['children'],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined):number|undefined{
- const explicit=Math.max(1,runs.map(r=>r.text).join('').split('\n').length);
+type Run=Extract<Cell['children'][number],{type:'paragraph'}>['children'][number];
+type LineMetrics={count:number;inkHeight:number};
+let measurementCanvas:HTMLCanvasElement|undefined;
+/** Count legal whitespace boundaries across style runs; never invent a
+ * break inside an engineering identifier split into differently styled runs. */
+function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined):LineMetrics|undefined{
+ const explicit={count:Math.max(1,runs.map(r=>r.text).join('').split('\n').length),inkHeight:0};
  if(!width||!Number.isFinite(width)||typeof document==='undefined'||!document.fonts)return explicit;
  const available=width-2*(padding??0)-(left??0)-(right??0);
  if(available<=0)return undefined;
  let context:CanvasRenderingContext2D|null;
- try{context=document.createElement('canvas').getContext('2d');}catch{return explicit;}
+ try{
+  if(!measurementCanvas||measurementCanvas.ownerDocument!==document)measurementCanvas=document.createElement('canvas');
+  context=measurementCanvas.getContext('2d');
+ }catch{return explicit;}
  if(!context)return explicit;
- let count=1,used=0;
+ let count=1,used=0,pendingSpace=0,word=0,ascent=0,descent=0;
+ const flushWord=()=>{
+  if(!word)return true;
+  if(word>available)return false;
+  if(used&&used+pendingSpace+word>available){count++;used=0;}
+  used+=word+(used?pendingSpace:0);pendingSpace=0;word=0;return true;
+ };
  for(const run of runs){
   const s=run.style;
   const font=(s.italic?'italic ':'')+(s.bold?'bold ':'')+s.fontSize+'pt '+JSON.stringify(s.fontFamily);
@@ -50,13 +67,16 @@ function sourceWrappedLineCount(runs:Extract<Cell['children'][number],{type:'par
   context.font=font;
   for(const token of run.text.split(/(\n|[^\S\n]+)/u)){
    if(!token)continue;
-   if(token==='\n'){count++;used=0;continue;}
-   const measured=context.measureText(token).width*72/96+(s.letterSpacing??0)*Math.max(0,[...token].length-1);
-   if(!Number.isFinite(measured))return undefined;
-   if(measured>available)return undefined; // no assumed break inside engineering identifiers
-   if(used+measured>available){count++;used=0;}
-   used+=measured;
+   if(token==='\n'){if(!flushWord())return;count++;used=0;pendingSpace=0;continue;}
+   const m=context.measureText(token),scale=72/96;
+   const advance=m.width*scale+(s.letterSpacing??0)*Math.max(0,[...token].length-1);
+   if(!Number.isFinite(advance)||advance<0)return undefined;
+   if(/^\s+$/u.test(token)){if(!flushWord())return;pendingSpace+=advance;continue;}
+   word+=advance;
+   if(Number.isFinite(m.actualBoundingBoxAscent))ascent=Math.max(ascent,m.actualBoundingBoxAscent*scale);
+   if(Number.isFinite(m.actualBoundingBoxDescent))descent=Math.max(descent,m.actualBoundingBoxDescent*scale);
   }
  }
- return count;
+ if(!flushWord())return;
+ return {count,inkHeight:ascent+descent};
 }

@@ -8,11 +8,12 @@
 | Branch | feat/shared-document-layout-intelligence |
 | Base | 3898f162ed672b738d8d99855c3e693608f0ee1a |
 | Validated parent | e3bf42ffc8ededff1a39a3e2d2ca0c1737ee141d |
-| Current stage | 11 — R10-A/B/C production increment |
-| Last completed | Stage 10 exact-head CI 6/6; independent MCDA |
-| Engineering status | R10-A/B/C first increment authored; exact new-head execution pending. |
-| Exact next action | Run exact-head CI, replay actual PDF and Word outputs, then complete remaining A/B/C engineering work; no merge. |
+| Current stage | 12 — R10-A/B/C second production increment |
+| Last completed | Stage 11 execution: 5/6 workflows, 6668 passed, 1 failed, 5 skipped; browser shards and journeys passed |
+| Engineering status | Stage 11 single legacy notice mismatch corrected; bounded wrapped pairs and measured style-run wrapping added. Exact new-head tests pending. |
+| Exact next action | Inspect Stage 12 exact-head CI and actual OCR/Word replay; extend remaining A/B/C production scope; no merge. |
 ### Handover in 60 seconds
+Stage 12: previous exact 384b618e8039087a105dda641dabe4d29816ad31 passed Guards, Relay, Pages, OCR, WP05; frontend 6668 passed/1 failed/5 skipped, all four browser shards and E2E journeys successful. Only failed production-output-policy assertion expected the existing exact UNVERIFIED_OCR_NOTICE. Preserve that notice for a mismatched main result, keep more descriptive advisory for detached nested records. Add real ZIP foreign candidate test; bounded, corroborated wrapped value between two explicit delimiter rows; shared source cell font measurement now preserves styled token continuity, reuses canvas, and refuses inferred pitch below measured ink. Tests authored; next exact-head CI and private/source replay pending. No claim A/B/C complete. No merge.
 Owner authorized R10-A/B/C. First integrated increment: archive read detaches foreign identity with advisory; existing explicit creation-time rebinding unchanged. Quarter-turn line comparison and localized mixed OCR alternatives, later-paint advisory, explicit two-row/repeated/numeric separator tables, font-measured source cell wrapping where browser metrics available; equations/tabs retain independent layout. Highest remaining risk is actual visible sign/glyph selection and private document replay. Full A/B/C targets remain open; no claim of browser, OCR accuracy or geometry closure. Prior head 91df4c07502c7f3c9fc8c766962c12d4991a2f14 six workflows passed. Next: exact new-head tests and actual reference replay. Stage 1 independent return and MCDA: https://docs.google.com/document/d/1NZwitIpDK0Vfbh_9l6ICVdhPOvgiTUDwi6I-5rdqO24/edit; roadmap https://docs.google.com/document/d/1cmbN4uI--vtWk9lVW981GBCFPNNBd1mxgZrZ5-BQVfQ/edit.
 Stage 10: exact e3bf artifact 16453810189 replayed four DOCX outputs and two mixed OCR journeys. Both layout PDFs 16+8 pages; 12 matrices and six placements unchanged; both mixed scans 76 raster + 24 native words, zero dangling references, no false tables. Corrected dictionary retains 012.50 on both clean/degraded synthetic scans, 8/24 exact literal observations. Same existing bundled Paddle v5 worker/ONNX models executed on both rasters via local file/Skia computational adapter: clean m/s² and GM/r² recovered, degraded m/s² and ± recovered (some spacing differences); diameter/delta still misread. Implement mutual unique physical line comparisons in existing page/area preview, no automatic edit. Source page 3 ruled rows ~17.2pt rendered ~23pt because default blank-cell padding consumes space. Remove invented padding for exactly empty nonspanning single paragraphs, preserve normal line height/editability. Independent actual line-box experiment: reciprocal equal-height overlap matched only 5/24 known lines. Use centered vertical containment with bounded box scale and reciprocal horizontal coverage plus mutual uniqueness; 24/24 actual correspondences in independent calculation. Six additional line comparison tests. CI and rendered replay of new head pending. No independent Stage1 return identified; original private document not shared.
 ### Stage 4 actual benchmark evidence — 2026-12-10
@@ -79,6 +80,9 @@ Preserve source relationships, geometry, editable values and source appearance a
 | IMP-004 | improvement | P0 | IMPLEMENTED | Explicit separator supports short repeated-key numeric tables | Yes |
 | IMP-005 | improvement | P0 | IMPLEMENTED | Browser-measured wrap before fitting measured cell line boxes | Yes |
 | RISK-007 | risk | P0 | INVESTIGATING | Native glyph conflicts and nonuniform occlusion remain unresolved; private source not available | Yes |
+| ISS-022 | defect | P0 | IMPLEMENTED | Legacy OCR admission notice contract mismatch | Yes |
+| IMP-006 | improvement | P0 | IMPLEMENTED | Bounded explicit separator value continuation retains source ownership | Yes |
+| IMP-007 | improvement | P1 | IMPLEMENTED | Font measure across style-run tokens and observed ink height | Yes |
 ## 4. Next three production batches
 1. R10-A remaining: 18 visibility, 24 literal, 12 conflicts, 6 ownership journeys; actual selective recognition and nonuniform occlusion.
 2. R10-B remaining: 54 structure/layout combinations, 30 associations, 12 persistence journeys; wrapped/multicolumn and paragraph ownership.

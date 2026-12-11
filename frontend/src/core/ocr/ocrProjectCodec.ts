@@ -221,7 +221,8 @@ export async function readOcrProjectPayloadFromReader(
   const detached = mismatchedResult || ownCorrections.length !== corrections.length
     || ownRegions.length !== regions.length || ownCandidates.length !== writerInsertionQueue.candidates.length;
   const payload: OcrProjectPayloadV1 = {
-    ...(detached ? { admissionNotice: UNVERIFIED_OCR_NOTICE + ' Foreign source OCR records were not attached; the original archive is unchanged.' } : {}),
+    ...(detached ? { admissionNotice: mismatchedResult ? UNVERIFIED_OCR_NOTICE
+      : UNVERIFIED_OCR_NOTICE + ' Foreign source OCR records were not attached; the original archive is unchanged.' } : {}),
     manifest: { ...manifest, counts: { pages: mismatchedResult ? 0 : result?.pages.length ?? 0,
       corrections: ownCorrections.length, regions: ownRegions.length, writerInsertionCandidates: ownCandidates.length } },
     result: result && !mismatchedResult

@@ -11,7 +11,7 @@ interface Input {
  minGutterWidth?: number;
 }
 type Item = {word:OcrWord; box:PdfRect};
-type Pair = {left:Item[];right:Item[];l:PdfRect;r:PdfRect;y:number;height:number;delimiter?:Item};
+type Pair = {left:Item[];right:Item[];l:PdfRect;r:PdfRect;y:number;height:number;delimiter?:Item;lastY?:number};
 const right=(b:PdfRect)=>b.x+b.width;
 const bottom=(b:PdfRect)=>b.y+b.height;
 const center=(b:PdfRect)=>b.x+b.width/2;
@@ -46,13 +46,19 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
  }
  const bands:Pair[][]=[];let band:Pair[]=[];
  const flush=()=>{if(band.length)bands.push(band);band=[];};
- for(const row of rows){
-  const pair=asPair(row,input.minGutterWidth);
-  if(!pair){flush();continue;}
+ for(let i=0;i<rows.length;i++){
+  const pair=asPair(rows[i],input.minGutterWidth);
+  if(!pair){
+   const previous=band.at(-1),next=rows[i+1]&&asPair(rows[i+1],input.minGutterWidth);
+   // A wrapped value line must be bounded by two explicit key/value rows.
+   // Unowned prose outside that interval stays in the existing layout path.
+   if(previous&&next&&attachContinuation(previous,rows[i],next))continue;
+   flush();continue;
+  }
   const prev=band.at(-1);
   if(prev){
-   const pitch=pair.y-prev.y,h=median([pair.height,prev.height]);
-   const historical=band.length>1?median(band.slice(1).map((r,i)=>r.y-band[i].y)):pitch;
+   const pitch=pair.y-(prev.lastY??prev.y),h=median([pair.height,prev.height]);
+   const historical=band.length>1?median(band.slice(1).map((r,j)=>r.y-(band[j].lastY??band[j].y))):pitch;
    if(pitch<.65*h||pitch>3.2*h||pitch<.65*historical||pitch>1.5*historical)flush();
   }
   band.push(pair);
@@ -129,4 +135,28 @@ function asPair(row:Item[],minGutter?:number):Pair|undefined{
  const l=union(left.map(i=>i.box)),r=union(rightItems.map(i=>i.box));
  if(Math.abs(mid(l)-mid(r))>.5*h||l.width>Math.max(4*h,r.width*1.25))return;
  return {left,right:rightItems,l,r,y:(mid(l)+mid(r))/2,height:h,delimiter};
+}
+
+/** Associate a single intervening physical line only where the neighboring
+ * explicit separator and value lanes corroborate its ownership. No lexical
+ * rewrite: a continuation extends the original value, not another row. */
+function attachContinuation(previous:Pair,items:Item[],next:Pair):boolean{
+ if(!previous.delimiter||!next.delimiter||previous.lastY!==undefined||!items.length)return false;
+ const h=median([previous.height,next.height,...items.map(i=>i.box.height)]);
+ if(!h||Math.abs(previous.l.x-next.l.x)>.6*h||
+   Math.abs(previous.delimiter.box.x-next.delimiter.box.x)>.5*h||
+   Math.abs(previous.r.x-next.r.x)>.6*h)return false;
+ const ordered=items.slice().sort((a,b)=>a.box.x-b.box.x);
+ const b=union(ordered.map(i=>i.box)),y=mid(b);
+ if(Math.abs(b.x-previous.r.x)>.6*h||b.x<right(previous.delimiter.box)||
+   right(b)>Math.max(right(previous.r),right(next.r))+h||
+   ordered.some(i=>/^[:=]$/.test(i.word.text.trim())))return false;
+ const a=y-previous.y,c=next.y-y;
+ if(a<.85*h||a>1.8*h||c<.85*h||c>3.2*h)return false;
+ // A continuation is separated from the next key by a greater pitch than
+ // its own line pitch; equally spaced independent lines are ambiguous.
+ if(c<=a)return false;
+ previous.right=[...previous.right,...ordered];
+ previous.r=union([previous.r,b]);previous.lastY=y;
+ return true;
 }
