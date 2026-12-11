@@ -90,15 +90,17 @@ export function reconcileNativeCanvas(page:OcrPageResult,context:unknown,width:n
  });
 }
 
-/** If every extracted native reading disappeared after rendering, do not
- * skip recognition just because a hidden PDF text layer originally existed.
- * Keep native grid topology and diagnostics for the existing mixed merge. */
+/** If a stored reading disappears or a cell remains disputed after actual
+ * rendering, native-only extraction cannot establish complete source content.
+ * Keep unaffected native evidence and use existing mixed OCR. */
 export function recoverEmptyNativeReading(before:OcrPageResult,after:OcrPageResult):OcrPageResult{
- if(before.pageType!=='bornDigital'||!before.words?.length||after.words?.length||
+ if(before.pageType!=='bornDigital'||!before.words?.length||
     !after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return after;
+ const retained=new Set((after.words??[]).map(w=>w.id));
+ if(!before.words.some(w=>!retained.has(w.id))&&!after.diagnostics.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'&&d.targetId))return after;
  return {...after,pageType:'mixed',diagnostics:[...(after.diagnostics??[]),{
   level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:after.pageIndex,
-  message:'Stored native text has no corroborated visible runs. Reading the rendered page with existing OCR.'}]};
+  message:'Some stored native readings lack corroborating visible evidence. Reading the rendered page with existing OCR while retaining unaffected native structure.'}]};
 }
 
 /** A suppressed native run outside all image footprints may conceal a
@@ -108,8 +110,10 @@ export function requiresUnmaskedNativeRecovery(before:OcrPageResult,after:OcrPag
  if(after.pageType!=='mixed'||!before.words?.length||!after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return false;
  const retained=new Set((after.words??[]).map(w=>w.id));
  const images=before.sourceImageRegions??[];
- return before.words.some(w=>!retained.has(w.id)&&!images.some(r=>
-  w.bbox.x>=r.x&&w.bbox.y>=r.y&&w.bbox.x+w.bbox.width<=r.x+r.width&&w.bbox.y+w.bbox.height<=r.y+r.height));
+ const inside=(box:PdfRect)=>images.some(r=>box.x>=r.x&&box.y>=r.y&&box.x+box.width<=r.x+r.width&&box.y+box.height<=r.y+r.height);
+ if(before.words.some(w=>!retained.has(w.id)&&!inside(w.bbox)))return true;
+ const disputed=new Set((after.diagnostics??[]).filter(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'&&d.targetId).map(d=>d.targetId));
+ return after.blocks.some(b=>b.type==='table'&&b.rows.some(row=>row.cells.some(cell=>disputed.has(cell.id)&&!inside(cell.bbox))));
 }
 export function markUnmaskedNativeRecovery(page:OcrPageResult):OcrPageResult{
  return {...page,diagnostics:[...(page.diagnostics??[]).filter(d=>d.code!=='OCR_MIXED_IMAGE_REGIONS'&&d.code!=='OCR_MIXED_FULL_PAGE_FALLBACK'),{

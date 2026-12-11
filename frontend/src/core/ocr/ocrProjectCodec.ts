@@ -460,6 +460,8 @@ export function normalizeOcrDocumentResultFingerprint(
               cells: row.cells.map((cell) => ({
                 ...cell,
                 bbox: { ...cell.bbox },
+                ...(cell.wordIds?{wordIds:[...cell.wordIds]}:{}),
+                ...(cell.sourceRunIds?{sourceRunIds:[...cell.sourceRunIds]}:{}),
               })),
             })),
           } as OcrTableBlock;

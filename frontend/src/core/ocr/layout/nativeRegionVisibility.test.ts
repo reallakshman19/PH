@@ -13,15 +13,17 @@ describe('visible native source recovery',()=>{
   expect(after.blocks[0]).toMatchObject({id:'grid',lineIds:[],rows:[{cells:[{text:''},{text:''}]}]});
   expect(recoverEmptyNativeReading(page,after).pageType).toBe('mixed');
  });
- it('preserves a visible cell, removes dangling line owners and does not switch a usable native page to mixed',()=>{
+ it('preserves a visible cell and still recovers potentially missing raster readings',()=>{
   const after=reconcileNativeRegionPaint(page,r=>r.x===0?'uniform':'nonuniform');
   expect(after.blocks[0]).toMatchObject({lineIds:['visible'],wordIds:['visible'],rows:[{cells:[{text:''},{text:'visible'}]}]});
-  expect(recoverEmptyNativeReading(page,after).pageType).toBe('bornDigital');
+  expect(recoverEmptyNativeReading(page,after).pageType).toBe('mixed');
+  expect(recoverEmptyNativeReading(page,page)).toBe(page);
  });
  it('retains partial cell content with localized warning rather than inventing the remaining glyphs',()=>{
   const combined:OcrTableBlock={...table,rows:[{id:'row',cells:[{id:'both',text:'hidden visible',sourceRunIds:['hidden','visible'],confidence:1,bbox:table.rect}]}]};
   const after=reconcileNativeRegionPaint({...page,blocks:[combined]},r=>r.x===0?'uniform':'nonuniform');
   expect(after.blocks[0]).toEqual(combined);
   expect(after.diagnostics?.some(d=>d.targetId==='both')).toBe(true);
+  expect(recoverEmptyNativeReading(page,after).pageType).toBe('mixed');
  });
 });

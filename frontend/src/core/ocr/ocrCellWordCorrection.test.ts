@@ -1,6 +1,8 @@
 import {describe,it,expect} from 'vitest';
 import JSZip from 'jszip';
 import {applyOcrCorrectionsToDocument,createOcrCorrection} from './ocrCorrections';
+import {createOcrProjectPayload,writeOcrProjectPayloadToZip,readOcrProjectPayloadFromZip} from './ocrProjectCodec';
+import {buildOcrSearchIndex} from './ocrSearchIndex';
 import {exportOcrDocumentDocx} from './export/exportOcrDocumentDocx';
 import type {OcrDocumentResult,OcrTableBlock,OcrWord} from './types';
 const words:OcrWord[]=['a','b','c','d'].map((id,i)=>({id,pageIndex:0,text:'12.50',normalizedText:'12.50',confidence:1,bbox:{x:20+(i%2)*100,y:100-Math.floor(i/2)*20,width:40,height:10}}));
@@ -26,4 +28,20 @@ describe('owned cell word corrections',()=>{
   const result=applyOcrCorrectionsToDocument(raw,[correction,explicit]);
   expect((result.pages[0].blocks[0] as OcrTableBlock).rows[0].cells[1].text).toBe('15.00');
  });
+});
+
+it('GF: preserves cell identity and corrected reading across two real ZIP round trips and search projection',async()=>{
+ const initial=createOcrProjectPayload({documentFingerprint:raw.documentFingerprint,result:raw,corrections:[correction]});
+ let payload=initial;
+ for(let cycle=0;cycle<2;cycle++){
+  const zip=new JSZip();await writeOcrProjectPayloadToZip(zip,payload);
+  payload=(await readOcrProjectPayloadFromZip(await JSZip.loadAsync(await zip.generateAsync({type:'uint8array'}))))!;
+  const reopened=payload.result!;
+  expect((reopened.pages[0].blocks[0] as OcrTableBlock).rows[0].cells[1].wordIds).toEqual(['b']);
+  const derived=applyOcrCorrectionsToDocument(reopened,payload.corrections);
+  const cells=buildOcrSearchIndex({document:derived,corrections:payload.corrections}).items.filter(item=>item.source==='ocrTableCell');
+  expect(cells.find(item=>item.targetId==='cb')?.text).toBe('−12.50');
+  expect(cells.find(item=>item.targetId==='ca')?.text).toBe('12.50');
+ }
+ expect((initial.result!.pages[0].blocks[0] as OcrTableBlock).rows[0].cells[1].wordIds).not.toBe(table.rows[0].cells[1].wordIds);
 });

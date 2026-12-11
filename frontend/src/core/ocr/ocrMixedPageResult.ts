@@ -64,11 +64,13 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
   const addOwner=(wordId:string,blockId:string)=>{const owners=scanOwners.get(wordId)??new Set<string>();owners.add(blockId);scanOwners.set(wordId,owners);};
   for(const b of scan?.blocks??[])for(const id of b.wordIds??[])addOwner(id,b.id);
   for(const w of scan?.words??[])if(w.blockId)addOwner(w.id,w.blockId);
+  const retainedTableWords=new Set((scan?.blocks??[]).flatMap(b=>b.type==='table'&&!duplicateTables.has(b)?b.rows.flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??cell.sourceRunIds??[])):[]));
   const suppressed: OcrWord[] = [];
   const conflictingReadings = new Set<string>();
   const localizedConflicts = new Map<string, Set<string>>();
   const words = (scan?.words ?? []).filter((word) => {
     const owners=scanOwners.get(word.id);
+    if(retainedTableWords.has(word.id))return true;
     if(owners?.size&&[...owners].every(id=>duplicateBlockIds.has(id))){suppressed.push(word);return false;}
     const wordKeys = keys(word.bbox);
     const candidates = wordKeys.length
@@ -112,6 +114,10 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
         ...block,
         wordIds: block.wordIds?.filter((id) => wordsById.has(id)),
         lineIds: block.lineIds?.filter((id) => linesById.has(id)),
+        rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,
+          ...(cell.wordIds?{wordIds:cell.wordIds.filter(id=>wordsById.has(id))}:{}),
+          ...(cell.sourceRunIds?{sourceRunIds:cell.sourceRunIds.filter(id=>wordsById.has(id))}:{})
+        }))})),
       }];
     }
     if (!affectedBlockIds.has(block.id) && !block.lineIds?.some((id) => affectedLineIds.has(id))&&!block.wordIds?.some(id=>suppressedIds.has(id))) return [block];

@@ -96,7 +96,7 @@ export function PaddlePagePreviewPanel({
     }
     const correction=reviewedReadingCorrection({raw:store.result,current:store.correctedResult,documentFingerprint,pageIndex,pair,
       corrections:store.corrections,id:crypto.randomUUID()});
-    if(!correction){setCorrectionNotice({source:source.key,text:'This line has no unique current prose owner or has other edits. Use the existing word, block or table review to correct it.'});return;}
+    if(!correction){setCorrectionNotice({source:source.key,text:'This reading has no unique current prose or table-cell owner, or has other edits. Use the existing word, block or table review to correct it.'});return;}
     store.upsertOcrCorrection(correction);
     const applied=useOcrStore.getState().corrections.some(c=>c.id===correction.id&&c.correctedText===correction.correctedText);
     setCorrectionNotice({source:source.key,text:applied?'Reading saved as an editable OCR correction. Original source retained.':'Source changed; correction was not saved.'});

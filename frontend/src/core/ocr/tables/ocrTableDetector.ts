@@ -314,6 +314,17 @@ function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[
     const isMultiWordRow = row.words.length >= 2;
 
     if (isMultiWordRow) {
+      const prev=currentCluster.at(-1),earlier=currentCluster.at(-2),next=rows[i+1];
+      if(prev&&earlier&&next&&next.words.length>=2){
+        const pitch=(a:RowCandidate,b:RowCandidate)=>Math.abs((a.yMin+a.yMax-b.yMin-b.yMax)/2);
+        const gap=pitch(prev,row),before=pitch(earlier,prev),after=pitch(row,next);
+        // A large empty band is evidence only when both sides establish a
+        // shorter physical row rhythm; don't split a single tall wrapped row.
+        if(before>0&&after>0&&gap>3*Math.max(before,after,prev.height,row.height)){
+          if(currentCluster.length>=minRows)clusters.push(currentCluster);
+          currentCluster=[];
+        }
+      }
       currentCluster.push(row);
     } else {
       if (currentCluster.length >= minRows) {
