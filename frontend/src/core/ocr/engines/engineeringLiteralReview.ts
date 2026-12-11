@@ -5,10 +5,14 @@ import type {OcrDiagnostic,OcrWord} from '../types';
  * owner intact; users may correct it in the existing OCR editor. */
 export function engineeringLiteralReview(words:readonly OcrWord[],pageIndex:number):OcrDiagnostic[]{
  const results:OcrDiagnostic[]=[];
+ const counts=new Map<string,number>();for(const word of words)if(word.pageIndex===pageIndex)counts.set(word.id,(counts.get(word.id)??0)+1);
  for(const word of words){
+  if(word.pageIndex!==pageIndex||counts.get(word.id)!==1)continue;
   const value=word.text.trim();
   let alternative:string|undefined,reason:string|undefined;
-  if(/^[O0]\d+(?:\.\d+)?$/u.test(value)){
+  if(/^[A-Z][O0]*O[O0]*\d+$/u.test(value)){
+   alternative=value[0]+value.slice(1).replace(/O/gu,'0');reason='Engineering tag letter O / digit zero ambiguity';
+  }else if(/^[O0]\d+(?:\.\d+)?$/u.test(value)){
    alternative='Ø'+value.slice(1);reason='Diameter/leading-zero or letter ambiguity';
   }else if(/^(?:\+-|=\/|\+£)\s*\d+(?:\.\d+)?$/u.test(value)){
    alternative='±'+value.replace(/^(?:\+-|=\/|\+£)\s*/u,'');reason='Tolerance sign ambiguity';

@@ -1,3 +1,4 @@
+import {boundedRuleAnalysisSize} from './boundedRuleAnalysisSize';
 import { partitionRuledComponents,type RuledComponent } from '../../../../packages/table-pro/src/ruledComponents.js';
 import type { SourceLine } from '../../../../packages/table-pro/src/reconstruction.js';
 import type { PdfRect } from '../types';
@@ -19,14 +20,15 @@ self.onmessage = async ({ data: { bytes, bounds, wholePage } }) => {
   let result: StraightRuleResult | null = null;
   try {
     bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
-    const { width, height } = bitmap;
-    if (width * height <= MAX_STRAIGHT_RULE_PIXELS && width >= 2 && height >= 2) {
+    const size=boundedRuleAnalysisSize(bitmap.width,bitmap.height,MAX_STRAIGHT_RULE_PIXELS,!!wholePage);
+    if (size) {
+      const {width,height,resampled}=size;
       canvas = new OffscreenCanvas(width, height);
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (context) {
         context.fillStyle = '#fff';
         context.fillRect(0, 0, width, height);
-        context.drawImage(bitmap, 0, 0);
+        context.drawImage(bitmap, 0, 0,width,height);
         const pixels = context.getImageData(0, 0, width, height).data;
         const tolerance = Math.max(.25, Math.min(Math.min(bounds.width,bounds.height)*.03,
           1.6 * Math.max(bounds.width / width, bounds.height / height)));
@@ -47,7 +49,9 @@ self.onmessage = async ({ data: { bytes, bounds, wholePage } }) => {
               if(b.horizontal)context.fillRect(b.alongStart,b.acrossStart,b.alongEnd-b.alongStart,b.acrossEnd-b.acrossStart+1);
               else context.fillRect(b.acrossStart,b.alongStart,b.acrossEnd-b.acrossStart+1,b.alongEnd-b.alongStart);
             }
-            result={lines:supported,tolerance,components,cleanedImage:new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer())};
+            // Downsampled evidence is mapped to the original pixel bounds, but
+            // never send a differently sized raster to the recognition adapter.
+            result={lines:supported,tolerance,components,...(!resampled?{cleanedImage:new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer())}:{})};
           }
         }else if(isBoundedStraightRuleGrid(lines,tolerance)){
           const {x,y}=straightRuleAxes(lines,tolerance);

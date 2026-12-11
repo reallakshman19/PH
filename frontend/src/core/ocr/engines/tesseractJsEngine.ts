@@ -274,7 +274,7 @@ export function createTesseractJsEngine(
                 language,
                 detectTables: input.profile.detectTables,
                 minTableRows: input.profile.id === 'clean-scan' ? 3 : undefined,
-                reviewEngineeringLiterals: input.profile.domainLexicon==='engineering'||(input.profile.domainLexicon===undefined&&input.profile.id==='engineering-drawing'),
+                reviewEngineeringLiterals: input.profile.id==='table-heavy'||input.profile.domainLexicon==='engineering'||(input.profile.domainLexicon===undefined&&input.profile.id==='engineering-drawing'),
               }),
             );
           } catch (error) {

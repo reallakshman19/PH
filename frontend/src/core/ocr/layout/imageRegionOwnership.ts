@@ -14,5 +14,11 @@ export function imageOwnedTextForLayout(page:OcrPageResult,successfulOrdinals:Re
  // Do not discard the only editable reading of a scanned page. This
  // projection applies only to a mixed page with independent native text.
  if(page.pageType!=='mixed'||!page.blocks.some(b=>b.source==='native-pdf'))return new Set<string>();
- return new Set(page.blocks.filter(b=>b.sourceImageOrdinal!==undefined&&successfulOrdinals.has(b.sourceImageOrdinal)).map(b=>b.id));
+ const regions=page.sourceImageRegions??[];
+ return new Set(page.blocks.filter(b=>{
+  const ordinal=b.sourceImageOrdinal;
+  if(b.source==='native-pdf'||b.type==='table'||b.type==='equation'||b.type==='figure'||ordinal===undefined||!successfulOrdinals.has(ordinal)||!valid(b.rect))return false;
+  const owners=regions.flatMap((r,i)=>valid(r)&&contains(r,b.rect)?[i]:[]);
+  return owners.length===1&&owners[0]===ordinal;
+ }).map(b=>b.id));
 }

@@ -34,3 +34,12 @@ describe('engineering literal preservation after recognition',()=>{
   expect(correctEngineeringText('REV =/0.05')).toBe('REV =/0.05');
  });
 });
+
+ describe('tag character custody',()=>{
+ const w=(text:string,id='w',pageIndex=0)=>({id,pageIndex,text,normalizedText:text,confidence:.99,bbox:{x:1,y:2,width:30,height:12}});
+ it('CF: actual recurring POO1 error is advisory, not substituted',()=>{const a=w('POO1');expect(engineeringLiteralReview([a],0)[0]).toMatchObject({targetId:'w',level:'warning'});expect(engineeringLiteralReview([a],0)[0].message).toContain('P001');expect(a.text).toBe('POO1');});
+ it('CF: foreign physical page cannot own a literal review',()=>expect(engineeringLiteralReview([w('POO1','foreign',1)],0)).toEqual([]));
+ it('CF: duplicate word identity cannot select an arbitrary owner',()=>expect(engineeringLiteralReview([w('POO1'),w('P0O1')],0)).toEqual([]));
+ it('GF: exact normal tag, prose acronym and signed number remain unchanged',()=>expect(engineeringLiteralReview([w('P001','a'),w('FOOD','b'),w('-12.5','c')],0)).toEqual([]));
+ it('GF: distinct repeated tag placements retain individual review owners',()=>expect(engineeringLiteralReview([w('POO1','a'),w('P0O1','b')],0).map(d=>d.targetId)).toEqual(['a','b']));
+ });
