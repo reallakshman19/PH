@@ -1,4 +1,4 @@
-import type {OcrDocumentResult,OcrTableCell} from '../types';
+import type {OcrAnyBlock,OcrDocumentResult,OcrTableCell} from '../types';
 import {createOcrCorrection,type OcrCorrection} from '../ocrCorrections';
 import {resolveOcrSourcePageIndex} from '../ocrPageSourceIndex';
 import type {OcrLineReadingPair} from './compareOcrLineReadings';
@@ -21,10 +21,11 @@ export function reviewedReadingCorrection(input:{
  const original=rawLines[0],line=lines[0];
  const sameBox=(a:typeof line.bbox,b:typeof line.bbox)=>a.x===b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height;
  if(line.text!==pair.primary.text||!sameBox(line.bbox,pair.primary.bbox)||!sameBox(original.bbox,line.bbox))return;
- const owners=r.blocks.filter(b=>b.lineIds?.includes(line.id));
+ const ownsLine=(b:OcrAnyBlock)=>b.lineIds?.includes(line.id)||b.type==='table'&&original.wordIds.length>0&&(b.rows??[]).some(row=>row.cells.some(cell=>original.wordIds.every(id=>(cell.sourceRunIds??cell.wordIds??[]).includes(id))));
+ const owners=r.blocks.filter(ownsLine);
  if(owners.length!==1||owners[0].type==='equation')return;
  const owner=owners[0];
- const currentOwners=c.blocks.filter(b=>b.lineIds?.includes(line.id));
+ const currentOwners=c.blocks.filter(ownsLine);
  if(currentOwners.length!==1||currentOwners[0].id!==owner.id||currentOwners[0].type!==owner.type)return;
  const scoped=corrections.filter(x=>x.documentFingerprint===documentFingerprint&&x.pageIndex===pageIndex&&(!x.pageId||x.pageId===r.pageId));
  // A line edit must not erase an explicit block correction or independent

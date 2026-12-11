@@ -36,3 +36,19 @@ export function hasLaterNativePaint(operators:{fnArray:readonly number[]}):boole
  }
  return false;
 }
+
+/** Explicit non-painting text operators warrant raster recognition even on
+ * a textured background. This is page-level evidence, not a mapping from
+ * PDF operators to individual extracted runs. */
+export function hasNonPaintingNativeText(operators:{fnArray:readonly number[];argsArray?:readonly unknown[]}):boolean{
+ if(!operators.argsArray||operators.argsArray.length!==operators.fnArray.length)return false;
+ let mode=0;const stack:number[]=[];
+ for(const [i,op] of operators.fnArray.entries()){
+  const args=operators.argsArray[i];
+  if(op===OPS.save||op===OPS.paintFormXObjectBegin)stack.push(mode);
+  else if(op===OPS.restore||op===OPS.paintFormXObjectEnd)mode=stack.pop()??0;
+  else if(op===OPS.setTextRenderingMode&&Array.isArray(args)&&typeof args[0]==='number')mode=args[0];
+  else if((op===OPS.showText||op===OPS.showSpacedText)&&(mode===3||mode===7))return true;
+ }
+ return false;
+}

@@ -1,7 +1,7 @@
 import type { PDFPageProxy,PDFDocumentProxy } from 'pdfjs-dist';
 import type { OcrPageResult,OcrTableBlock,OcrWord,PdfRect } from '../ocr/types';
 import { readNativePageOperators } from './nativePageOperators';
-import { classifyNativeTextPaint,hasLaterNativePaint } from './nativeTextVisibility';
+import { classifyNativeTextPaint,hasLaterNativePaint,hasNonPaintingNativeText } from './nativeTextVisibility';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readCachedNativePageStructure,retainNativePageStructure } from './nativePageStructureCache';
 import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumentTables';
@@ -31,7 +31,7 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const [content,tables,paintEvidence]=await Promise.all([
   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read native page structure text'),
   readNativeDocumentTables(page,rect,signal,document,verifiedImageRegions),
-  readNativePageOperators(page,'no-annotations',signal).then(operators=>({paint:classifyNativeTextPaint(operators),laterPaint:hasLaterNativePaint(operators)})).catch(error=>{signal.throwIfAborted();void error;return {paint:'unsupported' as const,laterPaint:false};}),
+  readNativePageOperators(page,'no-annotations',signal).then(operators=>({paint:classifyNativeTextPaint(operators),laterPaint:hasLaterNativePaint(operators),nonPainting:hasNonPaintingNativeText(operators)})).catch(error=>{signal.throwIfAborted();void error;return {paint:'unsupported' as const,laterPaint:false,nonPainting:false};}),
  ]);
  signal.throwIfAborted();
  const owned=new Map<string,string>();
@@ -73,6 +73,7 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
  if((paintEvidence.paint!=='visible'||paintEvidence.laterPaint)&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-'+pageIndex,message:'Native text has clipping, unresolved paint or later-paint evidence. Stored readings may differ from visible appearance; review against the rendered source.'});
+ if(paintEvidence.nonPainting&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-nonpainting-'+pageIndex,message:'PDF has explicit non-painting text operators. Compare rendered raster readings; stored text is not proof of visible content.'});
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
   geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};

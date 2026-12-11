@@ -44,3 +44,9 @@ it('CF: explicitly reviewed full-cell reading updates only its measured editable
  const ambiguous={...source,pages:[{...source.pages[0],blocks:[{...table,rows:[{id:'r',cells:[table.rows[0].cells[0],{...table.rows[0].cells[0],id:'other'}]}]}]}]};
  expect(reviewedReadingCorrection({...input,raw:ambiguous,current:ambiguous})).toBeUndefined();
 });
+
+it('GF: cell word ownership alone supports review if the detector did not assign lineIds',()=>{
+ const table:OcrTableBlock={id:'block',type:'table',rect:bbox,wordIds:[word.id],rows:[{id:'r',cells:[{id:'cell',bbox,text:word.text,confidence:1,wordIds:[word.id]}]}]};
+ const source={...raw,pages:[{...raw.pages[0],blocks:[table]}]};
+ expect(reviewedReadingCorrection({...input,raw:source,current:source})).toMatchObject({targetType:'tableCell',targetId:'cell'});
+});

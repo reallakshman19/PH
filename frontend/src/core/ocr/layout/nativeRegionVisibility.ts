@@ -10,6 +10,7 @@ type Sample=(rect:PdfRect)=>NativeRegionPaint;
  * identity or visibility. No source strings enter the advisory. */
 export function sampleRegionPaint(context:unknown,rect:PdfRect,width:number,height:number):NativeRegionPaint{
  if(!context||typeof (context as CanvasRenderingContext2D).getImageData!=='function')return 'unknown';
+ if(![rect.x,rect.y,rect.width,rect.height,width,height].every(Number.isFinite)||rect.x<0||rect.y<0||rect.x+rect.width>width||rect.y+rect.height>height)return 'unknown';
  const x=Math.max(0,Math.floor(rect.x)),y=Math.max(0,Math.floor(rect.y));
  const right=Math.min(width,Math.ceil(rect.x+rect.width)),bottom=Math.min(height,Math.ceil(rect.y+rect.height));
  const w=right-x,h=bottom-y;
@@ -93,11 +94,13 @@ export function reconcileNativeCanvas(page:OcrPageResult,context:unknown,width:n
 /** If a stored reading disappears or a cell remains disputed after actual
  * rendering, native-only extraction cannot establish complete source content.
  * Keep unaffected native evidence and use existing mixed OCR. */
+const hasNonPaintingEvidence=(page:OcrPageResult)=>!!page.diagnostics?.some(d=>d.targetId?.startsWith('native-paint-nonpainting-'));
 export function recoverEmptyNativeReading(before:OcrPageResult,after:OcrPageResult):OcrPageResult{
- if(before.pageType!=='bornDigital'||!before.words?.length||
-    !after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return after;
+ if(before.pageType!=='bornDigital'||!before.words?.length)return after;
+ const explicit=hasNonPaintingEvidence(after);
+ if(!explicit&&!after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return after;
  const retained=new Set((after.words??[]).map(w=>w.id));
- if(!before.words.some(w=>!retained.has(w.id))&&!after.diagnostics.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'&&d.targetId))return after;
+ if(!explicit&&!before.words.some(w=>!retained.has(w.id))&&!after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'&&d.targetId))return after;
  return {...after,pageType:'mixed',diagnostics:[...(after.diagnostics??[]),{
   level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:after.pageIndex,
   message:'Some stored native readings lack corroborating visible evidence. Reading the rendered page with existing OCR while retaining unaffected native structure.'}]};
@@ -107,7 +110,9 @@ export function recoverEmptyNativeReading(before:OcrPageResult,after:OcrPageResu
  * different visible reading. A masked image-only scan cannot recover it.
  * Do not describe a full page fallback as a verified image supplement. */
 export function requiresUnmaskedNativeRecovery(before:OcrPageResult,after:OcrPageResult):boolean{
- if(after.pageType!=='mixed'||!before.words?.length||!after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return false;
+ if(after.pageType!=='mixed'||!before.words?.length)return false;
+ if(hasNonPaintingEvidence(after))return true;
+ if(!after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return false;
  const retained=new Set((after.words??[]).map(w=>w.id));
  const images=before.sourceImageRegions??[];
  const inside=(box:PdfRect)=>images.some(r=>box.x>=r.x&&box.y>=r.y&&box.x+box.width<=r.x+r.width&&box.y+box.height<=r.y+r.height);

@@ -1,6 +1,8 @@
 import {describe,it,expect} from 'vitest';
 import JSZip from 'jszip';
 import {mergeMixedOcrPage} from './ocrMixedPageResult';
+import {reviewedReadingCorrection} from './paddle-page-preview/reviewReadingCorrection';
+import {applyOcrCorrectionsToDocument} from './ocrCorrections';
 import {exportOcrDocumentDocx} from './export/exportOcrDocumentDocx';
 import type {OcrPageResult,OcrTableBlock,OcrWord} from './types';
 const box=(column:number)=>({x:20+column*100,y:20,width:100,height:20});
@@ -39,4 +41,19 @@ describe('suppressed physical grid recovery',()=>{
  it('GF: partial recognition does not fill the cell',()=>{
   expect(mergeMixedOcrPage(native,{...raster,status:'partial'}).blocks).toHaveLength(2);
  });
+});
+
+it('CF: accepts measured raster ink within the larger native cells and rebinds the recovered line to its editable cell',()=>{
+ const aa={...a,bbox:{x:30,y:25,width:45,height:8}},bb={...b,bbox:{x:130,y:25,width:50,height:8},lineId:'r-line'};
+ const scanGrid={...rasterGrid,rect:{x:30,y:25,width:150,height:8},rows:[{id:'r',cells:[{...rasterGrid.rows[0].cells[0],bbox:aa.bbox},{...rasterGrid.rows[0].cells[1],bbox:bb.bbox}]}]};
+ const result=mergeMixedOcrPage(native,{...page([scanGrid],[aa,bb]),lines:[{id:'r-line',pageIndex:0,wordIds:[bb.id],text:bb.text,bbox:bb.bbox,confidence:95,blockId:'raster'}]});
+ expect(result.blocks).toHaveLength(1);expect(result.blocks[0].lineIds).toEqual(['r-line']);expect(result.lines?.[0].blockId).toBe('native');
+ const doc={documentFingerprint:'grid-source',createdAt:'2026-12-11',engineId:'tesseract-js' as const,profileId:'clean-scan' as const,diagnostics:[],pages:[result]};
+ const correction=reviewedReadingCorrection({raw:doc,current:doc,documentFingerprint:'grid-source',pageIndex:0,corrections:[],id:'fix',pair:{primary:{id:'r-line',text:bb.text,bbox:bb.bbox},alternate:{id:'alt',text:'−12.51',bbox:bb.bbox},agrees:false}})!;
+ expect(correction).toMatchObject({targetType:'tableCell',targetId:'native-value'});
+ expect((applyOcrCorrectionsToDocument(doc,[correction]).pages[0].blocks[0] as OcrTableBlock).rows[0].cells[1].text).toBe('−12.51');
+});
+it('CF: rejects a raster token outside the corresponding physical cell even when the matrix boxes match',()=>{
+ const displaced={...b,bbox:box(0)};
+ expect(mergeMixedOcrPage(native,page([rasterGrid],[a,displaced])).blocks).toHaveLength(2);
 });

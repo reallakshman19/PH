@@ -104,9 +104,18 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     const bbox = unionBoundingBoxes(retained.map((word) => word.bbox));
     return [{ ...line, bbox, rect: bbox, text: retained.map((word) => word.text).join(' '), wordIds: retained.map((word) => word.id) }];
   });
-  const linesById = new Map(lines.map((line) => [line.id, line]));
+  const recoveredLineIds=new Map<string,string[]>();
+  const projectedLines=lines.map(line=>{
+    if(!line.wordIds.length)return line;
+    const owner=recovery.recoveredWords.get(line.wordIds[0]);
+    if(!owner||!line.wordIds.every(id=>recovery.recoveredWords.get(id)===owner))return line;
+    const ids=recoveredLineIds.get(owner)??[];ids.push(line.id);recoveredLineIds.set(owner,ids);
+    return {...line,blockId:owner};
+  });
+  const recoveredBlocks=recovery.blocks.map(block=>recoveredLineIds.has(block.id)?{...block,lineIds:[...new Set([...(block.lineIds??[]),...recoveredLineIds.get(block.id)!])]}:block);
+  const linesById = new Map(projectedLines.map((line) => [line.id, line]));
   const wordsByBlock=new Map<string,OcrWord[]>();
-  for(const word of words)if(word.blockId){const owned=wordsByBlock.get(word.blockId);if(owned)owned.push(word);else wordsByBlock.set(word.blockId,[word]);}
+  for(const word of restoredWords)if(word.blockId){const owned=wordsByBlock.get(word.blockId);if(owned)owned.push(word);else wordsByBlock.set(word.blockId,[word]);}
   const affectedLineIds = new Set(suppressed.flatMap((word) => word.lineId ?? []));
   const affectedBlockIds = new Set(suppressed.flatMap((word) => word.blockId ?? []));
   const blocks = (scan?.blocks ?? []).flatMap((block) => {
@@ -152,8 +161,8 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     ...((scan?.unlocatedText?.length || conflictingReadings.size) ? {
       unlocatedText: [...new Set([...(native.unlocatedText??[]), ...(scan?.unlocatedText??[]), ...conflictingReadings])],
     } : {}),
-    lines: [...nativeLines, ...lines],
-    blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...recovery.blocks,...ownedBlocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...recovery.blocks, ...ownedBlocks],
+    lines: [...nativeLines, ...projectedLines],
+    blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...recoveredBlocks,...ownedBlocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...recoveredBlocks, ...ownedBlocks],
     diagnostics: [
       ...(native.diagnostics ?? []),
       ...(scan?.diagnostics ?? []),

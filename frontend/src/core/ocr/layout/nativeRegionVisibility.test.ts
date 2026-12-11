@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {reconcileNativeRegionPaint,recoverEmptyNativeReading} from './nativeRegionVisibility';
+import {reconcileNativeRegionPaint,recoverEmptyNativeReading,requiresUnmaskedNativeRecovery} from './nativeRegionVisibility';
 import type {OcrPageResult,OcrWord,OcrTableBlock} from '../types';
 const words:OcrWord[]=['hidden','visible'].map((id,i)=>({id,pageIndex:0,text:id,normalizedText:id,confidence:1,source:'native-pdf',bbox:{x:i*30,y:10,width:20,height:10},lineId:id}));
 const table:OcrTableBlock={id:'grid',type:'table',rect:{x:0,y:0,width:60,height:25},wordIds:words.map(w=>w.id),lineIds:words.map(w=>w.id),
@@ -26,4 +26,13 @@ describe('visible native source recovery',()=>{
   expect(after.diagnostics?.some(d=>d.targetId==='both')).toBe(true);
   expect(recoverEmptyNativeReading(page,after).pageType).toBe('mixed');
  });
+});
+
+it('does not equate textured pixels with a visible reading when PDF explicitly contains non-painting text',()=>{
+ const source:OcrPageResult={...page,diagnostics:[{level:'warning',code:'TABLE_EXTRACTION_PARTIAL',targetId:'native-paint-nonpainting-0',message:'Non-painting operators'}]};
+ const unchanged=reconcileNativeRegionPaint(source,()=> 'nonuniform');
+ expect(unchanged).toBe(source);
+ const recovered=recoverEmptyNativeReading(source,unchanged);
+ expect(recovered.pageType).toBe('mixed');expect(requiresUnmaskedNativeRecovery(source,recovered)).toBe(true);
+ expect(recovered.words).toEqual(page.words);
 });

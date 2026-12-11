@@ -1,15 +1,18 @@
-import type {OcrAnyBlock,OcrPageResult,OcrTableBlock,OcrTableCell,OcrWord} from './types';
+import type {OcrAnyBlock,OcrPageResult,OcrTableBlock,OcrTableCell,OcrWord,PdfRect} from './types';
 import {sameFootprint} from './ocrMixedTableOwnership';
 const table=(b:OcrAnyBlock):b is OcrTableBlock=>b.type==='table'&&!!b.rows?.length;
 const read=(s:string)=>s.normalize('NFC').replace(/\s+/gu,' ').trim();
 const ids=(c:OcrTableCell)=>c.wordIds??c.sourceRunIds??[];
+const valid=(r:PdfRect)=>[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
+const contains=(outer:PdfRect,inner:PdfRect)=>valid(outer)&&valid(inner)&&inner.x>=outer.x&&inner.y>=outer.y&&inner.x+inner.width<=outer.x+outer.width&&inner.y+inner.height<=outer.y+outer.height;
+const compatible=(native:PdfRect,raster:PdfRect)=>sameFootprint(native,raster)||contains(native,raster);
 type Plan={native:OcrTableBlock;raster:OcrTableBlock;recovered:Map<string,OcrTableCell>};
 export interface RecoveredGrid{blocks:OcrAnyBlock[];consumed:Set<OcrAnyBlock>;recoveredWords:Map<string,string>;cellIds:string[]}
 /** Transfer only OCR readings into explicitly suppressed, geometrically
  * corroborated cells. A native grid is physical evidence, not text truth.
  * Conflicting nonempty cells and ambiguous grid/word owners remain separate. */
 export function recoverSuppressedGrid(native:OcrPageResult,scan:OcrPageResult|undefined):RecoveredGrid{
- const empty=()=>({blocks:native.blocks,consumed:new Set<OcrAnyBlock>(),recoveredWords:new Map<string,string>(),cellIds:[]});
+ const empty=():RecoveredGrid=>({blocks:native.blocks,consumed:new Set<OcrAnyBlock>(),recoveredWords:new Map<string,string>(),cellIds:[]});
  if(native.geometryProvenance!=='pdf-user-space-v2'||scan?.geometryProvenance!=='pdf-user-space-v2'||!['success','complete'].includes(scan.status))return empty();
  const ns=native.blocks.filter(table),rs=scan.blocks.filter(table);
  const byWord=new Map<string,OcrWord>();const ambiguous=new Set<string>();
@@ -18,18 +21,22 @@ export function recoverSuppressedGrid(native:OcrPageResult,scan:OcrPageResult|un
  const owners=new Map<string,Set<OcrAnyBlock>>();
  for(const b of scan.blocks){const all=new Set([...(b.wordIds??[]),...(b.type==='table'?(b.rows??[]).flatMap(r=>r.cells.flatMap(ids)):[])]);
   for(const id of all){const set=owners.get(id)??new Set<OcrAnyBlock>();set.add(b);owners.set(id,set);}}
+ const cellWordCounts=new Map<string,number>();
+ for(const r of rs)for(const row of r.rows)for(const cell of row.cells)for(const id of new Set(ids(cell)))cellWordCounts.set(id,(cellWordCounts.get(id)??0)+1);
  const plans:Plan[]=[];
  for(const n of ns){
   if(!n.rows.some(r=>r.cells.some(c=>c.sourceVisibility==='suppressed')))continue;
   for(const r of rs){
-   if(!sameFootprint(n.rect,r.rect)||n.rows.length!==r.rows.length)continue;
+   if(!compatible(n.rect,r.rect)||n.rows.length!==r.rows.length)continue;
    let anchors=0,valid=true;const recovered=new Map<string,OcrTableCell>(),used=new Set<string>();
    for(let i=0;i<n.rows.length&&valid;i++){
     const a=n.rows[i].cells,b=r.rows[i].cells;
     if(a.length!==b.length){valid=false;break;}
     for(let j=0;j<a.length;j++){
      const x=a[j],y=b[j];
-     if(!sameFootprint(x.bbox,y.bbox)||(x.rowSpan??1)!==(y.rowSpan??1)||(x.colSpan??1)!==(y.colSpan??1)){valid=false;break;}
+     if(!compatible(x.bbox,y.bbox)||(x.rowSpan??1)!==(y.rowSpan??1)||(x.colSpan??1)!==(y.colSpan??1)){valid=false;break;}
+     const ownedIds=ids(y);
+     if(y.text.trim()&&(!ownedIds.length||ownedIds.some(id=>cellWordCounts.get(id)!==1||!byWord.has(id)||!contains(x.bbox,byWord.get(id)!.bbox)))){valid=false;break;}
      if(x.sourceVisibility==='suppressed'&&!x.text.trim()&&y.text.trim()){
       const words=ids(y),tokens=words.map(id=>byWord.get(id));
       if(!words.length||new Set(words).size!==words.length||words.some(id=>ambiguous.has(id)||nativeIds.has(id)||used.has(id)||owners.get(id)?.size!==1||!owners.get(id)?.has(r))||
@@ -45,7 +52,9 @@ export function recoverSuppressedGrid(native:OcrPageResult,scan:OcrPageResult|un
   }
  }
  const result=empty();
- const accepted=plans.filter(p=>plans.filter(q=>q.native===p.native||q.raster===p.raster).length===1);
+ const counts=new Map<OcrTableBlock,number>();
+ for(const plan of plans)for(const b of [plan.native,plan.raster])counts.set(b,(counts.get(b)??0)+1);
+ const accepted=plans.filter(p=>counts.get(p.native)===1&&counts.get(p.raster)===1);
  if(!accepted.length)return result;
  const byNative=new Map(accepted.map(p=>[p.native,p]));
  result.blocks=native.blocks.map(b=>{
