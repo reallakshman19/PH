@@ -76,6 +76,12 @@ export function explicitBulletItems(text:string){
  return items.every(item=>item.prefix>0&&item.raw.slice(item.prefix).trim())?items:undefined;
 }
 
+/** An explicit leader and terminal integer identify a physical entry, not a prose wrap.
+ * Retain literal text; do not infer a table of contents from numbering alone. */
+export function isSourceLeaderEntry(text:string):boolean{
+ return /^[^\n]*\p{L}[^\n]*?(?:\.{3,}|…{2,})[ \t]*\d+[ \t]*$/u.test(text)&&!text.includes('\n');
+}
+
 /** The source paragraph classifier already establishes the shared owner.
  * Auto-flow may remove physical line wrapping, but must not guess whether
  * a hyphen is discretionary or join a source note/tabular sequence. */
@@ -84,7 +90,7 @@ export function reflowSourceParagraph<T extends OcrBaseBlock&{type?:OcrBlockType
    !block.text||block.text.includes('\t')||!block.nativeTextRuns?.length||
    block.nativeTextRuns.map(r=>r.text).join('')!==block.text)return block;
  const lines=block.text.split('\n');
- if(lines.length!==block.lineIds?.length||lines.some(line=>!line.trim()||/^[\s]*[•*†‡]/u.test(line)))return block;
+ if(lines.length!==block.lineIds?.length||lines.some(line=>!line.trim()||/^[\s]*[•*†‡]/u.test(line)||isSourceLeaderEntry(line)))return block;
  const joins=new Set<number>();let offset=0;
  for(let i=0;i<lines.length-1;i++){
   offset+=lines[i].length;

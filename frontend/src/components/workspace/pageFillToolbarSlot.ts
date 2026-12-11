@@ -10,3 +10,5 @@ export function createPageFillToolbarSlot(){
  };
 }
 export const pageFillToolbarSlot=createPageFillToolbarSlot();
+
+export function setPageFillToolbarSlot(node:HTMLDivElement|null){pageFillToolbarSlot.set(node);}

@@ -22,6 +22,8 @@ export interface OcrDocxSourceOptions {
  /** Opt-in continuous editable tables; physical source records stay unchanged. */
  reflowContinuedTables?:boolean;
  continuationCaptionsOutsideTable?:boolean;
+ /** User-selected local receipt; no source strings or image data. */
+ downloadReceipt?:boolean;
  /** Explicit layout-mode choice; default leaves OCR editable. */
  deduplicateImageText?:boolean;
 }

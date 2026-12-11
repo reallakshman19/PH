@@ -2,11 +2,12 @@ import {create} from 'zustand';
 import {downloadBlob} from '../../document/download';
 import type {OcrDocumentResult} from '../types';
 import type {OcrDocxSourceOptions} from './ocrDocxSourceImages';
+import {createOcrDocxReceipt} from './ocrDocxReceipt';
 
-type WordOptions={preserveSourcePageGeometry:boolean;reflowContinuedTables:boolean;deduplicateImageText:boolean;continuationCaptionsOutsideTable:boolean};
+type WordOptions={preserveSourcePageGeometry:boolean;reflowContinuedTables:boolean;deduplicateImageText:boolean;continuationCaptionsOutsideTable:boolean;downloadReceipt:boolean};
 /** Same user-configurable options for both existing Download DOCX and the
  * File command. The initial choices are the existing export UI choices. */
-export const useOcrWordOptions=create<WordOptions>(()=>({preserveSourcePageGeometry:false,reflowContinuedTables:false,deduplicateImageText:false,continuationCaptionsOutsideTable:false}));
+export const useOcrWordOptions=create<WordOptions>(()=>({preserveSourcePageGeometry:false,reflowContinuedTables:false,deduplicateImageText:false,continuationCaptionsOutsideTable:false,downloadReceipt:false}));
 export function chooseOcrWordOption(option:keyof WordOptions,checked:boolean){
  useOcrWordOptions.setState(current=>({...current,[option]:checked,...(checked&&(option==='preserveSourcePageGeometry'||option==='reflowContinuedTables')?{[option==='preserveSourcePageGeometry'?'reflowContinuedTables':'preserveSourcePageGeometry']:false}:{})}));
 }
@@ -21,5 +22,15 @@ export async function downloadOcrDocx(input:{result:OcrDocumentResult;title?:str
  if(!current())return;
  if(!output.bytes.length)return 'Word export produced no file. '+output.diagnostics.map(d=>d.message).join(' ');
  downloadBlob(new Blob([output.bytes.slice()],{type:output.mimeType}),name+(partial||output.fatal?'-partial':'')+'.docx');
- return (partial||output.fatal?'Downloaded partial Word document (':'Downloaded Word document (')+output.sourcePageCount+' source pages). '+[...output.warnings,...output.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' ');
+ let receiptNotice='';
+ if(source?.downloadReceipt){
+  try{
+   const receipt=await createOcrDocxReceipt({result,source,output,partial});
+   if(current()){
+    downloadBlob(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),name+'.docx-receipt.json');
+    receiptNotice=' Export receipt downloaded.';
+   }
+  }catch{receiptNotice=' Word downloaded; export receipt unavailable.';}
+ }
+ return (partial||output.fatal?'Downloaded partial Word document (':'Downloaded Word document (')+output.sourcePageCount+' source pages). '+[...output.warnings,...output.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' ')+receiptNotice;
 }

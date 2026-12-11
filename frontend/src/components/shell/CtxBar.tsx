@@ -1,4 +1,4 @@
-import { pageFillToolbarSlot } from '@/components/workspace/pageFillToolbarSlot';
+import { setPageFillToolbarSlot } from '@/components/workspace/pageFillToolbarSlot';
 import { MatchPropertiesControls } from './MatchPropertiesControls';
 import { cancelMatchProperties } from '@/core/annotations/matchPropertiesController';
 import { beginOcrAreaSelection } from '@/core/ocr/ocrWorkspaceActions';
@@ -587,7 +587,7 @@ export const CtxBar: React.FC = () => {
         activeMode === 'engg' ? (isMobile ? "min-h-12" : "min-h-[34px]") : isMobile ? "h-10 min-h-10" : "h-[34px] min-h-[34px]"
       ].join(" ")}
     >
-      <div ref={pageFillToolbarSlot.set} className="flex shrink-0 items-center empty:hidden mr-2" data-testid="native-page-fill-toolbar-slot" />
+      <div ref={setPageFillToolbarSlot} className="flex shrink-0 items-center empty:hidden mr-2" data-testid="native-page-fill-toolbar-slot" />
       {activeMode === 'file' && <FileSection />}
       {activeMode === 'view' && <ViewSection />}
       {activeMode === 'annotate' && <><KeepAnnotationTool /><MatchPropertiesControls /><CtxSep /><AnnotateSection /></>}

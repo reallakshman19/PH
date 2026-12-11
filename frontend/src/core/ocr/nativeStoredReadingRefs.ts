@@ -1,4 +1,4 @@
-import type {OcrPageResult,OcrWord,PdfRect} from './types';
+import type {OcrDocumentResult,OcrPageResult,OcrWord,PdfRect} from './types';
 import {resolveOcrSourcePageIndex} from './ocrPageSourceIndex';
 
 /** References to the original physical PDF, not a second stored text layer.
@@ -78,4 +78,23 @@ export function cloneNativeStoredReadingReferences(value:unknown):NativeStoredRe
    sourceRunIds:[...v.sourceRunIds],suppressedRunIds:[...v.suppressedRunIds],
    runRects:v.runRects.map((r:{runId:string;bbox:PdfRect})=>({runId:r.runId,bbox:copyRect(r.bbox)}))}];
  });
+}
+
+/** Review navigation uses only references belonging to the current physical
+ * source page. Never expose underlying non-painted text from this ledger. */
+export function listNativeReadingReviewTargets(result:OcrDocumentResult){
+ const pageCounts=new Map<number,number>();
+ for(const page of result.pages){
+  const i=resolveOcrSourcePageIndex(page,-1);
+  pageCounts.set(i,(pageCounts.get(i)??0)+1);
+ }
+ return result.pages.flatMap(page=>{
+  const i=resolveOcrSourcePageIndex(page,-1);
+  if(i<0||pageCounts.get(i)!==1||page.geometryProvenance!=='pdf-user-space-v2')return [];
+  const refs=cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences)??[];
+  return refs.filter(ref=>ref.sourcePageIndex===i&&(!page.pageId||ref.sourcePageId===page.pageId)&&
+   ref.ownerRect.width>0&&ref.ownerRect.height>0&&ref.suppressedRunIds.length>0&&
+   ref.suppressedRunIds.every(id=>ref.sourceRunIds.includes(id)&&ref.runRects.some(run=>run.runId===id)))
+   .map(ref=>({key:JSON.stringify([page.pageId??i,ref.blockId,ref.cellId??null,ref.sourceRunIds]),pageIndex:i,pageId:page.pageId,ref}));
+ }).filter((item,index,items)=>items.findIndex(other=>other.key===item.key)===index);
 }

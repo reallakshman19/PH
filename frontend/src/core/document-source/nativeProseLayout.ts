@@ -1,4 +1,4 @@
-import { compactNativeTextRuns, explicitBulletItems, isSourceNoteMarker } from '../ocr/nativeOcrTextRuns';
+import { compactNativeTextRuns, explicitBulletItems, isSourceNoteMarker, isSourceLeaderEntry } from '../ocr/nativeOcrTextRuns';
 import type { NativeOcrTextRun,OcrAffineTransform,OcrLine,OcrAnyBlock,OcrWord,PdfRect } from '../ocr/types';
 import type { NativeTableRun } from './nativeTableRuns';
 import { projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
@@ -86,7 +86,7 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
    &&Math.abs(current.size-prevLine.size)<=.15*prevLine.size
    &&Math.min(right(current.display),right(prevLine.display))>Math.max(current.display.x,prevLine.display.x);
   const bulletCompatible=previous?.text?.startsWith('• ')===block.text?.startsWith('• ')||!!prevLine?.bodyStart&&!current?.bodyStart;
-  if(same&&previous&&current&&bulletCompatible){
+  if(same&&previous&&current&&bulletCompatible&&!isSourceLeaderEntry(previous.text??'')&&!isSourceLeaderEntry(block.text??'')){
    previous.text=(previous.text??'')+'\n'+(block.text??'');
    previous.nativeTextRuns=compactNativeTextRuns([...(previous.nativeTextRuns??[]),{text:'\n',fontSizePt:previous.nativeFontSizePt},...(block.nativeTextRuns??[])]);
    previous.rect=union(previous.rect,block.rect);previous.bbox=previous.rect;
