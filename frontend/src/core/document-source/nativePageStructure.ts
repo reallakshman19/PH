@@ -8,6 +8,8 @@ import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumen
 import { readNativeFontTypography } from './nativeStandard14Typography';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
+import { readNativeSourceScene } from './nativeSourceScene';
+import { applyNativeTableAppearance } from '../ocr/layout/nativeTableAppearance';
 import { recoverCaptionedBorderlessTables } from './nativeCaptionedBorderlessTables';
 import { buildNativeProseLayout } from './nativeProseLayout';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
@@ -60,8 +62,19 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
   blocks:[...(fallback?.blocks??[]),...tableBlocks],lines:fallback?.lines??[],words:fallback?.words??[],
  };
  if(complete&&prose.blocks.some(block=>block.type==='caption')){
-  const borderless=recoverCaptionedBorderlessTables(measured,prose.blocks,transform,pageIndex,viewport.width,viewport.height);
+  let borderless=recoverCaptionedBorderlessTables(measured,prose.blocks,transform,pageIndex,viewport.width,viewport.height);
   if(borderless.length){
+   // Same cached scene and appearance kernel used by ruled native tables.
+   // Only copy measured cell appearance back; preserve PDF-space geometry.
+   try{
+    const scene=await readNativeSourceScene(page,undefined,undefined,signal);
+    const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
+    borderless=borderless.map(table=>{
+     const display={...table,rect:projectRectWithAffineTransform(table.rect,transform),rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,transform)}))}))};
+     const styled=applyNativeTableAppearance(display,scene,tolerance,measured,transform);
+     return {...table,rows:table.rows.map((row,r)=>({...row,cells:row.cells.map((cell,c)=>({...cell,sourceStyle:styled.rows[r].cells[c].sourceStyle}))}))};
+    });
+   }catch(error){signal.throwIfAborted();void error;}
    const owners=new Map<string,string>();for(const table of borderless)for(const id of table.wordIds??[])owners.set(id,table.id);
    tableWords.push(...measured.filter(w=>owners.has(w.id)).map(w=>({id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf' as const,blockId:owners.get(w.id)})));
    tableBlocks.push(...borderless);

@@ -190,7 +190,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
           style:source?.sourceStyle??(source&&source.confidence<.7?{backgroundColor:'#FEF3C7'}:undefined)};
       })};
     }),
-    defaultCellStyle:{...defaultCellStyle,...(block.id.startsWith('paired-rows-')?{borders:Object.fromEntries(['top','right','bottom','left'].map(side=>[side,{style:'none' as const,width:0}]))}:{} )},headerCellStyle:header?{...headerCellStyle}:undefined,
+    defaultCellStyle:{...defaultCellStyle,...((block.id.startsWith('paired-rows-')||block.source==='native-pdf'&&block.id.startsWith('native-borderless-'))?{borders:Object.fromEntries(['top','right','bottom','left'].map(side=>[side,{style:'none' as const,width:0}]))}:{} )},headerCellStyle:header?{...headerCellStyle}:undefined,
   };
   for(const item of unresolved){
     const r=data.rows.length, id=unique(item.cell.id,'unlocated-cell-'+r);

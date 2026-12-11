@@ -17,6 +17,14 @@ function complex():OcrTableBlock{
  ]};
 }
 describe('shared OCR table import',()=>{
+ it('uses borderless inferred source styling without overriding witnessed source paint or changing ordinary grids',()=>{
+  const source=complex();source.id='native-borderless-0-caption';source.source='native-pdf';source.rows[1].cells[0].sourceStyle={fontFamily:'Arial',borders:{bottom:{style:'single',color:'#112233',width:1}}};
+  const before=JSON.stringify(source),data=importOcrTable(source).data;
+  expect(data.defaultCellStyle?.borders?.top?.style).toBe('none');
+  expect(data.rows[1].cells[0].style?.borders?.bottom).toEqual({style:'single',color:'#112233',width:1});
+  expect(importOcrTable(complex()).data.defaultCellStyle?.borders?.top?.style).toBe('single');
+  expect(JSON.stringify(source)).toBe(before);
+ });
  it('retains merged headings, rowspan ownership and sparse column alignment',()=>{
   const source=complex(),data=ocrTableBlockToWriterTableData(source);
   expect(data.hasHeaderRow).toBe(false);

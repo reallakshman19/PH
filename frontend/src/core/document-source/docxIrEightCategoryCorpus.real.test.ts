@@ -9,16 +9,18 @@ import {exportOcrDocumentDocx} from '../ocr/export/exportOcrDocumentDocx';
 import {formatTableCsv,tableRowsForCsv} from '../writer-v2/table-pro/tableCsv';
 import type {OcrPageResult,OcrTableBlock} from '../ocr/types';
 
-const categories=['ruled','partially-ruled','borderless','sparse','merged','multiline','multipage','hierarchical'] as const;
+const categories=['ruled','partially-ruled','borderless','borderless-sparse','sparse','merged','multiline','multipage','hierarchical'] as const;
 type Category=typeof categories[number];
 const ns='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const direct=(parent:Element,name:string)=>Array.from(parent.children).filter(el=>el.namespaceURI===ns&&el.localName===name);
 const content=(e:Element)=>Array.from(e.getElementsByTagNameNS(ns,'t')).map(n=>n.textContent??'').join('');
 const normalized=(v:string)=>v.replace(/\n/g,'');
 function paint(page:PDFPage,font:PDFFont,category:Category,variant:number,fragment:number){
- const left=40,top=550,w=110+variant*10,h=40+variant*5;
+ const left=40,top=550,w=110+variant*10,h=category==='borderless-sparse'?20+variant*2:40+variant*5;
+ const borderless=category==='borderless'||category==='borderless-sparse';
  const rows=[['TAG','PRESSURE','TEMP'],['P'+variant+fragment+'1','001.50','200'],['P'+variant+fragment+'2','-12.5','125']];
  if(category==='sparse')rows[2][1]='';
+ if(category==='borderless-sparse')rows.splice(2,0,['SPARE-'+variant,'','']);
  if(category==='merged')rows.unshift(['DESIGN VALUES','','']);
  if(category==='hierarchical')rows.unshift(['TAG','DESIGN','']);
  if(category==='hierarchical')rows[1][0]='';
@@ -26,8 +28,8 @@ function paint(page:PDFPage,font:PDFFont,category:Category,variant:number,fragme
  const bottom=top-rows.length*h;
  const v=(x:number,y0:number,y1:number)=>page.drawLine({start:{x,y:y0},end:{x,y:y1},thickness:.6});
  const horizontal=(y:number,x0=left,x1=left+3*w)=>page.drawLine({start:{x:x0,y},end:{x:x1,y},thickness:.6});
- if(category==='borderless'||category==='multipage')page.drawText('Table 17'+(fragment?' (continued)':': Load data'),{x:left,y:top+24,size:12,font});
- if(category!=='borderless'){
+ if(borderless||category==='multipage')page.drawText('Table 17'+(fragment?' (continued)':': Load data'),{x:left,y:top+24,size:12,font});
+ if(!borderless){
   v(left,bottom,top);v(left+3*w,bottom,top);
   for(let c=1;c<3;c++){
    const x=left+c*w;
@@ -38,7 +40,7 @@ function paint(page:PDFPage,font:PDFFont,category:Category,variant:number,fragme
  }
  for(const [r,row] of rows.entries())for(const [c,value] of row.entries()){
   if(!value)continue;
-  const x=left+c*w+7,y=top-r*h-(category==='borderless'?15:h*.55);
+  const x=left+c*w+7,y=top-r*h-(borderless?15:h*.55);
   const lines=value.split('\n');lines.forEach((text,i)=>page.drawText(text,{x,y:y-i*13,size:11,font}));
  }
  if(category!=='multipage')page.drawText('OUTSIDE CONTROL',{x:left,y:80,size:11,font});
@@ -91,6 +93,13 @@ describe('IR-01 independent eight-category actual source corpus',()=>{
    const fixedBody=new DOMParser().parseFromString(fixedXml,'application/xml').getElementsByTagNameNS(ns,'body')[0];
    expect(direct(fixedBody,'tbl').map(t=>direct(t,'tr').map(row=>direct(row,'tc').flatMap(cell=>[content(cell),...Array.from({length:Math.max(0,Number(cell.getElementsByTagNameNS(ns,'gridSpan')[0]?.getAttributeNS(ns,'val')??1)-1)},()=> '')])))).toEqual(actualWord);
    expect(fixedXml).toMatch(/w:w="12000"[^>]*w:h="14000"|w:h="14000"[^>]*w:w="12000"/);
+   if(category==='borderless'||category==='borderless-sparse'){
+    const table=pages[0].blocks.find(b=>b.type==='table') as OcrTableBlock;
+    expect(table.id.startsWith('native-borderless-')).toBe(true);
+    expect(table.rows.flatMap(r=>r.cells).filter(c=>c.text.trim()).every(c=>c.sourceStyle?.fontSize!==undefined)).toBe(true);
+    expect(actual[0][0].defaultCellStyle?.borders?.top?.style).toBe('none');
+    expect(fixedBody.getElementsByTagNameNS(ns,'tcBorders').length).toBeGreaterThan(0);
+   }
    if(category==='hierarchical')expect(xml).toContain('w:vMerge');
    if(category==='multiline')expect(xml).toContain('w:br');
    if(category==='multipage'){

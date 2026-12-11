@@ -1,4 +1,5 @@
 import type { OcrDocumentResult, OcrPageResult, OcrWord } from './types';
+import {resolveOcrSourcePageIndex} from './ocrPageSourceIndex';
 import type { PageId } from '../pages/types';
 
 export type OcrConfidenceBand =
@@ -27,6 +28,7 @@ export interface OcrLowConfidenceWord {
   pageIndex: number;
   word: OcrWord;
   band: OcrConfidenceBand;
+  reviewReason?:string;
 }
 
 export const DEFAULT_OCR_CONFIDENCE_THRESHOLDS: OcrConfidenceThresholds = {
@@ -182,4 +184,26 @@ function roundConfidence(value: number): number {
 /** Physical script proposals remain reviewable independent of confidence. */
 export function collectMeasuredScriptReviews(document:OcrDocumentResult):OcrLowConfidenceWord[]{
  return document.pages.flatMap((page,index)=>(page.words??[]).filter(word=>word.engineeringScriptAlternative?.originalText===word.text&&word.engineeringScriptAlternative.text!==word.text).map(word=>({pageId:page.pageId,pageIndex:page.pageIndex??(Number.isSafeInteger(page.pageNumber)?page.pageNumber-1:index),word,band:getOcrConfidenceBand(word.confidence)})));
+}
+
+/** Retain diagnostic word ownership across corrections without presenting
+ * an old alternate for a changed reading. Page-scoped IDs are not global. */
+export function collectEngineeringLiteralReviews(document:OcrDocumentResult,raw:OcrDocumentResult|null):OcrLowConfidenceWord[]{
+ if(raw?.documentFingerprint!==document.documentFingerprint)return [];
+ const rawPages=new Map<number,OcrPageResult[]>();
+ raw.pages.forEach((page,i)=>{const key=resolveOcrSourcePageIndex(page,i);const values=rawPages.get(key)??[];values.push(page);rawPages.set(key,values);});
+ const currentCounts=new Map<number,number>();document.pages.forEach((page,i)=>{const key=resolveOcrSourcePageIndex(page,i);currentCounts.set(key,(currentCounts.get(key)??0)+1);});
+ return document.pages.flatMap((page,i)=>{
+  const pageIndex=resolveOcrSourcePageIndex(page,i),orig=rawPages.get(pageIndex);
+  if(orig?.length!==1||currentCounts.get(pageIndex)!==1||orig[0].pageId!==page.pageId)return [];
+  const byId=new Map<string,OcrWord[]>();for(const word of orig[0].words??[]){const values=byId.get(word.id)??[];values.push(word);byId.set(word.id,values);}
+  const diagnostics=[...(orig[0].diagnostics??[]),...raw.diagnostics.filter(d=>d.pageIndex===pageIndex)];
+  const reasons=new Map(diagnostics.filter(d=>d.code==='OCR_ENGINEERING_LITERAL_REVIEW'&&d.targetId&&(d.pageIndex===undefined||d.pageIndex===pageIndex)).map(d=>[d.targetId!,d.message]));
+  const counts=new Map<string,number>();for(const word of page.words??[])counts.set(word.id,(counts.get(word.id)??0)+1);
+  return (page.words??[]).flatMap(word=>{
+   const original=byId.get(word.id),reviewReason=reasons.get(word.id);
+   if(!reviewReason||original?.length!==1||counts.get(word.id)!==1||word.text!==original[0].text||word.pageIndex!==pageIndex||original[0].pageIndex!==pageIndex||word.pageId!==original[0].pageId||JSON.stringify(word.bbox)!==JSON.stringify(original[0].bbox))return [];
+   return [{pageIndex,pageId:page.pageId,word,band:getOcrConfidenceBand(word.confidence),reviewReason}];
+  });
+ });
 }
