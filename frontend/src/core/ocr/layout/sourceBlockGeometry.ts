@@ -29,8 +29,12 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
  const firstWords=(first?.wordIds??[]).flatMap(id=>byWord.get(id)??[]).map(w=>({w,box:projectRectWithAffineTransform(w.bbox,transform)})).sort((a,b)=>a.box.x-b.box.x);
  const bodyStart=firstWords.length>=2&&isSourceNoteMarker(firstWords[0].w.text,block.nativeTextRuns?.[0]?.fontFamily)&&block.text?.includes('\t')?firstWords[1].box.x:undefined;
  const measuredLines=lines.length&&lines.every(l=>l.width>0&&l.height>0&&Number.isFinite(l.height));
+ const repeatedMarker=bodyStart!==undefined&&exactNativeLines&&sourceLines.every(line=>{
+  const words=(line.wordIds??[]).flatMap(id=>byWord.get(id)??[]).map(w=>({w,box:projectRectWithAffineTransform(w.bbox,transform)})).sort((a,b)=>a.box.x-b.box.x);
+  return words.length>=2&&isSourceNoteMarker(words[0].w.text,block.nativeTextRuns?.[0]?.fontFamily)&&line.text.includes('\t')&&Math.abs(words[0].box.x-firstWords[0].box.x)<=words[0].box.width&&Math.abs(words[1].box.x-bodyStart)<=words[0].box.width;
+ });
  return {...rect,...(Number.isFinite(laneRight)?{laneRight}:{}),...(linePitch?{linePitch}:{}),
-  ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height)),...(exactNativeLines?{exactNativeLines:true}:{})}:{}),...(bodyStart!==undefined?{hangingBodyX:bodyStart}:{})};
+  ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height)),...(exactNativeLines?{exactNativeLines:true}:{})}:{}),...(bodyStart!==undefined?{hangingBodyX:bodyStart,...(repeatedMarker?{repeatedMarker:true}:{})}:{})};
 }
 }
 export function measureSourceBlockGeometry(page:OcrPageResult,block:OcrAnyBlock,rect:PdfRect):SourceBlockRect{

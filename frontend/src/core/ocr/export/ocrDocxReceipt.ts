@@ -10,9 +10,10 @@ export async function createOcrDocxReceipt({result,source,output,partial,identit
  result:OcrDocumentResult;source:OcrDocxSourceOptions;partial:boolean;identity?:OcrDocxExportIdentity;
  output:{bytes:Uint8Array;sourcePageCount:number;fatal:boolean;warnings:string[];diagnostics:readonly {level:string}[];blockResult?:{blocks:readonly {type:string;pageIndex?:number}[]}};
 }){
- const [outputSha256,loadedSourceSha256]=await Promise.all([
+ const [outputSha256,loadedSourceSha256,readingProjectionSha256]=await Promise.all([
   computeFileHash(output.bytes),
   source.pdfBytes&&!source.sourceFingerprintMismatch?computeFileHash(source.pdfBytes):Promise.resolve(null),
+  computeFileHash(new TextEncoder().encode(JSON.stringify(result))),
  ]);
  return {
   schemaVersion:2,exportedAt:new Date().toISOString(),recognitionCreatedAt:result.createdAt,
@@ -20,7 +21,7 @@ export async function createOcrDocxReceipt({result,source,output,partial,identit
   startedAt:identity?.startedAt??null,exportDurationMs:identity?.durationMs??null,
   documentFingerprint:result.documentFingerprint,revisionId:result.coverage?.revisionId??null,
   engineId:result.engineId,profileId:result.profileId,loadedSourceSha256,outputSha256,
-  outputBytes:output.bytes.length,sourcePageCount:output.sourcePageCount,partial:partial||output.fatal,
+  readingProjectionSha256,outputBytes:output.bytes.length,sourcePageCount:output.sourcePageCount,partial:partial||output.fatal,
   settings:{layout:source.preserveSourcePageGeometry?'source-geometry':'editable-flow',
    reading:'visible-projection',reflowContinuedTables:!!source.reflowContinuedTables,
    continuationCaptionsOutsideTable:!!source.continuationCaptionsOutsideTable,
