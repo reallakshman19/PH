@@ -101,9 +101,10 @@ describe('shared document layout upgrade: actual PDF and editable OOXML',()=>{
   const regions=[{x:0,y:0,width:80,height:80},{x:40,y:0,width:60,height:80}];
   const owned=assignImageRegionOwners(blocks,regions);
   expect(owned.map(b=>b.sourceImageOrdinal)).toEqual([0,undefined,undefined,undefined]);
-  const page:OcrPageResult={status:'success',pageNumber:1,pageType:'mixed',blocks:owned};
+  const page:OcrPageResult={status:'success',pageNumber:1,pageType:'mixed',blocks:owned,sourceImageRegions:regions};
   expect([...imageOwnedTextForLayout(page,new Set([0]))]).toEqual(['raster-in']);
   expect([...imageOwnedTextForLayout(page,new Set([1]))]).toEqual([]);
   expect([...imageOwnedTextForLayout({...page,pageType:'scanned'},new Set([0]))]).toEqual([]);
+  expect([...imageOwnedTextForLayout({...page,sourceImageRegions:undefined},new Set([0]))]).toEqual([]);
  });
 });

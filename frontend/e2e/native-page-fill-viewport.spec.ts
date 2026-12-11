@@ -25,7 +25,7 @@ test('removing native fills on page six preserves the continuous viewport across
   await (await chooser).setFiles({name:'native-fill-viewport.pdf',mimeType:'application/pdf',buffer:Buffer.from(await doc.save())});
   await page.getByRole('button',{name:/^Page 6\b/}).click();
   const viewport=page.getByRole('region',{name:'PDF viewport'});
-  const toggle=page.locator('[data-page="6"]').getByTestId('native-page-fills-toggle');
+  const toggle=page.getByTestId('native-page-fills-toggle');
   await expect(toggle).toHaveAttribute('data-load-state','idle');
   await toggle.click();
   await expect(toggle).toHaveText('Page fills (4)');
@@ -118,7 +118,7 @@ for (const width of [1080,1440]) {
       await page.getByRole('button',{name:mode,exact:true}).click();
       const viewport=page.getByRole('region',{name:'PDF viewport'});
       const surface=page.locator('[data-page="2"]');
-      const toggle=surface.getByTestId('native-page-fills-toggle');
+      const toggle=page.getByTestId('native-page-fills-toggle');
       const hits=surface.getByTestId('native-page-fill-hit');
       const select=async()=>{
         if(await toggle.getAttribute('aria-pressed')!=='true')await toggle.click();
