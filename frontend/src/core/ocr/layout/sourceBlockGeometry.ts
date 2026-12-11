@@ -1,5 +1,5 @@
 import type {OcrPageResult,OcrAnyBlock,PdfRect} from '../types';
-import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
+import {projectRectWithAffineTransform,cloneNativeLineBaseline} from '../ocrViewportGeometry';
 import {isSourceNoteMarker} from '../nativeOcrTextRuns';
 import type {SourceBlockRect} from '../../writer-v2/export/docx/sourceBlockLayout';
 /** Physical reading lanes and measured baseline pitch. A text bounding box
@@ -10,6 +10,9 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
  if(!transform)return (_block,rect)=>rect;
  const projected=page.blocks.flatMap(block=>block.rect?[{block,rect:projectRectWithAffineTransform(block.rect,transform)}]:[]);
  const linesById=new Map((page.lines??[]).map(l=>[l.id,l]));
+ const lineCounts=new Map<string,number>(),lineClaims=new Map<string,number>();
+ for(const line of page.lines??[])lineCounts.set(line.id,(lineCounts.get(line.id)??0)+1);
+ for(const b of page.blocks)for(const id of b.lineIds??[])lineClaims.set(id,(lineClaims.get(id)??0)+1);
  const byWord=new Map((page.words??[]).map(w=>[w.id,w]));
  return (block,rect)=>{
  const overlap=(a:PdfRect,b:PdfRect)=>Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));
@@ -27,10 +30,10 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
  // The PDF-space observation remains reversible across page transforms.
  const baselineEvidence=exactNativeLines&&sourceLines.some(line=>line.nativeBaseline!==undefined);
  const baselines=baselineEvidence?sourceLines.map(line=>{
-  const n=line.nativeBaseline;
-  if(line.source!=='native-pdf'||line.blockId!==block.id||line.pageIndex!==(page.pageIndex??page.pageNumber-1)||
-     (page.pageId&&line.pageId!==page.pageId)||!Array.isArray(n?.origin)||n.origin.length!==2||
-     !Array.isArray(n.axis)||n.axis.length!==2||![...n.origin,...n.axis].every(Number.isFinite))return;
+  const n=cloneNativeLineBaseline(line.nativeBaseline);
+  if(!n||page.geometryProvenance!=='pdf-user-space-v2'||lineCounts.get(line.id)!==1||lineClaims.get(line.id)!==1||
+     line.source!=='native-pdf'||line.blockId!==block.id||line.pageIndex!==(page.pageIndex??page.pageNumber-1)||
+     (page.pageId&&line.pageId!==page.pageId))return;
   const [a,b,c,d,,f]=transform,[u,v]=n.axis,[x,y]=n.origin;
   const dx=a*u+c*v,dy=b*u+d*v;
   if(!(dx>0)||Math.abs(dy)>.05*dx)return;
