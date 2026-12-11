@@ -22,7 +22,23 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
  const sourceLines=(block.lineIds??[]).flatMap(id=>linesById.get(id)??[]);
  const exactNativeLines=block.source==='native-pdf'&&sourceLines.length>1&&sourceLines.length===block.lineIds?.length&&new Set(block.lineIds).size===sourceLines.length&&sourceLines.map(line=>line.text).join('\n')===block.text;
  const lines=sourceLines.map(line=>projectRectWithAffineTransform(line.bbox,transform)).sort((a,b)=>a.y-b.y);
- const pitches=lines.slice(1).map((r,i)=>r.y-lines[i].y);
+ // Prefer the measured source baseline over the ink-envelope top. Different
+ // font heights on successive lines can move the latter without moving pitch.
+ // The PDF-space observation remains reversible across page transforms.
+ const baselineEvidence=exactNativeLines&&sourceLines.some(line=>line.nativeBaseline!==undefined);
+ const baselines=baselineEvidence?sourceLines.map(line=>{
+  const n=line.nativeBaseline;
+  if(line.source!=='native-pdf'||line.blockId!==block.id||line.pageIndex!==(page.pageIndex??page.pageNumber-1)||
+     (page.pageId&&line.pageId!==page.pageId)||!Array.isArray(n?.origin)||n.origin.length!==2||
+     !Array.isArray(n.axis)||n.axis.length!==2||![...n.origin,...n.axis].every(Number.isFinite))return;
+  const [a,b,c,d,,f]=transform,[u,v]=n.axis,[x,y]=n.origin;
+  const dx=a*u+c*v,dy=b*u+d*v;
+  if(!(dx>0)||Math.abs(dy)>.05*dx)return;
+  const baseline=b*x+d*y+f;
+  return Number.isFinite(baseline)?baseline:undefined;
+ }):undefined;
+ const pitches=baselines?(baselines.every((y):y is number=>y!==undefined)?
+  baselines.slice(1).map((y,i)=>y-baselines[i]):[]):lines.slice(1).map((r,i)=>r.y-lines[i].y);
  const median=pitches.slice().sort((a,b)=>a-b)[Math.floor(pitches.length/2)];
  const linePitch=pitches.length&&median>0&&pitches.every(p=>Math.abs(p-median)<=median*.2)&&lines.every(r=>r.height<=median)?median:undefined;
  const first=(block.lineIds??[]).flatMap(id=>linesById.get(id)??[])[0];
