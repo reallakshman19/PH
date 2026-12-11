@@ -1,5 +1,5 @@
 import { readNativePageOperators, nativePageImagePaint } from '../document-source/nativePageOperators';
-import { nativePaintNeedsReconciliation,reconcileNativeCanvas } from './layout/nativeRegionVisibility';
+import { nativePaintNeedsReconciliation,reconcileNativeCanvas,recoverEmptyNativeReading } from './layout/nativeRegionVisibility';
 import { readNativePageStructure } from '../document-source/nativePageStructure';
 import { readNativePageTextContent } from '../document-source/nativePageTextContent';
 import {
@@ -405,7 +405,10 @@ export async function rasterizePdfPageForOcr(
           }
         }
       }
-      if(nativePageResult&&!input.region)nativePageResult=reconcileNativeCanvas(nativePageResult,canvas.context,canvas.width,canvas.height);
+      if(nativePageResult&&!input.region){
+        const reconciled=reconcileNativeCanvas(nativePageResult,canvas.context,canvas.width,canvas.height);
+        nativePageResult=recoverEmptyNativeReading(nativePageResult,reconciled);
+      }
       if(paintedImageBoxes)canvas.maskOutsideImages?.(paintedImageBoxes);
       const imageBytes = await raceWithAbort(
         canvas.toBytes(mimeType, quality),

@@ -31,6 +31,7 @@ export function nativePaintNeedsReconciliation(page:OcrPageResult|undefined){
 export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):OcrPageResult{
  const words=page.words??[],byId=new Map(words.map(w=>[w.id,w]));
  const hidden=new Set<string>(),cache=new Map<string,NativeRegionPaint>();
+ const partialCells=new Set<string>();
  const uniform=(id:string)=>{
   const w=byId.get(id);if(!w)return false;
   if(!cache.has(id))cache.set(id,sample(w.bbox));
@@ -38,8 +39,8 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
  };
  const allUniform=(ids:readonly string[]|undefined)=>!!ids?.length&&ids.every(uniform);
  const blocks=page.blocks.flatMap(block=>{
-  if(allUniform(block.wordIds)){block.wordIds!.forEach(id=>hidden.add(id));return [];}
   if(block.type!=='table'){
+   if(allUniform(block.wordIds)){block.wordIds!.forEach(id=>hidden.add(id));return [];}
    const ids=block.wordIds??[];
    if(!ids.length||!ids.every(id=>byId.has(id)))return [block];
    const omitted=ids.filter(uniform);
@@ -53,14 +54,17 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
   const t=block as OcrTableBlock;
   let changed=false;
   const rows=t.rows.map(row=>({...row,cells:row.cells.map(cell=>{
-   if(!allUniform(cell.sourceRunIds))return cell;
+   if(!allUniform(cell.sourceRunIds)){
+    if(cell.sourceRunIds?.some(uniform))partialCells.add(cell.id);
+    return cell;
+   }
    changed=true;cell.sourceRunIds!.forEach(id=>hidden.add(id));
    return {...cell,text:'',runs:undefined,sourceRunIds:[]};
   })}));
   if(!changed)return [block];
   return [{...t,rows,wordIds:t.wordIds?.filter(id=>!hidden.has(id)),text:rows.map(r=>r.cells.map(c=>c.text).join('\t')).join('\n'),verificationStatus:'draft' as const}];
  });
- if(!hidden.size)return page;
+ if(!hidden.size&&!partialCells.size)return page;
  const retainedWords=words.filter(w=>!hidden.has(w.id)),retained=new Map(retainedWords.map(w=>[w.id,w]));
  const lines=(page.lines??[]).flatMap(line=>{
   if(!line.wordIds.some(id=>hidden.has(id)))return [line];
@@ -69,10 +73,13 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
   const bbox=unionBoundingBoxes(kept.map(w=>w.bbox));
   return [{...line,wordIds:kept.map(w=>w.id),text:kept.map(w=>w.text).join(' '),bbox,rect:bbox}];
  });
- return {...page,blocks,words:retainedWords,lines,diagnostics:[...(page.diagnostics??[]),{
-  level:'warning',code:'OCR_NATIVE_RENDER_DISAGREEMENT',pageIndex:page.pageIndex,
-  message:hidden.size+' stored native text run(s) had uniform rendered regions and were omitted from the visible document reading. Inspect the original source if needed.'
- }]};
+ const retainedLineIds=new Set(lines.map(line=>line.id));
+ const projected=blocks.map(block=>({...block,...(block.lineIds?{lineIds:block.lineIds.filter(id=>retainedLineIds.has(id))}:{})}));
+ return {...page,blocks:projected,words:retainedWords,lines,diagnostics:[...(page.diagnostics??[]),
+  ...(hidden.size?[{level:'warning' as const,code:'OCR_NATIVE_RENDER_DISAGREEMENT' as const,pageIndex:page.pageIndex,
+   message:hidden.size+' stored native text run(s) had uniform rendered regions and were omitted from the visible document reading. Inspect the original source if needed.'}]:[]),
+  ...Array.from(partialCells,targetId=>({level:'warning' as const,code:'OCR_NATIVE_RENDER_DISAGREEMENT' as const,pageIndex:page.pageIndex,targetId,
+   message:'Some stored runs in this cell lack visible paint evidence. Original editable cell retained for source review.'}))]};
 }
 export function reconcileNativeCanvas(page:OcrPageResult,context:unknown,width:number,height:number){
  if(!nativePaintNeedsReconciliation(page)||!page.viewportTransform||!page.width||!page.height)return page;
@@ -81,4 +88,15 @@ export function reconcileNativeCanvas(page:OcrPageResult,context:unknown,width:n
   const p=projectRectWithAffineTransform(rect,page.viewportTransform!);
   return sampleRegionPaint(context,{x:p.x*sx,y:p.y*sy,width:p.width*sx,height:p.height*sy},width,height);
  });
+}
+
+/** If every extracted native reading disappeared after rendering, do not
+ * skip recognition just because a hidden PDF text layer originally existed.
+ * Keep native grid topology and diagnostics for the existing mixed merge. */
+export function recoverEmptyNativeReading(before:OcrPageResult,after:OcrPageResult):OcrPageResult{
+ if(before.pageType!=='bornDigital'||!before.words?.length||after.words?.length||
+    !after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return after;
+ return {...after,pageType:'mixed',diagnostics:[...(after.diagnostics??[]),{
+  level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:after.pageIndex,
+  message:'Stored native text has no corroborated visible runs. Reading the rendered page with existing OCR.'}]};
 }

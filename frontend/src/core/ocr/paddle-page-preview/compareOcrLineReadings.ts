@@ -27,10 +27,10 @@ function sameLine(a:PdfRect,b:PdfRect){
 /** Review only: mutual unique line ownership in measured PDF user space.
  * Never equate superscripts, case, signs, leading zeros or different
  * punctuation. Recognition confidence cannot establish source authority. */
-export function compareOcrLineReadings(primary:OcrPageResult|undefined,pageIndex:number,alternate:readonly AlternateOcrLine[],region?:PdfRect):OcrLineComparison|undefined{
+export function compareOcrLineReadings(primary:OcrPageResult|undefined,pageIndex:number,alternate:readonly AlternateOcrLine[],region?:PdfRect,includeNative=false):OcrLineComparison|undefined{
  if(primary?.geometryProvenance!=='pdf-user-space-v2'||resolveOcrSourcePageIndex(primary,-1)!==pageIndex)return;
  if(region&&!valid(region))return;
- const a=(primary.lines??[]).filter(l=>l.source!=='native-pdf'&&valid(l.bbox)&&(!region||contains(region,l.bbox))&&!!reading(l.text));
+ const a=(primary.lines??[]).filter(l=>(includeNative||l.source!=='native-pdf')&&valid(l.bbox)&&(!region||contains(region,l.bbox))&&!!reading(l.text));
  const b=alternate.filter(l=>valid(l.bbox)&&(!region||contains(region,l.bbox))&&!!reading(l.text));
  const byPrimary=new Map<number,number[]>(),byAlternate=new Map<number,number[]>();
  // Sort by vertical coordinate, with a moving interval frontier. Dense

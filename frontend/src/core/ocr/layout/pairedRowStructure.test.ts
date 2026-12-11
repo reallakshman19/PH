@@ -77,3 +77,13 @@ describe('shared paired-row source intelligence',()=>{
   const prose=blocks.find(x=>x.id==='prose');expect(prose?.wordIds).toEqual(['heading']);expect(prose?.rect).toEqual(w.at(-1)?.bbox);expect(prose?.text).toBe('ABBREVIATIONS');
  });
 });
+
+it('keeps a long unmatched physical band separate from two explicit schedules and ignores foreign-page words',()=>{
+ const pair=(id:string,y:number)=>[word(id+'k','PS',20,y,12),word(id+'d',':',50,y,4),word(id+'v','12.50',100,y,40)];
+ const words=[...pair('a',20),...pair('b',37),
+  ...Array.from({length:2000},(_,i)=>word('note'+i,'Unrelated text',250,80+i*12,95)),
+  ...pair('c',24100),...pair('d',24117),{...word('foreign','WRONG',20,20,35),pageIndex:4}];
+ const tables=recoverPairedRowTables({words,pageIndex:3,coordinateOrigin:'top-left'});
+ expect(tables).toHaveLength(2);
+ expect(tables.flatMap(t=>t.wordIds)).toEqual(['ak','ad','av','bk','bd','bv','ck','cd','cv','dk','dd','dv']);
+});

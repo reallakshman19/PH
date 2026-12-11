@@ -53,3 +53,13 @@ describe('geometry-owned OCR comparison',()=>{
   expect(compareOcrLineReadings({...p,geometryProvenance:undefined},0,b)).toBeUndefined();
  });
 });
+
+it('allows an explicit source-area review to compare native text without promoting the OCR alternative',()=>{
+ const r={x:10,y:10,width:100,height:12};
+ const primary={pageIndex:0,pageNumber:1,status:'success' as const,geometryProvenance:'pdf-user-space-v2' as const,blocks:[],
+  lines:[{id:'native',pageIndex:0,text:'+12.50',bbox:r,source:'native-pdf' as const,wordIds:[],confidence:1}]};
+ const alt=[{id:'raster',text:'−12.50',bbox:r}];
+ expect(compareOcrLineReadings(primary,0,alt,r)?.pairs).toHaveLength(0);
+ const review=compareOcrLineReadings(primary,0,alt,r,true);
+ expect(review?.pairs[0]).toMatchObject({primary:{text:'+12.50'},alternate:{text:'−12.50'},agrees:false});
+});

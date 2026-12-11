@@ -72,7 +72,7 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const diagnostics=tableBlocks.flatMap(table=>(table.readingWarnings??[]).map(message=>({
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
- if((paintEvidence.paint==='clipped'||paintEvidence.laterPaint)&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-'+pageIndex,message:'Native text has clipping or later-paint evidence. Stored readings may differ from visible appearance; review against the rendered source.'});
+ if((paintEvidence.paint!=='visible'||paintEvidence.laterPaint)&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-'+pageIndex,message:'Native text has clipping, unresolved paint or later-paint evidence. Stored readings may differ from visible appearance; review against the rendered source.'});
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
   geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};

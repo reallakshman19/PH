@@ -36,7 +36,7 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
   input.coordinateOrigin==='top-left'?b:{...b,y:-bottom(b)};
  const restore=(b:PdfRect):PdfRect=>inverse?projectRectWithAffineTransform(b,inverse):
   input.coordinateOrigin==='top-left'?b:{...b,y:-bottom(b)};
- const items=input.words.filter(w=>w.text.trim()&&valid(w.bbox)).map(word=>({word,box:display(word.bbox)}))
+ const items=input.words.filter(w=>w.pageIndex===input.pageIndex&&w.text.trim()&&valid(w.bbox)).map(word=>({word,box:display(word.bbox)}))
   .filter(i=>valid(i.box)).sort((a,b)=>mid(a.box)-mid(b.box)||a.box.x-b.box.x||a.word.id.localeCompare(b.word.id));
  const rows:Item[][]=[];
  for(const item of items){
@@ -44,19 +44,20 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
   if(last&&anchor&&Math.abs(mid(item.box)-mid(anchor.box))<=.35*Math.min(item.box.height,anchor.box.height))last.push(item);
   else rows.push([item]);
  }
+ const pairs=rows.map(row=>asPair(row,input.minGutterWidth));
+ const nextPairIndex=new Int32Array(rows.length);let following=rows.length;
+ for(let i=rows.length-1;i>=0;i--){nextPairIndex[i]=following;if(pairs[i])following=i;}
  const bands:Pair[][]=[];let band:Pair[]=[];
  const flush=()=>{if(band.length)bands.push(band);band=[];};
  for(let i=0;i<rows.length;i++){
-  const pair=asPair(rows[i],input.minGutterWidth);
+  const pair=pairs[i];
   if(!pair){
    const previous=band.at(-1);
-   let nextIndex=i+1;
-   while(nextIndex<rows.length&&!asPair(rows[nextIndex],input.minGutterWidth))nextIndex++;
-   const next=rows[nextIndex]&&asPair(rows[nextIndex],input.minGutterWidth);
+   const nextIndex=nextPairIndex[i],next=pairs[nextIndex];
    // Validate a complete continuation interval before claiming any line.
    // Unowned prose outside that interval stays in the existing layout path.
    if(previous&&next&&attachContinuation(previous,rows.slice(i,nextIndex),next)){i=nextIndex-1;continue;}
-   flush();continue;
+   flush();i=nextIndex-1;continue;
   }
   const prev=band.at(-1);
   if(prev){

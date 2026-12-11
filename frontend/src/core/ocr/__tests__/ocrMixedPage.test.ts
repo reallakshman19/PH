@@ -175,3 +175,11 @@ describe('mixed native/raster OCR', () => {
     expect(fillRect.mock.calls).toEqual([[0, 0, 100, 20], [0, 20, 10, 60], [70, 20, 30, 60]]);
   });
 });
+
+it('does not suppress a raster reading with two competing native source owners',()=>{
+ const native=page([word('a','+12.50',20),word('b','−12.50',20)]);
+ const raster=page([word('r','012.50',20)]);
+ const merged=mergeMixedOcrPage(native,raster);
+ expect(merged.words?.map(w=>w.id)).toEqual(['a','b','r']);
+ expect(merged.diagnostics?.some(d=>d.code==='OCR_ENGINEERING_LITERAL_REVIEW')).toBe(false);
+});

@@ -25,7 +25,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
  const furniture=options.preserveSourcePageGeometry?inferRunningFurniture(source.result.pages):new Map();
  const layoutPages=source.result.pages.map(page=>{const f=furniture.get(page);return f?{...page,blocks:page.blocks.filter(b=>!f.ids.has(b.id))}:page;});
- const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry},options.signal);
+ const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export'},options.signal);
  const elements=[...conversion.elements,...source.images].flatMap(element=>{
   const pageIndex=ordinal.get(element.pageIndex);
   return pageIndex===undefined?[]:[{...element,pageIndex}];

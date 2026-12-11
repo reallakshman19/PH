@@ -68,7 +68,7 @@ export function PaddlePagePreviewPanel({
       controller.signal.throwIfAborted();
       if (!bytes?.byteLength) throw new Error('The original PDF bytes are unavailable.');
       const selected=crop??source.input.region;
-      const result = await runPaddlePagePreview({ ...source.input, ...(selected?{region:selected,cropDpi}:{}), pdfBytes: bytes, signal: controller.signal });
+      const result = await runPaddlePagePreview({ ...source.input, ...(selected?{region:selected,...(cropDpi!==300?{cropDpi}:{})}:{}), pdfBytes: bytes, signal: controller.signal });
       if (active.current !== controller || controller.signal.aborted) return;
       if (isSourceCurrent?.() === false) throw new Error('The source PDF changed before the comparison finished.');
       if (result.pageIndex !== source.input.pageIndex) {
@@ -88,7 +88,7 @@ export function PaddlePagePreviewPanel({
   const result = preview?.kind === 'complete' ? preview.result : null;
   const resultText = result?.lines.join('\n');
   const retryCrop=preview?.kind==='complete'?preview.crop:undefined;
-  const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,retryCrop??region?.bbox):undefined,[primaryPage,pageIndex,result,region,retryCrop]);
+  const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,retryCrop??region?.bbox,Boolean(retryCrop??region?.bbox)):undefined,[primaryPage,pageIndex,result,region,retryCrop]);
   const disagreements=comparison?.pairs.filter(pair=>!pair.agrees)??[];
   const targetLabel = region ? 'area' : `page ${pageIndex + 1}`;
   const noTextLocation = result?.inputScope === 'image-regions' ? 'in the scanned image regions'

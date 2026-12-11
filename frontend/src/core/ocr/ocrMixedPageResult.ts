@@ -74,7 +74,11 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     const candidates = wordKeys.length
       ? new Set([...oversized, ...wordKeys.flatMap((key) => buckets.get(key) ?? [])])
       : nativeWords;
-    const match = [...candidates].find(item => isSamePlacement(word, item));
+    const matches=[...candidates].filter(item=>isSamePlacement(word,item));
+    const exact=matches.filter(item=>item.text.normalize('NFC')===word.text.normalize('NFC'));
+    // Never assign an alternative to an arbitrary owner when overlapping native
+    // layers compete. Keep the raster reading editable rather than suppress it.
+    const match=exact.length===1?exact[0]:exact.length===0&&matches.length===1?matches[0]:undefined;
     if (!match) return true;
     if (word.text !== match.text) {
       conflictingReadings.add('Overlapping OCR alternative: '+word.text+' (native: '+match.text+')');
