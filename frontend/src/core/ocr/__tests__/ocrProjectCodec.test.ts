@@ -217,6 +217,23 @@ describe('ocrProjectCodec', () => {
     expect(second?.regions[1].geometryProvenance).toBe('pdf-user-space-v2');
   });
 
+  it('detaches foreign OCR records on archive read without rewriting their source', async () => {
+    const doc = 'actual-source';
+    const payload = createOcrProjectPayload({ documentFingerprint: doc,
+      regions: [makeRegion(doc)], corrections: [makeCorrection(doc)] });
+    const zip = new JSZip();
+    await writeOcrProjectPayloadToZip(zip, payload);
+    const foreign = { ...makeRegion('foreign-source'), id: 'foreign-region' };
+    zip.file('ocr/regions.json', JSON.stringify([...payload.regions, foreign]));
+    zip.file('ocr/corrections.json', JSON.stringify([makeCorrection('foreign-source')]));
+    const reopened = await readOcrProjectPayloadFromZip(zip);
+    expect(reopened?.regions).toEqual(payload.regions);
+    expect(reopened?.corrections).toEqual([]);
+    expect(reopened?.manifest.counts.regions).toBe(1);
+    expect(reopened?.admissionNotice).toContain('Foreign source');
+    expect(JSON.parse(await zip.file('ocr/regions.json')!.async('text'))[1].documentFingerprint).toBe('foreign-source');
+  });
+
   it('returns null when ZIP has no OCR manifest', async () => {
     const zip = new JSZip();
 

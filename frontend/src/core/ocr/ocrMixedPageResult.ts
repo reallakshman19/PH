@@ -66,6 +66,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
   for(const w of scan?.words??[])if(w.blockId)addOwner(w.id,w.blockId);
   const suppressed: OcrWord[] = [];
   const conflictingReadings = new Set<string>();
+  const localizedConflicts = new Map<string, Set<string>>();
   const words = (scan?.words ?? []).filter((word) => {
     const owners=scanOwners.get(word.id);
     if(owners?.size&&[...owners].every(id=>duplicateBlockIds.has(id))){suppressed.push(word);return false;}
@@ -77,6 +78,8 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     if (!match) return true;
     if (word.text !== match.text) {
       conflictingReadings.add('Overlapping OCR alternative: '+word.text+' (native: '+match.text+')');
+      const readings = localizedConflicts.get(match.id) ?? new Set<string>();
+      readings.add(word.text); localizedConflicts.set(match.id, readings);
     }
     suppressed.push(word);
     return false;
@@ -140,6 +143,12 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     diagnostics: [
       ...(native.diagnostics ?? []),
       ...(scan?.diagnostics ?? []),
+      ...Array.from(localizedConflicts, ([targetId, readings]) => ({
+        level: 'warning' as const, code: 'OCR_ENGINEERING_LITERAL_REVIEW' as const,
+        pageIndex: native.pageIndex, targetId,
+        message: 'Source-overlapping raster alternatives: ' + [...readings].join(' | ')
+          + '. Native reading retained; compare with the visible source before correction.',
+      })),
       ...(foreignRaster ? [{
         level: 'warning' as const, code: 'OCR_MIXED_SCAN_INCOMPLETE' as const,
         message: 'Raster result belongs to a different physical page; native page retained, OCR needs source review.',

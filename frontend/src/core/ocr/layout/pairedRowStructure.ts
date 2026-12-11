@@ -60,7 +60,10 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
  flush();
  const tables:OcrTableBlock[]=[];
  for(const group of bands){
-  if(group.length<Math.max(3,input.minRows??3))continue;
+  const explicit=group.every(pair=>!!pair.delimiter);
+  // A repeated aligned physical separator is additional evidence, unlike
+  // two unrelated short text columns. Keep the caller's explicit row limit.
+  if(group.length<Math.max(explicit?2:3,input.minRows??(explicit?2:3)))continue;
   const h=median(group.map(p=>p.height));
   const aligned=(lane:PdfRect[],factor:number)=>[ (b:PdfRect)=>b.x,center,right ].some(anchor=>{
    const values=lane.map(anchor),m=median(values);
@@ -72,12 +75,12 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
   if(rStart-lEnd<Math.max(input.minGutterWidth??0,1.5*h))continue;
   // Do not supersede the established caption-led numeric matrix recognizer.
   const numeric=(s:string)=>/^[+−-]?\d+(?:[.,]\d+)?(?:\s*[%°])?$/u.test(s.trim());
-  if(group.filter(p=>numeric(text(p.right))).length*2>=group.length)continue;
+  if(!explicit&&group.filter(p=>numeric(text(p.right))).length*2>=group.length)continue;
   const delimiterRows=group.filter(p=>p.delimiter);
   // A separator lane is physical evidence only when consistently aligned.
   if(delimiterRows.length&&(delimiterRows.length!==group.length||!aligned(delimiterRows.map(p=>p.delimiter!.box),.5)))continue;
   const keys=group.map(p=>text(p.left).toLocaleLowerCase());
-  if(new Set(keys).size!==keys.length)continue;
+  if(!explicit&&new Set(keys).size!==keys.length)continue;
   // At least two thirds of the rows must exhibit asymmetry or an explicit
   // key marker; symmetric short text columns alone are insufficient.
   if(group.filter(p=>text(p.right).length>=1.6*text(p.left).length||!!p.delimiter||/[:=]$/.test(text(p.left))).length*3<group.length*2)continue;

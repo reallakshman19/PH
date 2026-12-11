@@ -35,6 +35,18 @@ describe('geometry-owned OCR comparison',()=>{
   expect(out.pairs[0].alternate.text).toBe('m/s²');
   expect(out.unmatchedAlternate).toBe(1);
  });
+ it('CF5: padded line comparison is invariant under quarter-turns',()=>{
+  const a={...line('a','+12.50',20,20),bbox:{x:20,y:20,width:100,height:10}};
+  const b={...alt('b','−12.50',20,13),bbox:{x:20,y:13,width:100,height:24}};
+  const rotate=(r:AlternateOcrLine['bbox'])=>({x:200-r.y-r.height,y:r.x,width:r.height,height:r.width});
+  let primary=a,alternate=b;
+  for(let turn=0;turn<4;turn++){
+   const result=compareOcrLineReadings(page([primary]),0,[alternate])!;
+   expect(result.pairs).toHaveLength(1);expect(result.pairs[0].agrees).toBe(false);
+   expect(result.pairs[0].primary.bbox).toEqual(primary.bbox);
+   primary={...primary,bbox:rotate(primary.bbox)};alternate={...alternate,bbox:rotate(alternate.bbox)};
+  }
+ });
  it('GF2: foreign or unmeasured primary pages cannot produce spatial comparison',()=>{
   const p=page([line('a','same',20,100)]);const b=[alt('x','same',20,100)];
   expect(compareOcrLineReadings(p,1,b)).toBeUndefined();

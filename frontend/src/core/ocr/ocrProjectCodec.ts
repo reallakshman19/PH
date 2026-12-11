@@ -212,30 +212,37 @@ export async function readOcrProjectPayloadFromReader(
     manifest.files.writerInsertionQueue,
   );
 
-  const mismatchedResult = !isOcrTestRuntime() && Boolean(result
-    && result.documentFingerprint !== manifest.documentFingerprint);
+  const matchesSource = (fingerprint: string) => fingerprint === manifest.documentFingerprint;
+  const mismatchedResult = Boolean(result && (!matchesSource(result.documentFingerprint)
+    || (result.coverage && !matchesSource(result.coverage.documentFingerprint))));
+  const ownCorrections = mismatchedResult ? [] : corrections.filter(c => matchesSource(c.documentFingerprint));
+  const ownRegions = regions.filter(r => matchesSource(r.documentFingerprint));
+  const ownCandidates = writerInsertionQueue.candidates.filter(c => matchesSource(c.element.documentFingerprint));
+  const detached = mismatchedResult || ownCorrections.length !== corrections.length
+    || ownRegions.length !== regions.length || ownCandidates.length !== writerInsertionQueue.candidates.length;
   const payload: OcrProjectPayloadV1 = {
-    ...(mismatchedResult ? { admissionNotice: UNVERIFIED_OCR_NOTICE } : {}),
-    manifest,
+    ...(detached ? { admissionNotice: UNVERIFIED_OCR_NOTICE + ' Foreign source OCR records were not attached; the original archive is unchanged.' } : {}),
+    manifest: { ...manifest, counts: { pages: mismatchedResult ? 0 : result?.pages.length ?? 0,
+      corrections: ownCorrections.length, regions: ownRegions.length, writerInsertionCandidates: ownCandidates.length } },
     result: result && !mismatchedResult
       ? normalizeOcrDocumentResultFingerprint(
           result,
           manifest.documentFingerprint,
         )
       : null,
-    corrections: (mismatchedResult ? [] : corrections).map((correction) => ({
+    corrections: ownCorrections.map((correction) => ({
       ...correction,
       documentFingerprint: manifest.documentFingerprint,
       bbox: { ...correction.bbox },
     })),
-    regions: regions.map((region) => ({
+    regions: ownRegions.map((region) => ({
       ...region,
       documentFingerprint: manifest.documentFingerprint,
       bbox: { ...region.bbox },
       chartDraft: decodeChartDraft(region.chartDraft)??undefined,
     })),
     writerInsertionQueue: {
-      candidates: writerInsertionQueue.candidates.map((candidate) => ({
+      candidates: ownCandidates.map((candidate) => ({
         ...candidate,
         element: {
           ...candidate.element,

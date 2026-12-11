@@ -59,6 +59,16 @@ describe('mixed native/raster OCR', () => {
     expect(merged.unlocatedText).toEqual(['Overlapping OCR alternative: CAD-4274 (native: CAD-427A)']);
   });
 
+  it('localizes an opposite-sign reading to its original source word, not another equal tag',()=>{
+    const a=word('pressure-native','+12.50',12);
+    const merged=mergeMixedOcrPage(page([a,word('other-pressure','+12.50',220)]),page([word('pressure-raster','-12.50',12)]));
+    expect(merged.words?.map(w=>w.text)).toEqual(['+12.50','+12.50']);
+    const warnings=merged.diagnostics?.filter(d=>d.code==='OCR_ENGINEERING_LITERAL_REVIEW');
+    expect(warnings).toHaveLength(1);
+    expect(warnings?.[0]).toMatchObject({targetId:a.id});
+    expect(warnings?.[0].message).toContain('-12.50');
+  });
+
   it('preserves table cells and removes only dangling scan references in a mixed page', () => {
     const native = {
       ...word('native-label', 'CAD-427A', 96),

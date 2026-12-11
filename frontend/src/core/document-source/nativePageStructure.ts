@@ -1,7 +1,7 @@
 import type { PDFPageProxy,PDFDocumentProxy } from 'pdfjs-dist';
 import type { OcrPageResult,OcrTableBlock,OcrWord,PdfRect } from '../ocr/types';
 import { readNativePageOperators } from './nativePageOperators';
-import { classifyNativeTextPaint } from './nativeTextVisibility';
+import { classifyNativeTextPaint,hasLaterNativePaint } from './nativeTextVisibility';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readCachedNativePageStructure,retainNativePageStructure } from './nativePageStructureCache';
 import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumentTables';
@@ -28,10 +28,10 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const inverse=invertAffineMatrix([...transform]);if(!inverse)return;
  const [x0,y0,x1,y1]=page.view,pageIndex=page.pageNumber-1;
  const rect={x:Math.min(x0,x1),y:Math.min(y0,y1),width:Math.abs(x1-x0),height:Math.abs(y1-y0)};
- const [content,tables,paint]=await Promise.all([
+ const [content,tables,paintEvidence]=await Promise.all([
   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read native page structure text'),
   readNativeDocumentTables(page,rect,signal,document,verifiedImageRegions),
-  readNativePageOperators(page,'no-annotations',signal).then(classifyNativeTextPaint).catch(error=>{signal.throwIfAborted();void error;return 'unsupported' as const;}),
+  readNativePageOperators(page,'no-annotations',signal).then(operators=>({paint:classifyNativeTextPaint(operators),laterPaint:hasLaterNativePaint(operators)})).catch(error=>{signal.throwIfAborted();void error;return {paint:'unsupported' as const,laterPaint:false};}),
  ]);
  signal.throwIfAborted();
  const owned=new Map<string,string>();
@@ -72,7 +72,7 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const diagnostics=tableBlocks.flatMap(table=>(table.readingWarnings??[]).map(message=>({
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
- if(paint==='clipped'&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-'+pageIndex,message:'Native text is stored under page clipping operators. Stored readings may differ from visible appearance; review against the rendered source.'});
+ if((paintEvidence.paint==='clipped'||paintEvidence.laterPaint)&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-'+pageIndex,message:'Native text has clipping or later-paint evidence. Stored readings may differ from visible appearance; review against the rendered source.'});
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
   geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};

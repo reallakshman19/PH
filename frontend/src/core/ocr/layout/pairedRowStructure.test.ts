@@ -38,6 +38,15 @@ describe('shared paired-row source intelligence',()=>{
   expect(paired[0].wordIds).not.toContain('heading');expect(paired[0].wordIds).not.toContain('footer');
   expect(t.flatMap(x=>x.wordIds??[]).length).toBe(new Set(t.flatMap(x=>x.wordIds??[])).size);
  });
+ it('CF4: explicit separator lane establishes two repeated-key signed-value rows',()=>{
+  const w=[word('k1','PS',20,100,12),word('d1',':',50,100,4),word('v1','+12.50',100,100,40),
+   word('k2','PS',20,117,12),word('d2',':',50,117,4),word('v2','-12.50',100,117,40)];
+  const tables=recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left'});
+  expect(tables).toHaveLength(1);expect(matrix(tables[0])).toEqual([['PS :','+12.50'],['PS :','-12.50']]);
+  expect(new Set(tables[0].wordIds).size).toBe(6);
+  expect(recoverPairedRowTables({words:w.filter(x=>!x.id.startsWith('d')),pageIndex:3,coordinateOrigin:'top-left'})).toEqual([]);
+  expect(recoverPairedRowTables({words:w,pageIndex:3,coordinateOrigin:'top-left',minRows:3})).toEqual([]);
+ });
  it('GF2: partially consumed prose retains only its remaining evidence and measured bounds',()=>{
   const w=[...fixture(),word('heading','ABBREVIATIONS',290,60,86)];
   const blocks=structureRecognizedOcrPage({pageIndex:3,width:612,height:792,words:w,lines:[],detectTables:true,coordinateOrigin:'top-left',

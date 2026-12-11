@@ -8,11 +8,12 @@
 | Branch | feat/shared-document-layout-intelligence |
 | Base | 3898f162ed672b738d8d99855c3e693608f0ee1a |
 | Validated parent | e3bf42ffc8ededff1a39a3e2d2ca0c1737ee141d |
-| Current stage | 10 — dual-engine source review and measured blank-grid layout |
-| Last completed | Stage 9 exact corrected literal and pagination replay |
-| Engineering status | Exact e3bf replay 24/24 pages; semantic literal preservation validated, dual-engine comparison and blank-grid correction implemented |
-| Exact next action | Execute exact-head tests and replay both documents; quantify blank-grid geometry and actual dual-engine line ownership; no merge. |
+| Current stage | 11 — R10-A/B/C production increment |
+| Last completed | Stage 10 exact-head CI 6/6; independent MCDA |
+| Engineering status | R10-A/B/C first increment authored; exact new-head execution pending. |
+| Exact next action | Run exact-head CI, replay actual PDF and Word outputs, then complete remaining A/B/C engineering work; no merge. |
 ### Handover in 60 seconds
+Owner authorized R10-A/B/C. First integrated increment: archive read detaches foreign identity with advisory; existing explicit creation-time rebinding unchanged. Quarter-turn line comparison and localized mixed OCR alternatives, later-paint advisory, explicit two-row/repeated/numeric separator tables, font-measured source cell wrapping where browser metrics available; equations/tabs retain independent layout. Highest remaining risk is actual visible sign/glyph selection and private document replay. Full A/B/C targets remain open; no claim of browser, OCR accuracy or geometry closure. Prior head 91df4c07502c7f3c9fc8c766962c12d4991a2f14 six workflows passed. Next: exact new-head tests and actual reference replay. Stage 1 independent return and MCDA: https://docs.google.com/document/d/1NZwitIpDK0Vfbh_9l6ICVdhPOvgiTUDwi6I-5rdqO24/edit; roadmap https://docs.google.com/document/d/1cmbN4uI--vtWk9lVW981GBCFPNNBd1mxgZrZ5-BQVfQ/edit.
 Stage 10: exact e3bf artifact 16453810189 replayed four DOCX outputs and two mixed OCR journeys. Both layout PDFs 16+8 pages; 12 matrices and six placements unchanged; both mixed scans 76 raster + 24 native words, zero dangling references, no false tables. Corrected dictionary retains 012.50 on both clean/degraded synthetic scans, 8/24 exact literal observations. Same existing bundled Paddle v5 worker/ONNX models executed on both rasters via local file/Skia computational adapter: clean m/s² and GM/r² recovered, degraded m/s² and ± recovered (some spacing differences); diameter/delta still misread. Implement mutual unique physical line comparisons in existing page/area preview, no automatic edit. Source page 3 ruled rows ~17.2pt rendered ~23pt because default blank-cell padding consumes space. Remove invented padding for exactly empty nonspanning single paragraphs, preserve normal line height/editability. Independent actual line-box experiment: reciprocal equal-height overlap matched only 5/24 known lines. Use centered vertical containment with bounded box scale and reciprocal horizontal coverage plus mutual uniqueness; 24/24 actual correspondences in independent calculation. Six additional line comparison tests. CI and rendered replay of new head pending. No independent Stage1 return identified; original private document not shared.
 ### Stage 4 actual benchmark evidence — 2026-12-10
 Prior compiled artifact 38513d5a3c7a3663c0ade8007219812bd490ab4a (GitHub artifact 16441180314) executed all 16 owner pages locally using exact bundled PDF.js/native reconstruction with real Skia canvas. Managed Chromium policy denied localhost, so this was computational replay, not UI proof. Page 4: 16 uniform-region stored runs omitted, visible heading/footer retained; 2 image footprints measured on cover; 8 reconstructed source tables. Independent source table extraction confirms all 27 page-9 signed values retain row/column association. Exact bundled DOCX exporter produced two native-only outputs; Node image crop backend unavailable (@napi-rs/canvas), therefore images missing from these comparison outputs. LibreOffice rendered auto-flow 19 A4 pages and layout 20 Letter pages; 15 source pages gained native header/footer fields. Cover form and isolated delimiter legend were not recovered. Do not claim actual fidelity closure.
@@ -37,6 +38,9 @@ Preserve source relationships, geometry, editable values and source appearance a
 | New critical/general falsifier tests | P0 | IMPLEMENTED | 3 | actual PDF/OOXML tests, browser clipping journey, prior paired-row tests |
 | Prior exact-head CI and owner benchmark | P0 | VALIDATED (partial) | 4 | 4/6 workflows completed successfully; actual 16-page computational replay; pagination and image-crop deficits |
 | Mixed-form bands, isolated delimiters and layout flow | P0 | IMPLEMENTED | 4 | corrected against observed owner replay; fresh CI pending |
+| R10-A source custody, localized alternatives and orientation | P0 | IN_PROGRESS | 11 | archive read, compareOcrLineReadings, mixed merge, later-paint marker; tests authored |
+| R10-B explicit delimiter tables | P0 | IN_PROGRESS | 11 | two-row repeated and numeric pairs; wrapped/multicolumn pending |
+| R10-C font-measured cell layout | P0 | IN_PROGRESS | 11 | browser metrics, equation/tab exclusions; actual rendering pending |
 ## 3. Engineering Item Register
 | ID | Type | Priority | Status | Summary | Current PR? |
 |---|---|---|---|---|---|
@@ -68,10 +72,17 @@ Preserve source relationships, geometry, editable values and source appearance a
 | RISK-006 | risk | P0 | INVESTIGATING | Actual model symbol recognition low accuracy on synthetic contrast corpus | Yes |
 | ISS-019 | defect | P0 | IMPLEMENTED | Blank source table cells inflate ruled grids with unwitnessed padding | Yes |
 | IMP-001 | improvement | P0 | IMPLEMENTED | Existing Paddle alternative readings presented with unique measured OCR line ownership | Yes |
+| ISS-020 | defect | P0 | IMPLEMENTED | Foreign archive records rewritten on read; detach foreign ownership, preserve source ZIP | Yes |
+| ISS-021 | defect | P0 | IMPLEMENTED | Quarter-turn OCR line comparison misses padded matches | Yes |
+| IMP-002 | improvement | P0 | IMPLEMENTED | Mixed conflicts target native word ID; no automatic change | Yes |
+| IMP-003 | improvement | P0 | IMPLEMENTED | Later paint requests native region reconciliation, not proof of occlusion | Yes |
+| IMP-004 | improvement | P0 | IMPLEMENTED | Explicit separator supports short repeated-key numeric tables | Yes |
+| IMP-005 | improvement | P0 | IMPLEMENTED | Browser-measured wrap before fitting measured cell line boxes | Yes |
+| RISK-007 | risk | P0 | INVESTIGATING | Native glyph conflicts and nonuniform occlusion remain unresolved; private source not available | Yes |
 ## 4. Next three production batches
-1. Actual geometry and dual-engine closure: 24 pages, 4 Word renders, 12 tables, 6 images, 24 literal observations and two mixed scans; compare source grid heights and line-aligned alternate readings, retain all original values.
-2. Visual source style: 3 cover/blank-grid/table types and measured paragraph/inline emphasis, use existing shared source scene and Writer rather than source-image substitution.
-3. Independent engineering reconciliation: 2 stages, 3 review levels, 12 real documents where permitted; reviewer must return independent source-first derivation. No independent return yet.
+1. R10-A remaining: 18 visibility, 24 literal, 12 conflicts, 6 ownership journeys; actual selective recognition and nonuniform occlusion.
+2. R10-B remaining: 54 structure/layout combinations, 30 associations, 12 persistence journeys; wrapped/multicolumn and paragraph ownership.
+3. R10-C remaining: 24 pages, 4 DOCX outputs, 12 matrices, 6 images, actual browser and independent render. After A–C, D equations/forms, E Word structures, F scale.
 No merge without explicit Owner approval.
 
 

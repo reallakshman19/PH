@@ -8,6 +8,12 @@ const valid=(r:PdfRect)=>[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.wi
 const contains=(a:PdfRect,b:PdfRect)=>b.x>=a.x&&b.y>=a.y&&b.x+b.width<=a.x+a.width&&b.y+b.height<=a.y+a.height;
 const reading=(s:string)=>s.normalize('NFC').replace(/\s+/gu,' ').trim();
 function sameLine(a:PdfRect,b:PdfRect){
+ // The primary line supplies the longitudinal axis; detector padding is
+ // allowed only transverse to it. Rotate both boxes into that same frame.
+ if(a.height>a.width){
+  const transpose=(r:PdfRect):PdfRect=>({x:r.y,y:r.x,width:r.height,height:r.width});
+  a=transpose(a);b=transpose(b);
+ }
  const width=Math.max(0,Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x));
  const height=Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));
  // Detection boxes can include a larger vertical margin than ink boxes.
