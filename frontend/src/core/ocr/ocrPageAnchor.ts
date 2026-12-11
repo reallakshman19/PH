@@ -451,11 +451,14 @@ export function transformOcrPageResult(
       ? { ...rect }
       : crop ? { ...rect, x: rect.x + crop.shift.x, y: rect.y + crop.shift.y }
         : transformRectForRotation(rect, width, height, rotationDelta);
-  const swapsDimensions =
-    !nativePdfSpace && (rotationDelta === 90 || rotationDelta === 270);
   const existingViewport = cloneOcrAffineTransform(page.viewportTransform);
-  const beforeVpW = fallbackWidth > 0 ? fallbackWidth : width;
-  const beforeVpH = fallbackHeight > 0 ? fallbackHeight : height;
+  // PDF-space objects stay fixed, but width/height describe the display
+  // viewport when its transform is measured (including PDF UserUnit).
+  const measuredNativeViewport = nativePdfSpace && !!existingViewport;
+  const swapsDimensions =
+    (!nativePdfSpace || measuredNativeViewport) && (rotationDelta === 90 || rotationDelta === 270);
+  const beforeVpW = measuredNativeViewport && width > 0 ? width : fallbackWidth > 0 ? fallbackWidth : width;
+  const beforeVpH = measuredNativeViewport && height > 0 ? height : fallbackHeight > 0 ? fallbackHeight : height;
   const viewportTransform =
     existingViewport
       ? (nativePdfSpace && rotationDelta !== 0
@@ -519,8 +522,8 @@ export function transformOcrPageResult(
     pageId,
     pageIndex,
     pageNumber: pageIndex + 1,
-    width: crop && !nativePdfSpace ? crop.displayWidth : swapsDimensions ? height : width,
-    height: crop && !nativePdfSpace ? crop.displayHeight : swapsDimensions ? width : height,
+    width: crop && (!nativePdfSpace || measuredNativeViewport) ? crop.displayWidth : swapsDimensions ? height : width,
+    height: crop && (!nativePdfSpace || measuredNativeViewport) ? crop.displayHeight : swapsDimensions ? width : height,
     ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: page.orientationDeg,
     nativeStoredReadingReferences:bindNativeReadingReferences(page,pageId),
