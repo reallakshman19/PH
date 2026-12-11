@@ -1,4 +1,5 @@
 import { assignImageRegionOwners } from './layout/imageRegionOwnership';
+import { recoverSuppressedGrid } from './recoverSuppressedGrid';
 import { equivalentMixedTableOwners } from './ocrMixedTableOwnership';
 import { hasVerifiedImageSupplement } from './ocrImageSupplementEvidence';
 import { calculateLevenshteinDistance, unionBoundingBoxes } from './search/ocrSearchIndexEngine';
@@ -58,19 +59,21 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
       else buckets.set(key, [word]);
     }
   }
-  const duplicateTables=native.geometryProvenance==='pdf-user-space-v2'?equivalentMixedTableOwners(native.blocks,scan?.blocks??[]):new Set<OcrAnyBlock>();
+  const recovery=recoverSuppressedGrid(native,scan);
+  const duplicateTables=native.geometryProvenance==='pdf-user-space-v2'?equivalentMixedTableOwners(recovery.blocks,scan?.blocks??[]):new Set<OcrAnyBlock>();
+  for(const block of recovery.consumed)duplicateTables.add(block);
   const duplicateBlockIds=new Set([...duplicateTables].map(b=>b.id));
   const scanOwners=new Map<string,Set<string>>();
   const addOwner=(wordId:string,blockId:string)=>{const owners=scanOwners.get(wordId)??new Set<string>();owners.add(blockId);scanOwners.set(wordId,owners);};
   for(const b of scan?.blocks??[])for(const id of b.wordIds??[])addOwner(id,b.id);
   for(const w of scan?.words??[])if(w.blockId)addOwner(w.id,w.blockId);
-  const retainedTableWords=new Set((scan?.blocks??[]).flatMap(b=>b.type==='table'&&!duplicateTables.has(b)?b.rows.flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??cell.sourceRunIds??[])):[]));
+  const retainedTableWords=new Set((scan?.blocks??[]).flatMap(b=>b.type==='table'&&!duplicateTables.has(b)?(b.rows??[]).flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??cell.sourceRunIds??[])):[]));
   const suppressed: OcrWord[] = [];
   const conflictingReadings = new Set<string>();
   const localizedConflicts = new Map<string, Set<string>>();
   const words = (scan?.words ?? []).filter((word) => {
     const owners=scanOwners.get(word.id);
-    if(retainedTableWords.has(word.id))return true;
+    if(recovery.recoveredWords.has(word.id)||retainedTableWords.has(word.id))return true;
     if(owners?.size&&[...owners].every(id=>duplicateBlockIds.has(id))){suppressed.push(word);return false;}
     const wordKeys = keys(word.bbox);
     const candidates = wordKeys.length
@@ -91,7 +94,8 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     return false;
   });
 
-  const wordsById = new Map(words.map((word) => [word.id, word]));
+  const restoredWords=words.map(word=>recovery.recoveredWords.has(word.id)?{...word,blockId:recovery.recoveredWords.get(word.id)}:word);
+  const wordsById = new Map(restoredWords.map((word) => [word.id, word]));
   const suppressedIds = new Set(suppressed.map((word) => word.id));
   const lines = (scan?.lines ?? []).flatMap((line) => {
     if (!line.wordIds.some((id) => suppressedIds.has(id))) return [line];
@@ -114,7 +118,7 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
         ...block,
         wordIds: block.wordIds?.filter((id) => wordsById.has(id)),
         lineIds: block.lineIds?.filter((id) => linesById.has(id)),
-        rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,
+        rows:block.rows?.map(row=>({...row,cells:row.cells.map(cell=>({...cell,
           ...(cell.wordIds?{wordIds:cell.wordIds.filter(id=>wordsById.has(id))}:{}),
           ...(cell.sourceRunIds?{sourceRunIds:cell.sourceRunIds.filter(id=>wordsById.has(id))}:{})
         }))})),
@@ -144,15 +148,16 @@ export function mergeMixedOcrPage(native: OcrPageResult, raster?: OcrPageResult)
     ...native,
     pageType: 'mixed',
     status: incomplete ? 'partial' : 'success',
-    words: [...nativeWords, ...words],
+    words: [...nativeWords, ...restoredWords],
     ...((scan?.unlocatedText?.length || conflictingReadings.size) ? {
       unlocatedText: [...new Set([...(native.unlocatedText??[]), ...(scan?.unlocatedText??[]), ...conflictingReadings])],
     } : {}),
     lines: [...nativeLines, ...lines],
-    blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...native.blocks,...ownedBlocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...native.blocks, ...ownedBlocks],
+    blocks: native.structureReadingOrder?sortOcrBlocksInReadingOrder([...recovery.blocks,...ownedBlocks],{viewportTransform:native.viewportTransform,geometryProvenance:native.geometryProvenance}):[...recovery.blocks, ...ownedBlocks],
     diagnostics: [
       ...(native.diagnostics ?? []),
       ...(scan?.diagnostics ?? []),
+      ...recovery.cellIds.map(targetId=>({level:'warning' as const,code:'OCR_NATIVE_RENDER_DISAGREEMENT' as const,pageIndex:native.pageIndex,targetId,message:'Suppressed native cell reading recovered from the matching rendered raster grid. Verify the OCR reading against source.'})),
       ...Array.from(localizedConflicts, ([targetId, readings]) => ({
         level: 'warning' as const, code: 'OCR_ENGINEERING_LITERAL_REVIEW' as const,
         pageIndex: native.pageIndex, targetId,

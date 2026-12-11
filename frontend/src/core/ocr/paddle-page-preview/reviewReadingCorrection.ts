@@ -1,4 +1,4 @@
-import type {OcrDocumentResult} from '../types';
+import type {OcrDocumentResult,OcrTableCell} from '../types';
 import {createOcrCorrection,type OcrCorrection} from '../ocrCorrections';
 import {resolveOcrSourcePageIndex} from '../ocrPageSourceIndex';
 import type {OcrLineReadingPair} from './compareOcrLineReadings';
@@ -33,16 +33,16 @@ export function reviewedReadingCorrection(input:{
  const wordIds=original.wordIds;
  if(owner.type==='table'){
   const currentOwner=currentOwners[0];if(currentOwner.type!=='table'||!wordIds.length)return;
-  const ids=(cell:typeof owner.rows[number]['cells'][number])=>cell.sourceRunIds??cell.wordIds??[];
-  const rawCells=owner.rows.flatMap(row=>row.cells).filter(cell=>ids(cell).some(id=>wordIds.includes(id)));
-  const currentCells=currentOwner.rows.flatMap(row=>row.cells).filter(cell=>ids(cell).some(id=>wordIds.includes(id)));
+  const ids=(cell:OcrTableCell)=>cell.sourceRunIds??cell.wordIds??[];
+  const rawCells=(owner.rows??[]).flatMap(row=>row.cells).filter(cell=>ids(cell).some(id=>wordIds.includes(id)));
+  const currentCells=(currentOwner.rows??[]).flatMap(row=>row.cells).filter(cell=>ids(cell).some(id=>wordIds.includes(id)));
   if(rawCells.length!==1||currentCells.length!==1)return;
   const cell=rawCells[0],display=currentCells[0];
   const exactIds=(a:string[],b:string[])=>a.length===b.length&&a.every((id,i)=>id===b[i]);
   if(cell.id!==display.id||cell.text!==original.text||display.text!==line.text||!sameBox(cell.bbox,display.bbox)||
     !exactIds(ids(cell),wordIds)||!exactIds(ids(display),wordIds))return;
   // Repeated IDs anywhere in the table must not authorize another cell.
-  const globalOwners=r.blocks.flatMap(b=>b.type==='table'?b.rows.flatMap(row=>row.cells.filter(c=>ids(c).some(id=>wordIds.includes(id)))):[]);
+  const globalOwners=r.blocks.flatMap(b=>b.type==='table'?(b.rows??[]).flatMap(row=>row.cells.filter(c=>ids(c).some(id=>wordIds.includes(id)))):[]);
   if(globalOwners.length!==1||scoped.some(x=>x.targetType==='word'&&wordIds.includes(x.targetId)||x.targetType==='line'&&x.targetId===line.id))return;
   const existing=scoped.find(x=>x.targetType==='tableCell'&&x.targetId===cell.id);
   if(existing&&existing.originalText!==cell.text)return;

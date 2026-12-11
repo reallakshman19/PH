@@ -59,7 +59,7 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
     return cell;
    }
    changed=true;cell.sourceRunIds!.forEach(id=>hidden.add(id));
-   return {...cell,text:'',runs:undefined,sourceRunIds:[]};
+   return {...cell,text:'',runs:undefined,sourceRunIds:[],...(cell.wordIds?{wordIds:[]}:{}),sourceVisibility:'suppressed' as const};
   })}));
   if(!changed)return [block];
   return [{...t,rows,wordIds:t.wordIds?.filter(id=>!hidden.has(id)),text:rows.map(r=>r.cells.map(c=>c.text).join('\t')).join('\n'),verificationStatus:'draft' as const}];
@@ -113,7 +113,7 @@ export function requiresUnmaskedNativeRecovery(before:OcrPageResult,after:OcrPag
  const inside=(box:PdfRect)=>images.some(r=>box.x>=r.x&&box.y>=r.y&&box.x+box.width<=r.x+r.width&&box.y+box.height<=r.y+r.height);
  if(before.words.some(w=>!retained.has(w.id)&&!inside(w.bbox)))return true;
  const disputed=new Set((after.diagnostics??[]).filter(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'&&d.targetId).map(d=>d.targetId));
- return after.blocks.some(b=>b.type==='table'&&b.rows.some(row=>row.cells.some(cell=>disputed.has(cell.id)&&!inside(cell.bbox))));
+ return after.blocks.some(b=>b.type==='table'&&(b.rows??[]).some(row=>row.cells.some(cell=>disputed.has(cell.id)&&!inside(cell.bbox))));
 }
 export function markUnmaskedNativeRecovery(page:OcrPageResult):OcrPageResult{
  return {...page,diagnostics:[...(page.diagnostics??[]).filter(d=>d.code!=='OCR_MIXED_IMAGE_REGIONS'&&d.code!=='OCR_MIXED_FULL_PAGE_FALLBACK'),{

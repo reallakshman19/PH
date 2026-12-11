@@ -179,6 +179,8 @@ export interface OcrTableCell {
   sourceRunIds?: string[];
   /** Recognized word identities in physical cell reading order. */
   wordIds?:string[];
+  /** Render reconciliation removed the stored reading, not the physical cell. */
+  sourceVisibility?:'suppressed'|'raster-recovered';
   /** Source appearance from measured native paint, not a guessed header style. */
   sourceStyle?: import('../writer-v2/types').WriterTableCellStyle;
   /** Source text with measured script formatting; concatenated runs equal text. */
