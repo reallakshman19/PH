@@ -4,7 +4,7 @@ import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
 type Evidence={ids:Set<string>;setup:Partial<WriterPageSetupV2>};
 export function projectSourceFlowFooter(page:OcrPageResult,evidence:Evidence|undefined):OcrPageResult{
  const footer=evidence?.setup.sourceDocxFooter,transform=page.viewportTransform;
- if(!footer||!transform||!evidence?.setup.runningFooter||!evidence.setup.footerPageNumbers||footer.textLeft===undefined||footer.numberRight===undefined)return page;
+ if(page.geometryProvenance!=='pdf-user-space-v2'||!footer||!transform||!evidence?.setup.runningFooter||!evidence.setup.footerPageNumbers||footer.textLeft===undefined||footer.numberRight===undefined)return page;
  const options=page.blocks.filter(b=>evidence.ids.has(b.id)&&b.type==='paragraph'&&b.source==='native-pdf');
  const labels=options.filter(b=>b.text===evidence.setup.runningFooter);
  const numbers=options.filter(b=>footer.numberFormat==='slash'?/^\d+\s*\/\s*\d+$/.test(b.text??''):/^Page\s+\d+\s+of\s+\d+$/i.test(b.text??''));

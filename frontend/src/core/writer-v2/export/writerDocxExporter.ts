@@ -70,6 +70,7 @@ export async function exportWriterDocx(
     pageSetup: input.documentMeta?.pageSetup,
     sourcePageSetups: input.sourcePageSetups,
     sourceFlowBoundaries:input.sourceFlowBoundaries,
+    sourceFlowImageRects:!input.sourcePageSetups&&input.sourceFlowBoundaries?input.sourceRects:undefined,
     signal: input.signal,
   });
 

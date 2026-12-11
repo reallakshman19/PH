@@ -17,7 +17,9 @@ import {
   Table,
 } from 'docx';
 import { normalizeWriterRunningHeader, writerHeaderAppearance, WRITER_HEADER_TOP, WRITER_HEADER_FONT_SIZE, WRITER_HEADER_RULE_COLOR } from '../../writerRunningHeader';
-import type { WriterPageSetupV2 } from '../../types';
+import type { PdfRect,WriterPageSetupV2 } from '../../types';
+import {sourceFlowImagePair} from './sourceFlowImagePair';
+import {renderSourceFlowImagePair} from './renderImageBlock';
 import type { PortableExportBlock, WriterDocxExportDiagnostic } from './types';
 import {
   DEFAULT_DOCX_FONT_FAMILY,
@@ -41,6 +43,7 @@ export interface BuildWriterDocxDocumentInput {
   pageSetup?: WriterPageSetupV2;
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
   sourceFlowBoundaries?:boolean;
+  sourceFlowImageRects?:ReadonlyMap<string,PdfRect>;
   signal?: AbortSignal;
 }
 
@@ -65,8 +68,9 @@ export async function buildWriterDocxDocument(
   const clearance=(points:number)=>new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(points)),lineRule:LineRuleType.EXACT},keepNext:true});
   const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
   throwIfAborted(input.signal,'build Word sections');
-  let nextTextPageBreak=false;
+  let nextTextPageBreak=false,consumedImageIndex=-1;
   for (const [blockIndex,block] of input.blocks.entries()) {
+    if(blockIndex===consumedImageIndex)continue;
     throwIfAborted(input.signal,'build Word content');
     if (block.type === 'paragraph'||block.type==='heading') {
       // Word can suppress paragraph spacing at the beginning of a page.
@@ -96,6 +100,8 @@ export async function buildWriterDocxDocument(
     }
 
     if (block.type === 'image') {
+      const pair=sourceFlowImagePair(block,input.blocks[blockIndex+1],input.sourceFlowImageRects,setup);
+      if(pair){children.push(...await renderSourceFlowImagePair(pair,input.assets,diagnostics,setup));consumedImageIndex=blockIndex+1;continue;}
       children.push(
         ...(await renderImageBlock(block, input.assets, diagnostics, setup)),
       );

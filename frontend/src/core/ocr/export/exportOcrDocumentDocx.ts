@@ -97,7 +97,8 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  }):undefined;
  const orderedLayoutPages=layoutOrderByIndex;
  const geometryMeasurers=options.preserveSourcePageGeometry?new Map([...orderedLayoutPages].map(([index,page])=>[index,createSourceBlockGeometryMeasurer(page)])):undefined;
- const sourceRects=options.preserveSourcePageGeometry?new Map(elements.flatMap(element=>{
+ const sourceRects=new Map(elements.flatMap(element=>{
+  if(!options.preserveSourcePageGeometry&&element.type!=='imageBox')return [];
   const entry=entries[element.pageIndex],page=entry?.page;
   if(!page?.viewportTransform||element.id.startsWith('source-')&&element.type!=='imageBox')return [];
   const sourcePage=orderedLayoutPages.get(entry.sourcePageIndex);
@@ -106,7 +107,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   if(!measured)return [];
   const projected=projectRectWithAffineTransform(measured,page.viewportTransform);
   return [[element.id,sourceBlock&&sourcePage&&element.type!=='imageBox'?(geometryMeasurers?.get(entry.sourcePageIndex)?.(sourceBlock,projected)??projected):projected] as const];
- })):undefined;
+ }));
  if(options.preserveSourcePageGeometry&&furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
  const duplicateFurnitureCount=[...furniture.values()].reduce((count,item)=>count+item.duplicateIds.size,0);
  if(duplicateFurnitureCount)warnings.push(duplicateFurnitureCount+' coincident duplicate page-furniture reading(s) omitted from Word projection; original OCR evidence retained.');
