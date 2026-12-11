@@ -2,7 +2,8 @@
  * Each physical interval enters once; no repeated full-band sort. */
 class Heap{
  private values:number[]=[];
- constructor(private readonly less:(a:number,b:number)=>boolean){}
+ private readonly less:(a:number,b:number)=>boolean;
+ constructor(less:(a:number,b:number)=>boolean){this.less=less;}
  get size(){return this.values.length;}
  peek(){return this.values[0];}
  push(value:number){

@@ -177,6 +177,8 @@ export interface OcrTableCell {
   id: string;
   /** Measured native run identities; scoped to the immutable page revision. */
   sourceRunIds?: string[];
+  /** Recognized word identities in physical cell reading order. */
+  wordIds?:string[];
   /** Source appearance from measured native paint, not a guessed header style. */
   sourceStyle?: import('../writer-v2/types').WriterTableCellStyle;
   /** Source text with measured script formatting; concatenated runs equal text. */

@@ -1,3 +1,6 @@
+import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
+import { invertAffineMatrix } from '../../cad-geometry/matrix';
+import type { OcrAffineTransform } from '../types';
 import { independentSentenceLanes } from './ocrIndependentSentenceLanes';
 import { recoverPairedRowTables } from '../layout/pairedRowStructure';
 import { measuredColumnGutters, type ColumnBoundary } from './ocrColumnGutters';
@@ -25,6 +28,7 @@ export interface DetectOcrTablesInput {
    * - 'top-left': Screen / raster canvas space (Y increases downwards; top of page has Y=0).
    */
   coordinateOrigin?: 'bottom-left' | 'top-left';
+  viewportTransform?:OcrAffineTransform;
 }
 
 interface RowCandidate {
@@ -41,6 +45,17 @@ interface RowCandidate {
  * structured 2D table matrices (OcrTableBlock) without server or external model dependencies.
  */
 export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
+  const transform=input.viewportTransform;
+  if(transform){
+    const inverse=invertAffineMatrix([...transform]);
+    if(!inverse)return detectOcrTables({...input,viewportTransform:undefined});
+    const project=(r:PdfRect)=>projectRectWithAffineTransform(r,transform);
+    const restore=(r:PdfRect)=>projectRectWithAffineTransform(r,inverse);
+    return detectOcrTables({...input,viewportTransform:undefined,coordinateOrigin:'top-left',
+      words:input.words.map(w=>({...w,bbox:project(w.bbox)})),
+      lines:input.lines?.map(l=>({...l,bbox:project(l.bbox),...(l.rect?{rect:project(l.rect)}:{})}))
+    }).map(t=>({...t,rect:restore(t.rect),bbox:restore(t.bbox??t.rect),rows:t.rows.map(row=>({...row,cells:row.cells.map(c=>({...c,bbox:restore(c.bbox)}))}))}));
+  }
   const {
     words,
     pageIndex = 0,
@@ -387,6 +402,7 @@ function buildTableBlock(input: {
         bbox: cellBbox,
         rowSpan: 1,
         colSpan: 1,
+        wordIds:cellWords.map(w=>w.id),
       });
     }
 

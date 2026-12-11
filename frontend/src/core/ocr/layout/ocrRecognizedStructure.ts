@@ -17,7 +17,7 @@ export function structureRecognizedOcrPage(input: {
 }): OcrAnyBlock[] {
   const tables = input.detectTables ? detectOcrTables({
     words: input.words, lines: input.lines, pageWidth: input.width, pageHeight: input.height,
-    pageIndex: input.pageIndex, coordinateOrigin: input.coordinateOrigin, minRows: input.minTableRows,
+    pageIndex: input.pageIndex, coordinateOrigin: input.coordinateOrigin, minRows: input.minTableRows, viewportTransform:input.viewportTransform,
   }) : [];
   const tableWordIds = new Set(tables.flatMap(({ wordIds }) => wordIds ?? []));
   const equations = detectOcrEquationCandidates({

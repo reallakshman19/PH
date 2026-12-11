@@ -100,3 +100,19 @@ export function recoverEmptyNativeReading(before:OcrPageResult,after:OcrPageResu
   level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:after.pageIndex,
   message:'Stored native text has no corroborated visible runs. Reading the rendered page with existing OCR.'}]};
 }
+
+/** A suppressed native run outside all image footprints may conceal a
+ * different visible reading. A masked image-only scan cannot recover it.
+ * Do not describe a full page fallback as a verified image supplement. */
+export function requiresUnmaskedNativeRecovery(before:OcrPageResult,after:OcrPageResult):boolean{
+ if(after.pageType!=='mixed'||!before.words?.length||!after.diagnostics?.some(d=>d.code==='OCR_NATIVE_RENDER_DISAGREEMENT'))return false;
+ const retained=new Set((after.words??[]).map(w=>w.id));
+ const images=before.sourceImageRegions??[];
+ return before.words.some(w=>!retained.has(w.id)&&!images.some(r=>
+  w.bbox.x>=r.x&&w.bbox.y>=r.y&&w.bbox.x+w.bbox.width<=r.x+r.width&&w.bbox.y+w.bbox.height<=r.y+r.height));
+}
+export function markUnmaskedNativeRecovery(page:OcrPageResult):OcrPageResult{
+ return {...page,diagnostics:[...(page.diagnostics??[]).filter(d=>d.code!=='OCR_MIXED_IMAGE_REGIONS'&&d.code!=='OCR_MIXED_FULL_PAGE_FALLBACK'),{
+  level:'warning',code:'OCR_MIXED_FULL_PAGE_FALLBACK',pageIndex:page.pageIndex,
+  message:'Native rendered evidence outside the image regions changed; whole-page OCR retained for source reconciliation.'}]};
+}

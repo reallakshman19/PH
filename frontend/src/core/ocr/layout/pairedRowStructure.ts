@@ -111,7 +111,7 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
     const x=j===0?outer.x:edge,x2=j===0?edge:right(outer);
     return {id:id+':r'+i+':c'+j,text:text(cell),confidence:Math.min(...cell.map(i=>i.word.confidence)),
      bbox:restore({x,y:start,width:x2-x,height:end-start}),rowSpan:1,colSpan:1,
-     ...(native?{sourceRunIds:cell.map(i=>i.word.id)}:{})};
+     wordIds:cell.map(i=>i.word.id),...(native?{sourceRunIds:cell.map(i=>i.word.id)}:{})};
    })};
   });
   const rect=restore(outer);
