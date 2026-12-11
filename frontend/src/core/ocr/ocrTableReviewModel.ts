@@ -16,6 +16,7 @@ export interface OcrTableReviewColumn {
   label: string;
   width: number;
   sourceCellId?: string;
+  originalLabel?:string;
 }
 
 export interface OcrTableReviewCell {
@@ -54,6 +55,7 @@ export interface OcrTableReviewModel {
   columns: OcrTableReviewColumn[];
   rows: OcrTableReviewRow[];
   sourceBlockId: string;
+  sourcePageId?:OcrTableBlock['pageId'];
   sourceText: string;
 }
 
@@ -75,7 +77,7 @@ export function createOcrTableReviewModel(
     bbox:tableBlock.bbox??tableBlock.rect,confidence:tableBlock.confidence??0,
     hasHeaderRow:data.hasHeaderRow===true,sourceHeaderInLabels:data.hasHeaderRow===true,
     columns:data.columns.map(c=>({id:c.id,label:c.label??'',width:c.width??120,
-      sourceCellId:headerSources.get(c.id)?.id})),
+      sourceCellId:headerSources.get(c.id)?.id,originalLabel:c.label??''})),
     rows:data.rows.map((row,r)=>({id:row.id,sourceRowId:row.id,height:row.height,rowIndex:r,cells:row.cells.map((cell,c)=>{
       const source=sources.get(cell.id);
       return {id:cell.id,sourceCellId:source?.id,rowIndex:r,columnIndex:c,originalText:cell.text,text:cell.text,
@@ -83,7 +85,7 @@ export function createOcrTableReviewModel(
         runs:cell.runs ? runsFor(cell.text,cell.runs) : undefined,
         confidence:source?.confidence??1,bbox:source?.bbox,rowSpan:cell.rowSpan,colSpan:cell.colSpan,mergedInto:cell.mergedInto,edited:false};
     })})),
-    sourceBlockId:tableBlock.id,sourceText:tableBlock.text??'',
+    sourceBlockId:tableBlock.id,sourcePageId:tableBlock.pageId,sourceText:tableBlock.text??'',
   };
 }
 

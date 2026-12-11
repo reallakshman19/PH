@@ -1,7 +1,7 @@
 import {fitSourceTableLineBoxes} from './sourceTableLineBoxes';
 import type {PortableExportBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
-export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number}
+export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number;exactNativeLines?:boolean}
 /** Keep native Word flow editable. Apply measured horizontal indentation and
  * table width; vertical gaps are only between consecutive nonoverlapping
  * measured blocks, never invented absolute positioning. */
@@ -40,7 +40,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    // source occupies the lane and no other measured block claims that space.
    // This does not shrink any font or override an adjacent column boundary.
    const reserve=r.laneRight===undefined&&(r.lineCount??0)>1&&r.lineInkHeight&&r.width+r.lineInkHeight>=available?
-    Math.max(0,Math.min(r.lineInkHeight,s.marginRight)):0;
+    Math.max(0,Math.min(r.exactNativeLines?s.marginRight:r.lineInkHeight,s.marginRight)):0;
    const width=Math.max(1,Math.min(available+reserve,r.laneRight===undefined?available+reserve:Math.max(r.width,r.laneRight-r.x)));
    const maxFont=Math.max(0,...block.children.map(run=>run.style.fontSize??0));
    const singlePitch=r.lineCount===1&&r.lineInkHeight&&maxFont?Math.max(r.lineInkHeight,maxFont*1.15):undefined;

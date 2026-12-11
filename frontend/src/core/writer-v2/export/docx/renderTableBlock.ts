@@ -59,9 +59,9 @@ export function renderTableBlock(block: PortableTableBlock): Table {
                   color: 'auto',
                 }
               : undefined,
-            margins: toDocxCellMargins(cell.style,block.sourceWidth!==undefined),
+            margins: toDocxCellMargins(cell.style,block.sourceWidth!==undefined||!!cell.style?.sourceInsets),
             borders: toDocxCellBorders(cell.style),
-            children: cellChildrenToDocxParagraphs(cell.children, row.keepWithNext,block.sourceWidth!==undefined,cell.style?.sourceAlignment),
+            children: cellChildrenToDocxParagraphs(cell.children, row.keepWithNext,block.sourceWidth!==undefined||!!cell.style?.sourceInsets,cell.style?.sourceAlignment),
           }),
         ),
       }),

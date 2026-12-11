@@ -17,7 +17,7 @@ describe('explicit continuation semantics, advanced content and source ownership
   expect(body.match(/<w:tblHeader(?:\s|\/|>)/g)).toHaveLength(2);
   expect(body.match(/<w:tbl(?:\s|>)/g)).toHaveLength(2);
   for(const text of ['Table 7: Load values','Table 7 (continued)','001','-2.50'])expect(body.split(text)).toHaveLength(2);
-  expect(body).toContain('w:type="page"');expect(JSON.stringify(source)).toBe(before);
+  expect(body.match(/<w:br\s+w:type="page"\s*\/>|<w:pageBreakBefore\s*\/>/g)).toHaveLength(1);expect(JSON.stringify(source)).toBe(before);
  });
  it('opt-in reflow joins explicit three-page chain without losing physical headers, captions, values or source',async()=>{
   const source=doc([page(0,[caption('Table 7: Load values'),table('A','001')]),page(1,[caption('Table 7 (continued)'),table('B','-2.50')]),page(2,[caption('Table 7 (continued)'),table('C','003')])]);
@@ -26,7 +26,7 @@ describe('explicit continuation semantics, advanced content and source ownership
   expect(body.match(/<w:tblHeader(?:\s|\/|>)/g)).toHaveLength(1);expect(body.match(/Table 7 \(continued\)/g)).toHaveLength(2);
   for(const value of ['001','-2.50','003'])expect(body.split(value)).toHaveLength(2);
   expect(body.match(/>TAG</g)).toHaveLength(3);expect(body.match(/<w:gridSpan[^>]*w:val="2"/g)).toHaveLength(2);
-  expect(body).not.toContain('w:type="page"');expect(JSON.stringify(source)).toBe(before);
+  expect(body.match(/<w:br\s+w:type="page"\s*\/>|<w:pageBreakBefore\s*\/>/g)??[]).toHaveLength(0);expect(JSON.stringify(source)).toBe(before);
  });
  it('keeps continuation captions outside the grid when explicitly selected, preserving all physical data rows',async()=>{
   const source=doc([page(0,[caption('Table 7: Load values'),table('A','001')]),page(1,[caption('Table 7 (continued)'),table('B','-2.50')]),page(2,[caption('Table 7 (continued)'),table('C','003')])]);

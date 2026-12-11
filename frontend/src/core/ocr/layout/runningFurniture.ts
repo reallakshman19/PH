@@ -17,10 +17,14 @@ function addFooter(record:Furniture,e:Entry,isNumber:boolean){
  const size=e.block.nativeFontSizePt??(e.bottom-e.top)*height;
  const existing=record.setup.sourceDocxFooter;
  const fontSize=Number.isFinite(size)&&size>=1&&size<=24?size:undefined;
+ const runs=e.block.nativeTextRuns??[];
  const source:WriterSourceDocxFooter={...existing,
   top:Math.min(existing?.top??Infinity,e.top*height),
   bottom:Math.max(existing?.bottom??0,e.bottom*height),
   fontSize:existing?.fontSize??fontSize,
+  fontFamily:existing?.fontFamily??(runs.length&&runs.every(r=>r.fontFamily===runs[0].fontFamily)?runs[0].fontFamily:undefined),
+  bold:existing?.bold??(runs.length&&runs.every(r=>r.bold===runs[0].bold)?runs[0].bold:undefined),
+  italic:existing?.italic??(runs.length&&runs.every(r=>r.italic===runs[0].italic)?runs[0].italic:undefined),
   ...(isNumber?{numberFormat:e.numberFormat,numberRight:e.right*width}:{textLeft:e.left*width})};
  record.setup.sourceDocxFooter=source;
 }

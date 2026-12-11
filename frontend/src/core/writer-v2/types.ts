@@ -114,7 +114,7 @@ export interface WriterPageTemplateOptions {
 }
 
 /** Export-only physical footer evidence; ordinary Writer page settings unchanged. */
-export interface WriterSourceDocxFooter {top:number;bottom:number;fontSize?:number;textLeft?:number;numberRight?:number;numberFormat?:'page-of'|'slash'}
+export interface WriterSourceDocxFooter {top:number;bottom:number;fontSize?:number;textLeft?:number;numberRight?:number;numberFormat?:'page-of'|'slash';fontFamily?:string;bold?:boolean;italic?:boolean}
 export interface WriterPageSetupV2 {
   preset: WriterPagePreset;
   width: number;

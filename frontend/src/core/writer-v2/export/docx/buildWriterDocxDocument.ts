@@ -220,7 +220,8 @@ export async function buildWriterDocxDocument(
       const footer=writerFooterAppearance(setup);
       const measured=setup?.sourceDocxFooter;
       const separate=!!(measured&&footer.text&&footer.pageNumbers&&measured.textLeft!==undefined&&measured.numberRight!==undefined&&measured.numberRight>measured.textLeft);
-      const footerIndent=measured?.textLeft!==undefined&&setup?Math.max(0,measured.textLeft-setup.marginLeft):undefined;
+      const footerIndent=measured?.textLeft!==undefined&&setup?measured.textLeft-setup.marginLeft:undefined;
+      const footerRight=measured?.numberRight!==undefined&&!footer.text&&setup?setup.width-setup.marginRight-measured.numberRight:undefined;
       return {
         properties: {
           page: createDocxPageProperties(setup),
@@ -243,8 +244,8 @@ export async function buildWriterDocxDocument(
         ...(footer.text || footer.pageNumbers ? {
           footers: { default: new Footer({ children: [new Paragraph({
             spacing: { before: 0, after: 0 },
-            alignment: separate?AlignmentType.LEFT:footer.alignment,
-            ...(footerIndent!==undefined?{indent:{left:ptToTwip(footerIndent)}}:{}),
+            alignment: separate?AlignmentType.LEFT:footerRight!==undefined?AlignmentType.RIGHT:footer.alignment,
+            ...(footerIndent!==undefined||footerRight!==undefined?{indent:{...(footerIndent!==undefined?{left:Math.round(footerIndent*20)}:{}),...(footerRight!==undefined?{right:Math.round(footerRight*20)}:{})}}:{}),
             ...(separate&&setup?{tabStops:[{type:TabStopType.RIGHT,position:ptToTwip(measured!.numberRight!-setup.marginLeft)}]}:{}),
             children: [new TextRun({
               children: [
@@ -252,7 +253,7 @@ export async function buildWriterDocxDocument(
                 ...(footer.text && footer.pageNumbers ? [separate?new Tab():WRITER_FOOTER_SEPARATOR] : []),
                 ...(footer.pageNumbers ? measured?.numberFormat==='slash'?[PageNumber.CURRENT,' / ',PageNumber.TOTAL_PAGES]:['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES] : []),
               ],
-              font: 'Arial', size: ptToHalfPoints(measured?.fontSize??WRITER_HEADER_FONT_SIZE), color: WRITER_HEADER_RULE_COLOR.slice(1),
+              font: measured?.fontFamily??'Arial', size: ptToHalfPoints(measured?.fontSize??WRITER_HEADER_FONT_SIZE),bold:measured?.bold,italic:measured?.italic, color: WRITER_HEADER_RULE_COLOR.slice(1),
             })],
           })] }) },
         } : sectionIndex>0&&sections.slice(0,sectionIndex).some(s=>{const f=writerFooterAppearance(s.setup);return f.text||f.pageNumbers;})?{footers:{default:new Footer({children:[new Paragraph('')]})}}:{}),

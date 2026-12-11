@@ -19,7 +19,9 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
   const r=other.rect;
   if(r.x>=rect.x+rect.width&&overlap(rect,r)>=.5*Math.min(rect.height,r.height))laneRight=Math.min(laneRight,r.x);
  }
- const lines=(block.lineIds??[]).flatMap(id=>{const line=linesById.get(id);return line?[projectRectWithAffineTransform(line.bbox,transform)]:[];}).sort((a,b)=>a.y-b.y);
+ const sourceLines=(block.lineIds??[]).flatMap(id=>linesById.get(id)??[]);
+ const exactNativeLines=block.source==='native-pdf'&&sourceLines.length>1&&sourceLines.length===block.lineIds?.length&&new Set(block.lineIds).size===sourceLines.length&&sourceLines.map(line=>line.text).join('\n')===block.text;
+ const lines=sourceLines.map(line=>projectRectWithAffineTransform(line.bbox,transform)).sort((a,b)=>a.y-b.y);
  const pitches=lines.slice(1).map((r,i)=>r.y-lines[i].y);
  const median=pitches.slice().sort((a,b)=>a-b)[Math.floor(pitches.length/2)];
  const linePitch=pitches.length&&median>0&&pitches.every(p=>Math.abs(p-median)<=median*.2)&&lines.every(r=>r.height<=median)?median:undefined;
@@ -28,7 +30,7 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
  const bodyStart=firstWords.length>=2&&isSourceNoteMarker(firstWords[0].w.text,block.nativeTextRuns?.[0]?.fontFamily)&&block.text?.includes('\t')?firstWords[1].box.x:undefined;
  const measuredLines=lines.length&&lines.every(l=>l.width>0&&l.height>0&&Number.isFinite(l.height));
  return {...rect,...(Number.isFinite(laneRight)?{laneRight}:{}),...(linePitch?{linePitch}:{}),
-  ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height))}:{}),...(bodyStart!==undefined?{hangingBodyX:bodyStart}:{})};
+  ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height)),...(exactNativeLines?{exactNativeLines:true}:{})}:{}),...(bodyStart!==undefined?{hangingBodyX:bodyStart}:{})};
 }
 }
 export function measureSourceBlockGeometry(page:OcrPageResult,block:OcrAnyBlock,rect:PdfRect):SourceBlockRect{
