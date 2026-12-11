@@ -231,25 +231,29 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
         </table>
       </div>
 
-      <div className="mt-3 flex items-center justify-between gap-2">
+      <div className="mt-3 min-w-0 space-y-2" data-testid="ocr-table-review-actions">
         <div className="text-[11px] text-slate-500">
           {model.rows.length} rows × {model.columns.length} columns
         </div>
-
-        {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={discardDraft}>Discard unsaved edits</Button>}
-        {onRevertCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={()=>{savedDraft.current=null;const result=onRevertCorrections();if(result.table)setModel(createOcrTableReviewModel(result.table,{useFirstRowAsHeader:true,viewportTransform}));setSaveNotice(result.notice);}}>Revert saved table corrections</Button>}
-        {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting}
-          onClick={()=>{const result=onSaveCorrections(model);if(result.table){const rebased=reconcileTableReviewDraft(model,createOcrTableReviewModel(result.table,{useFirstRowAsHeader:true,viewportTransform}));savedDraft.current=rebased;setModel(rebased);}setSaveNotice(result.notice);}}>Save corrections</Button>}
-        <Button
-          type="button"
-          size="sm"
-          onClick={acceptTable}
-          disabled={inserting}
-          data-testid="ocr-table-accept"
-        >
-          <Check className="mr-1 h-3.5 w-3.5" />
-          {inserting?'Inserting…':directInsertion?'Insert Table':'Use table'}
-        </Button>
+        <div className="grid min-w-0 grid-cols-1 gap-2">
+          {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" className="h-auto min-h-8 w-full min-w-0 whitespace-normal break-words px-2 py-2 text-center leading-snug" disabled={inserting}
+            onClick={()=>{const result=onSaveCorrections(model);if(result.table){const rebased=reconcileTableReviewDraft(model,createOcrTableReviewModel(result.table,{useFirstRowAsHeader:true,viewportTransform}));savedDraft.current=rebased;setModel(rebased);}setSaveNotice(result.notice);}}>Save corrections</Button>}
+          {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" className="h-auto min-h-8 w-full min-w-0 whitespace-normal break-words px-2 py-2 text-center leading-snug" disabled={inserting} onClick={discardDraft}>Discard unsaved edits</Button>}
+          <Button
+            type="button"
+            size="sm"
+            className="h-auto min-h-8 w-full min-w-0 whitespace-normal break-words px-2 py-2 text-center leading-snug"
+            onClick={acceptTable}
+            disabled={inserting}
+            data-testid="ocr-table-accept"
+          >
+            <Check className="mr-1 h-3.5 w-3.5 shrink-0" />
+            {inserting?'Inserting…':directInsertion?'Insert Table':'Use table'}
+          </Button>
+        </div>
+        {onRevertCorrections&&<div className="min-w-0 border-t border-slate-200 pt-2 dark:border-slate-700">
+          <Button type="button" variant="destructive" size="sm" className="h-auto min-h-8 w-full min-w-0 whitespace-normal break-words px-2 py-2 text-center leading-snug" disabled={inserting} onClick={()=>{savedDraft.current=null;const result=onRevertCorrections();if(result.table)setModel(createOcrTableReviewModel(result.table,{useFirstRowAsHeader:true,viewportTransform}));setSaveNotice(result.notice);}}>Revert saved table corrections</Button>
+        </div>}
       </div>
       {saveNotice&&<p role="status" className="text-xs">{saveNotice}</p>}
     </div>

@@ -126,7 +126,24 @@ test('native Table Review saves, re-edits, reopens and reverts its source correc
  await input.fill('-9.71');await panel.getByRole('button',{name:'Save corrections',exact:true}).click();
  await expect(panel.getByRole('status')).toContainText('1 source correction(s) saved.');
  await expect(input).toHaveValue('-9.71');
- await input.fill('-9.99');await panel.getByRole('button',{name:'Discard unsaved edits',exact:true}).click();await expect(input).toHaveValue('-9.71');
+ // Check actual pointer targets inside the narrow production sidebar. A
+ // text locator alone cannot distinguish overlapping flex children.
+ const actions=panel.getByTestId('ocr-table-review-actions');
+ const buttonBounds=await actions.evaluate(el=>Array.from(el.querySelectorAll('button')).map(button=>{const r=button.getBoundingClientRect();const c=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height,containerLeft:c.left,containerRight:c.right};}));
+ expect(buttonBounds).toHaveLength(4);
+ for(const [i,box] of buttonBounds.entries()){
+  expect(box.width).toBeGreaterThan(0);expect(box.height).toBeGreaterThan(0);
+  expect(box.x).toBeGreaterThanOrEqual(box.containerLeft-1);expect(box.right).toBeLessThanOrEqual(box.containerRight+1);
+  for(const other of buttonBounds.slice(i+1))expect(Math.min(box.right,other.right)-Math.max(box.x,other.x)>0&&Math.min(box.bottom,other.bottom)-Math.max(box.y,other.y)>0).toBe(false);
+ }
+ await input.fill('-9.99');
+ const discard=panel.getByRole('button',{name:'Discard unsaved edits',exact:true});
+ await discard.scrollIntoViewIfNeeded();
+ expect(await discard.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===el;})).toBe(true);
+ await discard.click();
+ await expect(panel.getByRole('status')).toContainText('Unsaved table edits discarded.');
+ await expect(input).toHaveValue('-9.71');
+ await expect(page.getByTestId('ocr-export-preview')).toContainText('-9.71');
  const save=async(p:import('@playwright/test').Page)=>{
   await p.getByRole('tab',{name:'Write',exact:true}).click();
   const [d]=await Promise.all([p.waitForEvent('download'),p.getByRole('button',{name:'Save Project',exact:true}).click()]);
