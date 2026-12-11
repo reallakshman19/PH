@@ -93,9 +93,10 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  })):undefined;
  if(furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
- const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourcePageSetups,sourceRects,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,signal:options.signal});
+ const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourcePageSetups,sourceRects,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,sourceContinuationCaptionsOutsideTable:options.continuationCaptionsOutsideTable,signal:options.signal});
  if(options.reflowContinuedTables){
   const candidates=conversion.sourceTableContinuations?.length??0;
+  if(options.continuationCaptionsOutsideTable&&output.joinedSourceContinuations)warnings.push('Continuation captions retained as editable paragraphs before the joined grid; their original mid-table positions are not preserved.');
   warnings.push('Continuous table export: '+(output.joinedSourceContinuations??0)+' of '+candidates+' explicit continuation(s) reflowed. Original captions and rows retained; physical page breaks inside joined tables are not preserved. Incompatible fragments remain separate.');
  }
  return {...output,sourcePageCount:entries.length,warnings};

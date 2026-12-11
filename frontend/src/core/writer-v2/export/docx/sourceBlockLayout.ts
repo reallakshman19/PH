@@ -49,7 +49,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    return {...block,sourceRightIndent:reserve>0?available-width:undefined,sourceLineMinimum:linePoints!==undefined&&(r.linePitch!==undefined||singlePitch!==undefined)?true:block.sourceLineMinimum,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left:left+(hanging??0),right:Math.max(0,available-width),before:gap,after:0,linePoints,...(hanging!==undefined?{firstLine:-hanging,tabStops:[{position:left+hanging,alignment:'left' as const,leader:'none' as const}]}:{})}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
-  if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
+  if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
    const paragraphs=cell.children.filter(c=>c.type==='paragraph');
    const height=paragraphs.reduce((total,p)=>total+Math.max(1,...p.children.map(c=>c.style.fontSize??cell.style?.fontSize??11))*Math.max(1,p.children.map(c=>c.text).join('').split('\n').length),0);
    const padding=Number.isFinite(row.minHeight)&&!cell.rowSpan?Math.min(cell.style?.padding??6,Math.max(0,(row.minHeight!-height)/2)):cell.style?.padding;

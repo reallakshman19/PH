@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {applySourceBlockLayout,type SourceBlockRect} from './sourceBlockLayout';
 import {WRITER_PAGE_PRESETS} from '../../types';
-import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock} from './types';
+import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock,PortableTableBlock} from './types';
 import {buildWriterDocxDocument} from './buildWriterDocxDocument';
 import {createWriterDocxAssetResolver} from './writerDocxAssetResolver';
 import JSZip from 'jszip';
@@ -56,6 +56,15 @@ describe('source line and leading image layout reconciliation',()=>{
   const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
   expect(xml).toMatch(/w:line="240"[^>]*w:lineRule="atLeast"|w:lineRule="atLeast"[^>]*w:line="240"/);
   expect(xml).toMatch(/w:line="200"[^>]*w:lineRule="exact"|w:lineRule="exact"[^>]*w:line="200"/);
+ });
+ it('CF: measured clearance before a table is serialized once, without inserting a table row',async()=>{
+  const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:20,cells:[{width:100,children:[para('cell')]}]}]};
+  const out=applySourceBlockLayout([para('before'),table,para('after')],map([['before',{x:100,y:100,width:100,height:10}],['table',{x:100,y:150,width:100,height:20}],['after',{x:100,y:190,width:100,height:10}]]),[setup]);
+  expect(out[1]).toMatchObject({sourceBefore:40,sourceWidth:100});expect(out[2]).toMatchObject({typography:{before:20}});
+  const doc=await buildWriterDocxDocument({blocks:out,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});
+  const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+  expect(xml).toMatch(/w:line="800"[^>]*w:lineRule="exact"|w:lineRule="exact"[^>]*w:line="800"/);expect(xml.match(/<w:tr(?:\s|>)/g)).toHaveLength(1);
+  expect(table.sourceBefore).toBeUndefined();
  });
  it('GF2: overlapping or captioned images remain editable inline content',()=>{
   const output=applySourceBlockLayout([image('a'),{...image('b'),caption:'Measured caption'},para('p')],map([['a',{x:80,y:130,width:40,height:25}],['b',{x:450,y:75,width:40,height:25}],['p',{x:80,y:150,width:200,height:10}]]),[setup]);

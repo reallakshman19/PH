@@ -11,6 +11,7 @@ import {
   TextRun,
   Document,
   LevelFormat,
+  LineRuleType,
   Packer,
   Paragraph,
   Table,
@@ -80,6 +81,11 @@ export async function buildWriterDocxDocument(
     }
 
     if (block.type === 'table') {
+      // Word flow tables have no native spacing-before property. Retain
+      // measured clearance as an empty line, not an extra data row.
+      if(block.sourceWidth!==undefined&&Number.isFinite(block.sourceBefore)&&block.sourceBefore!>0){
+        children.push(new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(block.sourceBefore!)),lineRule:LineRuleType.EXACT},keepNext:true}));
+      }
       children.push(renderTableBlock(block));
       continue;
     }

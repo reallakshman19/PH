@@ -85,12 +85,21 @@ describe('IR-01 independent eight-category actual source corpus',()=>{
     return [content(cell),...Array.from({length:Math.max(0,span-1)},()=> '')];
    })));
    expect(actualWord).toEqual(expected.map(t=>t.map(r=>r.map(normalized))));
+   const fixed=await exportOcrDocumentDocx(doc,undefined,{preserveSourcePageGeometry:true});
+   await writeFile(folder+'/source-layout.docx',fixed.bytes);
+   const fixedXml=await(await JSZip.loadAsync(fixed.bytes)).file('word/document.xml')!.async('string');
+   const fixedBody=new DOMParser().parseFromString(fixedXml,'application/xml').getElementsByTagNameNS(ns,'body')[0];
+   expect(direct(fixedBody,'tbl').map(t=>direct(t,'tr').map(row=>direct(row,'tc').flatMap(cell=>[content(cell),...Array.from({length:Math.max(0,Number(cell.getElementsByTagNameNS(ns,'gridSpan')[0]?.getAttributeNS(ns,'val')??1)-1)},()=> '')])))).toEqual(actualWord);
+   expect(fixedXml).toMatch(/w:w="12000"[^>]*w:h="14000"|w:h="14000"[^>]*w:w="12000"/);
    if(category==='hierarchical')expect(xml).toContain('w:vMerge');
    if(category==='multiline')expect(xml).toContain('w:br');
    if(category==='multipage'){
     const continuous=await exportOcrDocumentDocx(doc,undefined,{reflowContinuedTables:true});
     await writeFile(folder+'/continuous.docx',continuous.bytes);
     expect(continuous.joinedSourceContinuations).toBe(1);
+    const outside=await exportOcrDocumentDocx(doc,undefined,{reflowContinuedTables:true,continuationCaptionsOutsideTable:true});
+    await writeFile(folder+'/continuous-outside-caption.docx',outside.bytes);
+    expect(outside.joinedSourceContinuations).toBe(1);
    }
    expect(JSON.stringify(pages)).toBe(before);
   }finally{await proxy.destroy();}

@@ -28,6 +28,7 @@ export interface WriterDocxExporterInput {
   sourceEquations?: ReadonlyMap<string,string>;
   sourceRepeatHeaders?:ReadonlySet<string>;
   sourceTableContinuations?:readonly SourceTableContinuation[];
+  sourceContinuationCaptionsOutsideTable?:boolean;
   signal?: AbortSignal;
 }
 
@@ -55,7 +56,7 @@ export async function exportWriterDocx(
     }
     return block;
   });
-  const reflow=input.sourceTableContinuations?.length&&!input.sourcePageSetups?reflowContinuedSourceTables(prepared,input.sourceTableContinuations):{blocks:prepared,joined:0};
+  const reflow=input.sourceTableContinuations?.length&&!input.sourcePageSetups?reflowContinuedSourceTables(prepared,input.sourceTableContinuations,input.sourceContinuationCaptionsOutsideTable):{blocks:prepared,joined:0};
   const blocks=input.sourcePageSetups&&input.sourceRects?applySourceBlockLayout(reflow.blocks,input.sourceRects,input.sourcePageSetups):reflow.blocks;
   const documentResult = await buildWriterDocxDocument({
     blocks: blocks.map(block=>{

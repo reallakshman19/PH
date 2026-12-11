@@ -178,3 +178,8 @@ function clampConfidence(value: number): number {
 function roundConfidence(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
+
+/** Physical script proposals remain reviewable independent of confidence. */
+export function collectMeasuredScriptReviews(document:OcrDocumentResult):OcrLowConfidenceWord[]{
+ return document.pages.flatMap((page,index)=>(page.words??[]).filter(word=>word.engineeringScriptAlternative?.originalText===word.text&&word.engineeringScriptAlternative.text!==word.text).map(word=>({pageId:page.pageId,pageIndex:page.pageIndex??(Number.isSafeInteger(page.pageNumber)?page.pageNumber-1:index),word,band:getOcrConfidenceBand(word.confidence)})));
+}

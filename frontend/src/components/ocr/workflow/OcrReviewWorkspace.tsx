@@ -13,6 +13,7 @@ import {
   type OcrWriterInsertionQueueState,
 } from '@/core/ocr/ocrWriterInsertion';
 import { OcrResultSummary } from '../OcrResultSummary';
+import { collectMeasuredScriptReviews } from '@/core/ocr/ocrConfidence';
 import { OcrConfidenceLegend } from '../OcrConfidenceLegend';
 import { OcrLowConfidencePanel } from '../OcrLowConfidencePanel';
 import { OcrCorrectionPanel } from '../OcrCorrectionPanel';
@@ -112,6 +113,13 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     [currentResult, store.lowConfidenceWords],
   );
 
+  const reviewWords=React.useMemo(()=>{
+    if(!currentResult)return currentLowConfidenceWords;
+    const scripts=collectMeasuredScriptReviews(currentResult);
+    const owned=new Set(scripts.map(item=>JSON.stringify([item.pageIndex,item.word.id])));
+    return [...scripts,...currentLowConfidenceWords.filter(item=>!owned.has(JSON.stringify([item.pageIndex,item.word.id])))];
+  },[currentResult,currentLowConfidenceWords]);
+
   const currentConfidenceSummary = currentResult
     ? store.confidenceSummary
     : null;
@@ -147,11 +155,11 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
       return null;
     }
 
-    return currentLowConfidenceWords.find(
+    return reviewWords.find(
       (item) => item.word.id === selectedLowConfidenceWordId,
     )?.word ?? null;
   }, [
-    currentLowConfidenceWords,
+    reviewWords,
     selectedLowConfidenceWordId,
   ]);
 
@@ -246,14 +254,14 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
         </div>
       ) : null}
 
-      {currentLowConfidenceWords.length > 0 || selectedLowConfidenceWord ? (
+      {reviewWords.length > 0 || selectedLowConfidenceWord ? (
         <div
           hidden={!showPageReview}
           className="space-y-2"
           data-testid="ocr-review-workspace-corrections"
         >
           <OcrLowConfidencePanel
-            words={currentLowConfidenceWords}
+            words={reviewWords}
             selectedWordId={selectedLowConfidenceWordId}
             onSelectWord={(item) => {
               setSelectedLowConfidenceWordId(item.word.id);
@@ -270,6 +278,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           <OcrCorrectionPanel
             word={selectedLowConfidenceWord}
             documentFingerprint={documentFingerprint}
+            sourcePdfBytes={paddlePreviewPdfBytes}
           />
         </div>
       ) : null}

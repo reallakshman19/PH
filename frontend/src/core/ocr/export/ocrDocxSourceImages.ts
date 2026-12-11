@@ -21,6 +21,7 @@ export interface OcrDocxSourceOptions {
  preserveSourcePageGeometry?:boolean;
  /** Opt-in continuous editable tables; physical source records stay unchanged. */
  reflowContinuedTables?:boolean;
+ continuationCaptionsOutsideTable?:boolean;
  /** Explicit layout-mode choice; default leaves OCR editable. */
  deduplicateImageText?:boolean;
 }

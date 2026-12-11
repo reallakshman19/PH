@@ -28,6 +28,14 @@ describe('explicit continuation semantics, advanced content and source ownership
   expect(body.match(/>TAG</g)).toHaveLength(3);expect(body.match(/<w:gridSpan[^>]*w:val="2"/g)).toHaveLength(2);
   expect(body).not.toContain('w:type="page"');expect(JSON.stringify(source)).toBe(before);
  });
+ it('keeps continuation captions outside the grid when explicitly selected, preserving all physical data rows',async()=>{
+  const source=doc([page(0,[caption('Table 7: Load values'),table('A','001')]),page(1,[caption('Table 7 (continued)'),table('B','-2.50')]),page(2,[caption('Table 7 (continued)'),table('C','003')])]);
+  const out=await exportOcrDocumentDocx(source,undefined,{reflowContinuedTables:true,continuationCaptionsOutsideTable:true});
+  const body=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+  expect(out.joinedSourceContinuations).toBe(2);expect(body.match(/<w:tbl(?:\s|>)/g)).toHaveLength(1);expect(body.match(/<w:tr(?:\s|>)/g)).toHaveLength(6);
+  expect(body.slice(0,body.indexOf('<w:tbl>')).match(/Table 7 \(continued\)/g)).toHaveLength(2);expect(body.match(/>TAG</g)).toHaveLength(3);
+  expect(out.warnings.join(' ')).toContain('original mid-table positions are not preserved');
+ });
  it('retains distinct physical fragments if conflicting source page or source-size preservation is selected',async()=>{
   const source=doc([page(0,[caption('Table 7: Load values'),table('A','001')]),page(1,[caption('Table 7 (continued)'),table('B','002')])]);
   const fixed=await exportOcrDocumentDocx(source,undefined,{reflowContinuedTables:true,preserveSourcePageGeometry:true});expect(fixed.joinedSourceContinuations).toBe(0);

@@ -123,6 +123,7 @@ export interface PortableTableBlock extends PortableBlockSource {
   /** Source-layout mode only: measured outer table width and indentation. */
   sourceWidth?:number;
   sourceIndent?:number;
+  sourceBefore?:number;
   rows: Array<{
     repeatHeader?: boolean;
     cantSplit?: boolean;

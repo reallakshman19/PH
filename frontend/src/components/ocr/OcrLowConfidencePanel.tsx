@@ -15,6 +15,7 @@ export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
   onSelectWord,
 }) => {
   const visibleWords = words.slice(0, maxItems);
+  const hasScripts=words.some(item=>item.word.engineeringScriptAlternative?.originalText===item.word.text);
 
   return (
     <div
@@ -27,7 +28,7 @@ export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
             Low-confidence OCR
           </h4>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Review words below 70% confidence.
+            {hasScripts?'Review measured script proposals and low-confidence words.':'Review words below 70% confidence.'}
           </p>
         </div>
 
@@ -70,7 +71,7 @@ export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
                   </span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-slate-500">
-                  Page {item.pageIndex + 1} · show in document
+                  Page {item.pageIndex + 1} · {item.word.engineeringScriptAlternative?.originalText===item.word.text?'Script evidence · ':''}show in document
                 </div>
               </button>
             );

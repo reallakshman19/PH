@@ -6,7 +6,8 @@ import { reviewedReadingCorrection } from '@/core/ocr/paddle-page-preview/review
 import type { OcrLineReadingPair } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
 import { reviewLineCrop } from '@/core/ocr/paddle-page-preview/reviewLineCrop';
 import { compareOcrLineReadings } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
-import type { OcrPageResult } from '@/core/ocr/types';
+import { wordCropAlternative } from '@/core/ocr/paddle-page-preview/wordCropReview';
+import type { OcrPageResult,OcrWord } from '@/core/ocr/types';
 import type { PdfRect } from '@/core/writer-v2/types';
 
 export type PaddlePagePreviewPanelProps = {
@@ -16,6 +17,7 @@ export type PaddlePagePreviewPanelProps = {
   disabled?: boolean;
   isSourceCurrent?: () => boolean;
   primaryPage?: OcrPageResult;
+  wordReview?:{word:OcrWord;onPropose:(text:string)=>void};
 } & (
   | { pdfBytes: Uint8Array; loadPdfBytes?: never }
   | { pdfBytes?: never; loadPdfBytes: (signal: AbortSignal) => Promise<Uint8Array> }
@@ -36,6 +38,7 @@ export function PaddlePagePreviewPanel({
   disabled = false,
   isSourceCurrent,
   primaryPage,
+  wordReview,
 }: PaddlePagePreviewPanelProps) {
   const source = React.useMemo(() => ({
     key: Symbol(),
@@ -103,10 +106,11 @@ export function PaddlePagePreviewPanel({
   };
   const result = preview?.kind === 'complete' ? preview.result : null;
   const resultText = result?.lines.join('\n');
+  const wordAlternative=result&&wordReview?wordCropAlternative(result,wordReview.word):undefined;
   const retryCrop=preview?.kind==='complete'?preview.crop:undefined;
   const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,retryCrop??region?.bbox,Boolean(retryCrop??region?.bbox)):undefined,[primaryPage,pageIndex,result,region,retryCrop]);
   const disagreements=comparison?.pairs.filter(pair=>!pair.agrees)??[];
-  const targetLabel = region ? 'area' : `page ${pageIndex + 1}`;
+  const targetLabel = wordReview?'selected word':region ? 'area' : `page ${pageIndex + 1}`;
   const noTextLocation = result?.inputScope === 'image-regions' ? 'in the scanned image regions'
     : region ? 'in this area' : 'on this page';
 
@@ -166,6 +170,7 @@ export function PaddlePagePreviewPanel({
           </div>}
         </section>
       )}
+      {wordAlternative&&wordReview&&<Button type="button" size="sm" variant="secondary" onClick={()=>{if(isSourceCurrent?.()!==false)wordReview.onPropose(wordAlternative);}}>Review word reading {wordAlternative}</Button>}
       {resultText && (
         <pre
           aria-label="PaddleOCR recognized text"
