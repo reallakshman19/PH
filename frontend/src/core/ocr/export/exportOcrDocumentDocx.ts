@@ -5,6 +5,7 @@ import { createSourceBlockGeometryMeasurer } from '../layout/sourceBlockGeometry
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
+import {sourceLeaderProjection} from './sourceLeaderProjection';
 import type { OcrDocumentResult } from '../types';
 import { convertOcrDocumentToWriterElementsAsync } from '../ocrDocumentToWriterV2';
 import { buildPhysicalExportEntries,formatCoverageMarker } from './ocrMarkdownProjection';
@@ -33,12 +34,16 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   const index=layoutOrderByIndex.get(image.pageIndex)?.blocks.findIndex(b=>b.id===image.id);
   return index!==undefined&&index>=0?{...image,docxOrder:index}:image;
  });
- const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export'},options.signal);
+ const sourceLeaderEntries=new Map(layoutPages.map(page=>[page.pageIndex??page.pageNumber-1,
+  sourceLeaderProjection(page,options.preserveSourcePageGeometry?sourceDocxPageSetup(page):undefined)]));
+ const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export',sourceLeaderEntries},options.signal);
  const elements=[...conversion.elements,...orderedImages].flatMap(element=>{
   const pageIndex=ordinal.get(element.pageIndex);
   return pageIndex===undefined?[]:[{...element,pageIndex}];
  });
  const warnings=[...(conversion.warnings??[]),...source.warnings];
+ const leaderCount=[...sourceLeaderEntries.values()].reduce((n,entries)=>n+entries.size,0);
+ if(leaderCount)warnings.push(leaderCount+' source leader entries reconstructed as editable right-aligned Word tabs. Original OCR remains unchanged.');
  if(indexed.duplicates.length)warnings.push('Duplicate physical OCR page records detected; equivalent records coalesced and conflicting readings retained as labelled recovery text where available.');
  if(entries.some(e=>(e.page?.pageType==='mixed'&&!e.page.sourceImageRegions?.length)||e.page?.pageType==='scanned'||e.page?.pageType==='imageHeavy'||e.page?.pageType==='engineeringDrawing'||e.page?.blocks.some(b=>b.type==='figure'))){
   warnings.push('Some source graphical content has no verified image footprint for automatic Word export. Retain the original PDF for those graphics.');

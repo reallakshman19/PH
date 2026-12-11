@@ -36,7 +36,7 @@ export function editNativeTextRuns(original:string,runs:readonly NativeOcrTextRu
  const adjacent=(replaced?slice(start,start+1)[0]:undefined)??slice(Math.max(0,start-1),start)[0]??slice(start,start+1)[0];
  return compactNativeTextRuns([...slice(0,start),{...adjacent,text:text.slice(start,text.length-end)},...slice(original.length-end,original.length)]);
 }
-export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},plainText:string,heading:boolean):string|undefined{
+export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},plainText:string,heading:boolean,leaderTabPosition?:number):string|undefined{
  const valid=block.nativeTextRuns?.length&&block.nativeTextRuns.map(r=>r.text).join('')===plainText;
  const strong=plainText.match(/\p{L}/u)?.[0];
  const rtl=!!strong&&/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(strong);
@@ -58,7 +58,8 @@ export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},pl
   return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[{type:'list',version:1,listType:'bullet',tag:'ul',start:1,format:'',indent:0,direction:rtl?'rtl':null,children}]}});
  }
  const node={type:heading?'heading':'paragraph',version:1,...(heading?{tag:'h'+(block.headingLevel??2)}:{}),
-  format:'',indent:0,direction:rtl?'rtl':null,children:runs.map(textNode)};
+  format:'',indent:0,direction:rtl?'rtl':null,children:runs.map(textNode),
+  ...(leaderTabPosition!==undefined&&Number.isFinite(leaderTabPosition)&&leaderTabPosition>0?{$:{writerTypography:'--writer-tab-stops:right dot '+leaderTabPosition+'pt'}}:{})};
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[node]}});
 }
 

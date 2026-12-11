@@ -24,6 +24,8 @@ export interface OcrDocxSourceOptions {
  continuationCaptionsOutsideTable?:boolean;
  /** User-selected local receipt; no source strings or image data. */
  downloadReceipt?:boolean;
+ /** Identifies the real entry point in an optional local receipt. */
+ entryPoint?:'file-convert'|'ocr-download';
  /** Explicit layout-mode choice; default leaves OCR editable. */
  deduplicateImageText?:boolean;
 }

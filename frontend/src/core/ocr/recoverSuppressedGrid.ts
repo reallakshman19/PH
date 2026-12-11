@@ -1,5 +1,7 @@
 import type {OcrAnyBlock,OcrPageResult,OcrTableBlock,OcrTableCell,OcrWord,PdfRect} from './types';
 import {sameFootprint} from './ocrMixedTableOwnership';
+import {hasFullySuppressedGridCustody} from './suppressedGridCustody';
+import {resolveOcrSourcePageIndex} from './ocrPageSourceIndex';
 const table=(b:OcrAnyBlock):b is OcrTableBlock=>b.type==='table'&&!!b.rows?.length;
 const read=(s:string)=>s.normalize('NFC').replace(/\s+/gu,' ').trim();
 const ids=(c:OcrTableCell)=>c.wordIds??c.sourceRunIds??[];
@@ -14,6 +16,8 @@ export interface RecoveredGrid{blocks:OcrAnyBlock[];consumed:Set<OcrAnyBlock>;re
 export function recoverSuppressedGrid(native:OcrPageResult,scan:OcrPageResult|undefined):RecoveredGrid{
  const empty=():RecoveredGrid=>({blocks:native.blocks,consumed:new Set<OcrAnyBlock>(),recoveredWords:new Map<string,string>(),cellIds:[]});
  if(native.geometryProvenance!=='pdf-user-space-v2'||scan?.geometryProvenance!=='pdf-user-space-v2'||!['success','complete'].includes(scan.status))return empty();
+ if(resolveOcrSourcePageIndex(native,-1)<0||resolveOcrSourcePageIndex(native,-1)!==resolveOcrSourcePageIndex(scan,-1)||
+  (native.pageId&&scan.pageId&&native.pageId!==scan.pageId))return empty();
  const ns=native.blocks.filter(table),rs=scan.blocks.filter(table);
  const byWord=new Map<string,OcrWord>();const ambiguous=new Set<string>();
  for(const w of scan.words??[]){if(byWord.has(w.id))ambiguous.add(w.id);byWord.set(w.id,w);}
@@ -47,8 +51,11 @@ export function recoverSuppressedGrid(native:OcrPageResult,scan:OcrPageResult|un
      else{valid=false;break;}
     }
    }
-   // At least one unchanged nonempty physical cell anchors the matrix.
-   if(valid&&anchors&&recovered.size)plans.push({native:n,raster:r,recovered});
+   // A fully suppressed grid has no visible literal anchor. Require a
+   // unique source-custodied matrix and matching full cell geometry instead.
+   // The only inserted strings are observed raster words; never native hidden text.
+   const custodyAnchor=!anchors&&valid&&recovered.size>0&&hasFullySuppressedGridCustody(native,n,r);
+   if(valid&&(anchors||custodyAnchor)&&recovered.size)plans.push({native:n,raster:r,recovered});
   }
  }
  const result=empty();

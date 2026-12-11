@@ -57,7 +57,7 @@ export function usePdfToWordCommand(workflow:UseOcrRunWorkflowResult,pdfBytes:Ui
     if(coverage.downloadMode==='disabled'){notify('No usable OCR output yet. Review the OCR results.');return;}
     const partial=!canReuseFullWordSource(result,session.documentKey,session.activeRevisionId,session.pageCount);
     setStatus('Building '+(partial?'partial ':'')+'Word document…');
-    const message=await downloadOcrDocx({result,title:session.fileName,partial,source:{pdfBytes,pageGraph:session.pageGraph,...useOcrWordOptions.getState()},signal:controller.signal,isCurrent:current});
+    const message=await downloadOcrDocx({result,title:session.fileName,partial,source:{pdfBytes,pageGraph:session.pageGraph,...useOcrWordOptions.getState(),entryPoint:'file-convert'},signal:controller.signal,isCurrent:current});
     if(message)notify(message);
    }catch(cause){notify('Word conversion failed: '+String(cause),'error');}
    finally{if(active.current?.id===request.id)active.current=null;finishPdfToWord(request.id);}

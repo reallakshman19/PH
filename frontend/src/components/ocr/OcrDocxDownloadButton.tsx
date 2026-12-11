@@ -20,7 +20,7 @@ export function OcrDocxDownloadButton({result,title,disabled,partial,onStatus,so
   const controller=new AbortController();active.current=controller;setBusy(true);
   try{
    const owner=captureDocumentMutationOwner();
-   const status=await downloadOcrDocx({result,title,partial,source:{...source,preserveSourcePageGeometry,reflowContinuedTables,deduplicateImageText,continuationCaptionsOutsideTable,downloadReceipt},signal:controller.signal,isCurrent:()=>isDocumentMutationOwnerCurrent(owner)});
+   const status=await downloadOcrDocx({result,title,partial,source:{...source,preserveSourcePageGeometry,reflowContinuedTables,deduplicateImageText,continuationCaptionsOutsideTable,downloadReceipt,entryPoint:'ocr-download'},signal:controller.signal,isCurrent:()=>isDocumentMutationOwnerCurrent(owner)});
    if(status)onStatus(status);
   }catch(error){if(!controller.signal.aborted)onStatus('Word export failed: '+String(error));}
   finally{if(active.current===controller){active.current=null;setBusy(false);}}

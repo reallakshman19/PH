@@ -89,6 +89,7 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  if(paintEvidence.nonPainting&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-nonpainting-'+pageIndex,message:'PDF has explicit non-painting text operators. Compare rendered raster readings; stored text is not proof of visible content.'});
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
   geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
+  ...(verifiedImageRegions?.length?{sourceImageRegions:verifiedImageRegions.map(region=>({...region}))}:{}),
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};
  const structured=complete?{...result,structureReadingOrder:true}:sortPageBlocksInReadingOrder(result);
  signal.throwIfAborted();

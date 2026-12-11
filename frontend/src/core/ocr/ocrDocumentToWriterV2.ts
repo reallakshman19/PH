@@ -10,6 +10,7 @@ import type {
 } from '../writer-v2/types';
 import type { OcrDocumentResult, OcrTableBlock } from './types';
 import { sortPageBlocksInReadingOrder } from './layout/readingOrderSorter';
+import type {SourceLeaderEntry} from './export/sourceLeaderProjection';
 
 export interface OcrWriterConversionOptions {
   /**
@@ -41,6 +42,8 @@ export interface OcrWriterConversionOptions {
   reflowSourceParagraphs?:boolean;
   /** Export-only namespace: deterministic IDs for the same physical source. */
   sourceProjectionNamespace?:string;
+  /** Export-only measured semantic projection; never changes stored OCR. */
+  sourceLeaderEntries?:ReadonlyMap<number,ReadonlyMap<string,SourceLeaderEntry>>;
 }
 
 export interface OcrDocumentToWriterConversionResult {
@@ -124,7 +127,8 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     const blocks = page.blocks ?? [];
 
     blocks.forEach((sourceBlock, bIdx) => {
-      const block=options.reflowSourceParagraphs&&sourceBlock.type==='paragraph'?reflowSourceParagraph(sourceBlock):sourceBlock;
+      const leader=options.sourceLeaderEntries?.get(pageIndex)?.get(sourceBlock.id);
+      const block=leader?.block??(options.reflowSourceParagraphs&&sourceBlock.type==='paragraph'?reflowSourceParagraph(sourceBlock):sourceBlock);
       const confidence = block.confidence ?? 1.0;
       if (block.type !== 'table' && confidence < minConfidence) lowConfidenceCount++;
 
@@ -198,7 +202,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
           else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
         }
-        const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading');
+        const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading',leader?.tabPosition);
         elements.push({
           id: baseId,
           docxOrder:bIdx,

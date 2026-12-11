@@ -5,8 +5,9 @@ import type {OcrDocxSourceOptions} from './ocrDocxSourceImages';
 
 /** Local, aggregate export provenance. Hash exact bytes, not a generated
  * identifier. Never serialize source literals, crops, or warning messages. */
-export async function createOcrDocxReceipt({result,source,output,partial}:{
- result:OcrDocumentResult;source:OcrDocxSourceOptions;partial:boolean;
+export interface OcrDocxExportIdentity {runId:string;startedAt:string;durationMs:number;buildSha:string|null}
+export async function createOcrDocxReceipt({result,source,output,partial,identity}:{
+ result:OcrDocumentResult;source:OcrDocxSourceOptions;partial:boolean;identity?:OcrDocxExportIdentity;
  output:{bytes:Uint8Array;sourcePageCount:number;fatal:boolean;warnings:string[];diagnostics:readonly {level:string}[]};
 }){
  const [outputSha256,loadedSourceSha256]=await Promise.all([
@@ -14,7 +15,9 @@ export async function createOcrDocxReceipt({result,source,output,partial}:{
   source.pdfBytes&&!source.sourceFingerprintMismatch?computeFileHash(source.pdfBytes):Promise.resolve(null),
  ]);
  return {
-  schemaVersion:1,exportedAt:new Date().toISOString(),recognitionCreatedAt:result.createdAt,
+  schemaVersion:2,exportedAt:new Date().toISOString(),recognitionCreatedAt:result.createdAt,
+  entryPoint:source.entryPoint??null,exportRunId:identity?.runId??null,buildSha:identity?.buildSha??null,
+  startedAt:identity?.startedAt??null,exportDurationMs:identity?.durationMs??null,
   documentFingerprint:result.documentFingerprint,revisionId:result.coverage?.revisionId??null,
   engineId:result.engineId,profileId:result.profileId,loadedSourceSha256,outputSha256,
   outputBytes:output.bytes.length,sourcePageCount:output.sourcePageCount,partial:partial||output.fatal,

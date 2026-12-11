@@ -18,16 +18,19 @@ export async function downloadOcrDocx(input:{result:OcrDocumentResult;title?:str
  const {exportOcrDocumentDocx}=await import('./exportOcrDocumentDocx');
  if(!current())return;
  const name=(title??'document').replace(/\.pdf$/i,'');
+ const startedAt=new Date().toISOString(),started=performance.now(),runId=crypto.randomUUID();
  const output=await exportOcrDocumentDocx(result,name,{...source,signal});
+ const durationMs=performance.now()-started;
  if(!current())return;
  if(!output.bytes.length)return 'Word export produced no file. '+output.diagnostics.map(d=>d.message).join(' ');
  downloadBlob(new Blob([output.bytes.slice()],{type:output.mimeType}),name+(partial||output.fatal?'-partial':'')+'.docx');
  let receiptNotice='';
  if(source?.downloadReceipt){
   try{
-   const receipt=await createOcrDocxReceipt({result,source,output,partial});
+   const receipt=await createOcrDocxReceipt({result,source,output,partial,identity:{runId,startedAt,durationMs,
+    buildSha:typeof import.meta.env.VITE_DOCPLANE_BUILD_SHA==='string'?import.meta.env.VITE_DOCPLANE_BUILD_SHA:null}});
    if(current()){
-    downloadBlob(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),name+'.docx-receipt.json');
+    downloadBlob(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),name+(partial||output.fatal?'-partial':'')+'.docx-receipt.json');
     receiptNotice=' Export receipt downloaded.';
    }
   }catch{receiptNotice=' Word downloaded; export receipt unavailable.';}
