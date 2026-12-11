@@ -1,5 +1,6 @@
 import type { OcrTableBlock, OcrWord, PdfRect, OcrAffineTransform } from '../types';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
+import { RowPitchMedian } from './rowPitchMedian';
 import { invertAffineMatrix } from '../../cad-geometry/matrix';
 
 interface Input {
@@ -47,8 +48,8 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
  const pairs=rows.map(row=>asPair(row,input.minGutterWidth));
  const nextPairIndex=new Int32Array(rows.length);let following=rows.length;
  for(let i=rows.length-1;i>=0;i--){nextPairIndex[i]=following;if(pairs[i])following=i;}
- const bands:Pair[][]=[];let band:Pair[]=[];
- const flush=()=>{if(band.length)bands.push(band);band=[];};
+ const bands:Pair[][]=[];let band:Pair[]=[];let pitches=new RowPitchMedian();
+ const flush=()=>{if(band.length)bands.push(band);band=[];pitches=new RowPitchMedian();};
  for(let i=0;i<rows.length;i++){
   const pair=pairs[i];
   if(!pair){
@@ -62,8 +63,9 @@ export function recoverPairedRowTables(input:Input):OcrTableBlock[]{
   const prev=band.at(-1);
   if(prev){
    const pitch=pair.y-(prev.lastY??prev.y),h=median([pair.height,prev.height]);
-   const historical=band.length>1?median(band.slice(1).map((r,j)=>r.y-(band[j].lastY??band[j].y))):pitch;
+   const historical=pitches.size?pitches.value:pitch;
    if(pitch<.65*h||pitch>3.2*h||pitch<.65*historical||pitch>1.5*historical)flush();
+   else pitches.add(pitch);
   }
   band.push(pair);
  }

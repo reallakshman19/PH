@@ -1,6 +1,9 @@
 import React from 'react';
 import { Button } from '@/components/ui/Button';
 import type { PaddlePagePreviewResult } from '@/core/ocr/paddle-page-preview/paddlePagePreview';
+import { useOcrStore } from '@/core/ocr/ocrStore';
+import { reviewedReadingCorrection } from '@/core/ocr/paddle-page-preview/reviewReadingCorrection';
+import type { OcrLineReadingPair } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
 import { reviewLineCrop } from '@/core/ocr/paddle-page-preview/reviewLineCrop';
 import { compareOcrLineReadings } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
 import type { OcrPageResult } from '@/core/ocr/types';
@@ -43,6 +46,7 @@ export function PaddlePagePreviewPanel({
   }), [documentFingerprint, pageIndex, pdfBytes, loadPdfBytes, region, disabled]);
   const [state, setState] = React.useState<PreviewState | null>(null);
   const [cropDpi,setCropDpi]=React.useState(300);
+  const [correctionNotice,setCorrectionNotice]=React.useState<{source:symbol;text:string}|null>(null);
   const active = React.useRef<AbortController | null>(null);
   const preview = state?.source === source.key ? state : null;
 
@@ -85,6 +89,18 @@ export function PaddlePagePreviewPanel({
     }
   };
 
+  const applyReading=(pair:OcrLineReadingPair)=>{
+    const store=useOcrStore.getState();
+    if(source.disabled||active.current||store.sourceFingerprintMismatch||isSourceCurrent?.()===false){
+      setCorrectionNotice({source:source.key,text:'Source changed. Reopen the current OCR reading before correcting it.'});return;
+    }
+    const correction=reviewedReadingCorrection({raw:store.result,current:store.correctedResult,documentFingerprint,pageIndex,pair,
+      corrections:store.corrections,id:crypto.randomUUID()});
+    if(!correction){setCorrectionNotice({source:source.key,text:'This line has no unique current prose owner or has other edits. Use the existing word, block or table review to correct it.'});return;}
+    store.upsertOcrCorrection(correction);
+    const applied=useOcrStore.getState().corrections.some(c=>c.id===correction.id&&c.correctedText===correction.correctedText);
+    setCorrectionNotice({source:source.key,text:applied?'Reading saved as an editable OCR correction. Original source retained.':'Source changed; correction was not saved.'});
+  };
   const result = preview?.kind === 'complete' ? preview.result : null;
   const resultText = result?.lines.join('\n');
   const retryCrop=preview?.kind==='complete'?preview.crop:undefined;
@@ -135,15 +151,17 @@ export function PaddlePagePreviewPanel({
           {' · '}{result.rasterWidth} × {result.rasterHeight} px · Review only
         </p>
       )}
+      {correctionNotice?.source===source.key&&<p role="status">{correctionNotice.text}</p>}
       {comparison && (
         <section aria-label="OCR line reading differences" className="space-y-2 border-t border-slate-200 pt-2 dark:border-slate-700">
           <p className="font-medium">Matched source lines: {comparison.pairs.length} · Different readings: {disagreements.length}</p>
-          <p className="text-slate-600 dark:text-slate-400">Unmatched current: {comparison.unmatchedPrimary} · Unmatched PaddleOCR: {comparison.unmatchedAlternate}. Matching readings are not proof of accuracy. No text has been replaced.</p>
+          <p className="text-slate-600 dark:text-slate-400">Unmatched current: {comparison.unmatchedPrimary} · Unmatched PaddleOCR: {comparison.unmatchedAlternate}. Matching readings are not proof of accuracy. Readings change only when you explicitly save a correction.</p>
           {disagreements.length>0&&<div className="max-h-64 overflow-auto space-y-2">
             {disagreements.map(pair=>{const {primary,alternate}=pair;const crop=reviewLineCrop(pair,region?.bbox);return <div key={primary.id} className="grid grid-cols-2 gap-2 rounded border border-amber-200 p-2 dark:border-amber-800">
               <div className="min-w-0 break-words"><span className="font-semibold">Current reading</span><p className="whitespace-pre-wrap">{primary.text}</p></div>
               <div className="min-w-0 break-words"><span className="font-semibold">PaddleOCR</span><p className="whitespace-pre-wrap">{alternate.text}</p></div>
               {crop&&<Button type="button" size="sm" variant="secondary" disabled={disabled||preview?.kind==='running'} onClick={()=>void runPreview(crop)}>Re-read source line at {cropDpi} DPI</Button>}
+              <Button type="button" size="sm" variant="secondary" disabled={disabled||preview?.kind==='running'} onClick={()=>applyReading(pair)}>Use alternate as correction</Button>
             </div>;})}
           </div>}
         </section>
