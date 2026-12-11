@@ -224,3 +224,67 @@
   font-display: swap;
   src: url('pdfjs-dist/standard_fonts/LiberationSans-BoldItalic.ttf') format('truetype');
 }
+
+@font-face {
+  font-family: 'Tinos';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Tinos-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Tinos';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Tinos-Bold.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Tinos';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Tinos-Italic.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Tinos';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Tinos-BoldItalic.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Cousine';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Cousine-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Cousine';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Cousine-Bold.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Cousine';
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Cousine-Italic.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Cousine';
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('/src/core/pdf-fonts/assets/expanded/Cousine-BoldItalic.ttf') format('truetype');
+}

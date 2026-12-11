@@ -5,7 +5,7 @@ export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:n
 /** Keep native Word flow editable. Apply measured horizontal indentation and
  * table width; vertical gaps are only between consecutive nonoverlapping
  * measured blocks, never invented absolute positioning. */
-export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,SourceBlockRect>,setups:readonly (WriterPageSetupV2|undefined)[]):PortableExportBlock[]{
+export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,SourceBlockRect>,setups:readonly (WriterPageSetupV2|undefined)[],loadedFonts?:ReadonlyMap<string,string>):PortableExportBlock[]{
  let previous:{page:number;bottom:number;extraLeading:number}|undefined;
  const seen=new Set<string>();
  let pendingSourcePage:number|undefined;
@@ -49,14 +49,14 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    // for it once in the next gap, rather than progressively adding it.
    if(advances&&previous&&linePoints&&r.lineCount&&r.lineInkHeight)previous.extraLeading=Math.max(0,linePoints*r.lineCount-r.height);
    const hanging=r.hangingBodyX!==undefined&&r.hangingBodyX>r.x&&r.hangingBodyX<r.x+width?r.hangingBodyX-r.x:undefined;
-   return {...block,children:fitSourceParagraphAdvances(block,r.lineAdvances,width),...(pageLeading&&gap>0?{sourceLeadingClearance:gap}:{}),sourceRightIndent:reserve>0?available-width:undefined,sourceLineMinimum:linePoints!==undefined&&(r.linePitch!==undefined||singlePitch!==undefined)?true:block.sourceLineMinimum,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left:left+(r.repeatedMarker?0:hanging??0),right:Math.max(0,available-width),before:gap,after:0,linePoints,...(hanging!==undefined?{firstLine:r.repeatedMarker?0:-hanging,tabStops:[{position:left+hanging,alignment:'left' as const,leader:'none' as const}]}:{})}};
+   return {...block,children:fitSourceParagraphAdvances(block,r.lineAdvances,width,loadedFonts),...(pageLeading&&gap>0?{sourceLeadingClearance:gap}:{}),sourceRightIndent:reserve>0?available-width:undefined,sourceLineMinimum:linePoints!==undefined&&(r.linePitch!==undefined||singlePitch!==undefined)?true:block.sourceLineMinimum,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left:left+(r.repeatedMarker?0:hanging??0),right:Math.max(0,available-width),before:gap,after:0,linePoints,...(hanging!==undefined?{firstLine:r.repeatedMarker?0:-hanging,tabStops:[{position:left+hanging,alignment:'left' as const,leader:'none' as const}]}:{})}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
    const paragraphs=cell.children.filter(c=>c.type==='paragraph');
    const height=paragraphs.reduce((total,p)=>total+Math.max(1,...p.children.map(c=>c.style.fontSize??cell.style?.fontSize??11))*Math.max(1,p.children.map(c=>c.text).join('').split('\n').length),0);
    const padding=Number.isFinite(row.minHeight)&&!cell.rowSpan?Math.min(cell.style?.padding??6,Math.max(0,(row.minHeight!-height)/2)):cell.style?.padding;
-   return fitSourceTableLineBoxes({...cell,style:{...cell.style,padding}},row.minHeight);
+   return fitSourceTableLineBoxes({...cell,style:{...cell.style,padding}},row.minHeight,loadedFonts);
   })}))};
   return block;
  });

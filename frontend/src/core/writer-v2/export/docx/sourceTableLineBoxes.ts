@@ -1,11 +1,44 @@
-import type {PortableTableBlock,PortableTableCellStyle,PortableParagraphBlock,PortableHeadingBlock,PortableInlineText} from './types';
+import type {PortableTableBlock,PortableTableCellStyle,PortableParagraphBlock,PortableHeadingBlock,PortableInlineText,PortableExportBlock,PortableTextStyle} from './types';
 import {ptToHalfPoints} from './docxUnits';
+import {lookupBundledFamily,metricCompatibleBundledFamily,bundledFontStyle} from '../../../pdf-fonts/fontCatalogMetadata';
 type Cell=PortableTableBlock['rows'][number]['cells'][number];
+type SourceFontFamilies=ReadonlyMap<string,string>;
+const fontKey=(s:PortableTextStyle)=>JSON.stringify([s.fontFamily,!!s.bold,!!s.italic]);
+const faceName=(s:PortableTextStyle)=>s.fontFamily?.split(',')[0].replace(/["']/g,'').trim();
+const fontPrefix=(s:PortableTextStyle)=>(s.italic?'italic ':'')+(s.bold?'bold ':'');
+const fontFamilies=(s:PortableTextStyle,loaded?:SourceFontFamilies)=>loaded?.get(fontKey(s))??JSON.stringify(s.fontFamily);
+/** Load only the existing, registered exact/metric-compatible face styles
+ * needed by this export. Browser FontFaceSet.check alone does not prove a
+ * web font is loaded. Keep the requested family first, do not rewrite DOCX
+ * names or alter the user's substitution preference. Missing faces retain
+ * the established measurement path. A map is scoped to this export. */
+export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlock[]):Promise<SourceFontFamilies>{
+ const result=new Map<string,string>();
+ if(typeof document==='undefined'||!document.fonts?.load)return result;
+ const fonts=document.fonts,styles=new Map<string,PortableTextStyle>();
+ const visit=(block:PortableExportBlock)=>{
+  if(block.type==='paragraph'||block.type==='heading')for(const r of block.children){if(r.style.fontFamily)styles.set(fontKey(r.style),r.style);}
+  else if(block.type==='table')for(const row of block.rows)for(const cell of row.cells)for(const child of cell.children)visit(child);
+ };
+ blocks.forEach(visit);
+ await Promise.all([...styles].map(async([key,s])=>{
+  const name=faceName(s),family=lookupBundledFamily(name)??metricCompatibleBundledFamily(name);
+  const style=bundledFontStyle(!!s.bold,!!s.italic);
+  if(!name||!family?.nativeRecovery||!family.styles.includes(style)||family.styles.length!==4)return;
+  const css=family.origin==='plex'?'PDF Hub '+family.label:family.label;
+  try{
+   const faces=await fonts.load(fontPrefix(s)+'12pt '+JSON.stringify(css),'A');
+   if(!faces.some(face=>face.status==='loaded'))return;
+   result.set(key,[...new Set([name,css])].map(n=>JSON.stringify(n)).join(', '));
+  }catch{/* Existing layout remains available when optional fonts cannot load. */}
+ }));
+ return result;
+}
 /** Keep a measured row minimum, not a fixed height. When a nonspanning cell
  * has complete native font metrics, use a conservative measured line-box
  * allowance and reduce padding only enough to fit. Unknown fonts, complex
  * blocks and cells that need more room retain Word's normal growing layout. */
-export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Cell{
+export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined,loaded?:SourceFontFamilies):Cell{
  if(!rowHeight||!Number.isFinite(rowHeight)||cell.rowSpan&&cell.rowSpan>1||!cell.children.length||cell.children.some(b=>b.type!=='paragraph'))return cell;
  const paragraphs=cell.children.flatMap(b=>b.type==='paragraph'?[b]:[]);
  // A physically blank source cell has no observed text inset. Removing
@@ -21,7 +54,7 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Ce
   const runs=p.children.filter(r=>r.text.length);
   if(!runs.length||runs.some(r=>!r.style.fontFamily||!Number.isFinite(r.style.fontSize)||r.style.fontSize!<=0||r.style.script))return;
   const font=Math.max(...runs.map(r=>r.style.fontSize!));
-  const measured=sourceWrappedLineMetrics(runs,cell.width,cell.style?.padding,p.typography?.left,p.typography?.right,cell.style?.sourceInsets);
+  const measured=sourceWrappedLineMetrics(runs,cell.width,cell.style?.padding,p.typography?.left,p.typography?.right,cell.style?.sourceInsets,loaded);
   if(!measured)return;
   const pitch=p.typography?.linePoints??font*1.15;
   // Preserve measured source pitch unless observed ink cannot fit in it.
@@ -55,7 +88,7 @@ function sourceMeasureContext(){
 }
 /** Count legal whitespace boundaries across style runs; never invent a
  * break inside an engineering identifier split into differently styled runs. */
-function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined,insets:PortableTableCellStyle['sourceInsets']):LineMetrics|undefined{
+function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined,insets:PortableTableCellStyle['sourceInsets'],loaded?:SourceFontFamilies):LineMetrics|undefined{
  const explicit={count:Math.max(1,runs.map(r=>r.text).join('').split('\n').length),inkHeight:0};
  if(!width||!Number.isFinite(width)||typeof document==='undefined'||!document.fonts)return explicit;
  const available=width-(insets?.left??padding??0)-(insets?.right??padding??0)-(left??0)-(right??0);
@@ -71,7 +104,7 @@ function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:numb
  };
  for(const run of runs){
   const s=run.style;
-  const font=(s.italic?'italic ':'')+(s.bold?'bold ':'')+s.fontSize+'pt '+JSON.stringify(s.fontFamily);
+  const font=fontPrefix(s)+s.fontSize+'pt '+fontFamilies(s,loaded);
   if(!document.fonts.check(font,run.text))return explicit;
   context.font=font;
   for(const token of run.text.split(/(\n|[^\S\n]+)/u)){
@@ -92,7 +125,7 @@ function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:numb
 
 /** Keep physical source whitespace advances in the existing Word run-spacing
  * contract. Do not change text, font sizes or natural-flow paragraphs. */
-export function fitSourceParagraphAdvances(block:PortableParagraphBlock|PortableHeadingBlock, measurements:readonly {text:string;width:number}[]|undefined, available:number):PortableInlineText[]{
+export function fitSourceParagraphAdvances(block:PortableParagraphBlock|PortableHeadingBlock, measurements:readonly {text:string;width:number}[]|undefined, available:number,loaded?:SourceFontFamilies):PortableInlineText[]{
  const original=block.children;
  if(!Number.isFinite(available)||available<=0||block.type!=='paragraph'||!measurements?.length||measurements.some(l=>l.text.includes('\n'))||block.direction==='rtl'||(block.alignment&&block.alignment!=='left')||
   original.some(r=>r.href||r.style.script||r.style.letterSpacing!==undefined||/[\t\p{Script=Arabic}\p{Script=Hebrew}]/u.test(r.text)))return original;
@@ -118,7 +151,7 @@ export function fitSourceParagraphAdvances(block:PortableParagraphBlock|Portable
   if(!count||!Number.isFinite(measured)||measured<=0||measured>available||runs.some(r=>!r.style.fontFamily||!r.style.fontSize||!Number.isFinite(r.style.fontSize)||r.style.fontSize<=0||/[^\S ]/u.test(r.text)))return [...before,...runs];
   let natural=0;
   for(const run of runs){
-   const s=run.style,font=(s.italic?'italic ':'')+(s.bold?'bold ':'')+ptToHalfPoints(s.fontSize!)/2+'pt '+JSON.stringify(s.fontFamily);
+   const s=run.style,font=fontPrefix(s)+ptToHalfPoints(s.fontSize!)/2+'pt '+fontFamilies(s,loaded);
    if(typeof document!=='undefined'&&document.fonts&&!document.fonts.check(font,run.text))return [...before,...runs];
    ctx!.font=font;natural+=ctx!.measureText(run.text).width*72/96;
   }

@@ -1,4 +1,5 @@
 import { applySourceBlockLayout,type SourceBlockRect } from './docx/sourceBlockLayout';
+import { prepareSourceLayoutFonts } from './docx/sourceTableLineBoxes';
 import { throwIfAborted } from '../../cancellation/operationCancellation';
 import type { WriterPageSetupV2 } from '../types';
 import type {
@@ -59,7 +60,9 @@ export async function exportWriterDocx(
     return block;
   });
   const reflow=input.sourceTableContinuations?.length&&!input.sourcePageSetups?reflowContinuedSourceTables(prepared,input.sourceTableContinuations,input.sourceContinuationCaptionsOutsideTable):{blocks:prepared,joined:0};
-  const blocks=input.sourcePageSetups&&input.sourceRects?applySourceBlockLayout(reflow.blocks,input.sourceRects,input.sourcePageSetups):reflow.blocks;
+  const loadedFonts=input.sourcePageSetups&&input.sourceRects?await prepareSourceLayoutFonts(reflow.blocks):undefined;
+  throwIfAborted(input.signal,'measure Word source fonts');
+  const blocks=input.sourcePageSetups&&input.sourceRects?applySourceBlockLayout(reflow.blocks,input.sourceRects,input.sourcePageSetups,loadedFonts):reflow.blocks;
   const documentResult = await buildWriterDocxDocument({
     blocks: blocks.map(block=>{
       const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;
