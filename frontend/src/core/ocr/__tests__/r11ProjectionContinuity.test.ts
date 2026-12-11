@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import type {OcrDocumentResult,OcrPageResult,OcrAnyBlock} from '../types';
-import {listNativeReadingReviewTargets,type NativeStoredReadingReference} from '../nativeStoredReadingRefs';
+import {transformOcrPageResult} from '../ocrPageAnchor';
+import {bindNativeReadingReferences,listNativeReadingReviewTargets,type NativeStoredReadingReference} from '../nativeStoredReadingRefs';
 import {inferRunningFurniture} from '../layout/runningFurniture';
 import {sourceDocxPageSetup} from '../export/ocrDocxPageSetup';
 import {createOcrDocxReceipt} from '../export/ocrDocxReceipt';
@@ -15,6 +16,16 @@ describe('R11 source-to-Word projection continuity',()=>{
   const p={...makePage(0),nativeStoredReadingReferences:[ref,{...ref,sourcePageIndex:1}]};
   expect(listNativeReadingReviewTargets(document([p]))).toHaveLength(1);
   expect(listNativeReadingReviewTargets(document([p,p]))).toHaveLength(0);
+ });
+ it('CF1b PageGraph binding survives reorder and never redirects foreign references',()=>{
+  const p={...makePage(0),nativeStoredReadingReferences:[ref,{...ref,sourcePageId:'foreign' as OcrPageResult['pageId']}]};
+  const pageId='physical-owner' as NonNullable<OcrPageResult['pageId']>;
+  const bound=transformOcrPageResult(p,pageId,0,0);
+  const moved=transformOcrPageResult(bound,pageId,7,90);
+  const review=listNativeReadingReviewTargets(document([moved]));
+  expect(review).toHaveLength(1);expect(review[0].pageIndex).toBe(7);
+  expect(review[0].ref.sourcePageIndex).toBe(0);expect(review[0].ref.ownerRect).toEqual(rect);
+  expect(bindNativeReadingReferences({...p,pageIndex:2},pageId)?.[0].sourcePageId).toBeUndefined();
  });
  it('CF2 repeated furniture coalesces same-place copies and retains distant repeated content',()=>{
   const pages=[makePage(0,[header('a'),header('copy',21)]),makePage(1,[header('b')]),makePage(2,[header('c')])];

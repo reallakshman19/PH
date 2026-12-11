@@ -2,6 +2,7 @@ import { detachChartLocations } from '../chart/chartCodec';
 import type { PageGraph, PageId, PageNode, PageRotation } from '../pages/types';
 import type { PdfRect } from '../writer-v2/types';
 import { finalizeCoverageSnapshot } from './ocrCoverage';
+import {bindNativeReadingReferences,cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
 import {
   cloneOcrAffineTransform,
   rotateViewportTransformClockwise,
@@ -520,6 +521,7 @@ export function transformOcrPageResult(
     height: crop && !nativePdfSpace ? crop.displayHeight : swapsDimensions ? width : height,
     ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: page.orientationDeg,
+    nativeStoredReadingReferences:bindNativeReadingReferences(page,pageId),
     words,
     lines,
     blocks,
@@ -536,12 +538,7 @@ function cloneOcrPageResult(
   patch: Pick<OcrPageResult, 'pageId' | 'pageIndex' | 'pageNumber'>,
 ): OcrPageResult {
   return transformOcrPageResult(
-    {
-      ...page,
-      pageId: patch.pageId,
-      pageIndex: patch.pageIndex,
-      pageNumber: patch.pageNumber,
-    },
+    page,
     patch.pageId as PageId,
     patch.pageIndex ?? patch.pageNumber - 1,
     0,
@@ -566,6 +563,7 @@ function cloneOcrDocumentResult(document: OcrDocumentResult): OcrDocumentResult 
       return {
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
+        nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
         words: page.words?.map((word) => ({
           ...word,
           bbox: { ...word.bbox },

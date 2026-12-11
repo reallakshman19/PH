@@ -88,13 +88,26 @@ export function listNativeReadingReviewTargets(result:OcrDocumentResult){
   const i=resolveOcrSourcePageIndex(page,-1);
   pageCounts.set(i,(pageCounts.get(i)??0)+1);
  }
+ const seen=new Set<string>();
  return result.pages.flatMap(page=>{
   const i=resolveOcrSourcePageIndex(page,-1);
   if(i<0||pageCounts.get(i)!==1||page.geometryProvenance!=='pdf-user-space-v2')return [];
   const refs=cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences)??[];
-  return refs.filter(ref=>ref.sourcePageIndex===i&&(!page.pageId||ref.sourcePageId===page.pageId)&&
+  return refs.filter(ref=>(page.pageId?ref.sourcePageId===page.pageId:!ref.sourcePageId&&ref.sourcePageIndex===i)&&
    ref.ownerRect.width>0&&ref.ownerRect.height>0&&ref.suppressedRunIds.length>0&&
    ref.suppressedRunIds.every(id=>ref.sourceRunIds.includes(id)&&ref.runRects.some(run=>run.runId===id)))
    .map(ref=>({key:JSON.stringify([page.pageId??i,ref.blockId,ref.cellId??null,ref.sourceRunIds]),pageIndex:i,pageId:page.pageId,ref}));
- }).filter((item,index,items)=>items.findIndex(other=>other.key===item.key)===index);
+ }).filter(item=>{if(seen.has(item.key))return false;seen.add(item.key);return true;});
+}
+
+/** Bind newly extracted index-only references when the actual PageGraph
+ * assigns the immutable page identity. A recorded source index stays the
+ * extraction-time index; subsequent navigation uses the current page ID.
+ * Never bind a reference carrying a different explicit owner. */
+export function bindNativeReadingReferences(page:OcrPageResult,pageId:OcrPageResult['pageId']){
+ const refs=cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences);
+ if(!refs||!pageId||page.geometryProvenance!=='pdf-user-space-v2')return refs;
+ const originalIndex=resolveOcrSourcePageIndex(page,-1);
+ return refs.map(ref=>!ref.sourcePageId&&ref.sourcePageIndex===originalIndex&&(!page.pageId||page.pageId===pageId)
+  ?{...ref,sourcePageId:pageId}:ref);
 }
