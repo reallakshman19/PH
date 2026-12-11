@@ -7,6 +7,7 @@ import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import {sourceLeaderProjection} from './sourceLeaderProjection';
 import {projectSourceCellInk} from './sourceCellInkProjection';
+import {projectSourceMultilineCellOrigin} from './sourceMultilineCellOrigin';
 import {projectSourceFlowFooter} from './sourceFlowFooter';
 import {projectSourceFlowBlankCells} from './sourceFlowBlankCells';
 import type { OcrDocumentResult } from '../types';
@@ -31,7 +32,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const layoutPages=source.result.pages.map(page=>{
   const f=furniture.get(page),remove=options.preserveSourcePageGeometry?f?.ids:f?.duplicateIds;
   const projected=remove?.size?{...page,blocks:page.blocks.filter(b=>!remove.has(b.id))}:page;
-  return options.preserveSourcePageGeometry?projectSourceCellInk(projected):projectSourceFlowBlankCells(projectSourceFlowFooter(projected,f));
+  return options.preserveSourcePageGeometry?projectSourceMultilineCellOrigin(projectSourceCellInk(projected)):projectSourceFlowBlankCells(projectSourceFlowFooter(projected,f));
  });
  const layoutOrderByIndex=new Map(layoutPages.map(page=>[page.pageIndex,sortPageBlocksInReadingOrder(page)]));
  const orderedImages=source.images.map(image=>{
