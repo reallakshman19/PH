@@ -44,6 +44,8 @@ export function tableDataToPortableBlock(
   }
 
   const rows: PortableTableBlock['rows'] = [];
+  const widths=tableData.columns.map(c=>c.width);
+  const columnWidths=widths.every((v):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>0)?widths:undefined;
   const flow = element.flowToPages === true || element.pdfFlowSlots !== undefined;
   const keep = new Set<number>();
   if (flow) {
@@ -87,7 +89,8 @@ export function tableDataToPortableBlock(
 
   for (const [index, row] of tableData.rows.entries()) {
     rows.push({
-      ...(flow ? { cantSplit: true, keepWithNext: keep.has(index), minHeight: row.height } : {}),
+      minHeight: row.height,
+      ...(flow ? { cantSplit: true, keepWithNext: keep.has(index) } : {}),
       cells: tableData.columns.flatMap((column, columnIndex) => {
         const cell = row.cells[columnIndex];
 
@@ -103,7 +106,7 @@ export function tableDataToPortableBlock(
 
         return [
           {
-            width: column.width,
+            width: columnWidths?columnWidths.slice(columnIndex,columnIndex+(cell?.colSpan??1)).reduce((a,b)=>a+b,0):column.width,
             colSpan: cell?.colSpan,
             rowSpan: cell?.rowSpan,
             style: mergedStyle,
@@ -122,6 +125,7 @@ export function tableDataToPortableBlock(
       elementId: element.id,
       elementType: element.type,
       pageIndex: element.pageIndex,
+      ...(columnWidths?{columnWidths}:{}),
       rows,
     },
     diagnostics,

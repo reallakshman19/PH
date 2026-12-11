@@ -1,5 +1,7 @@
 import {
   AlignmentType,
+  Math as WordMath,
+  MathRun,
   LineRuleType,
   Paragraph,
   TabStopType,
@@ -14,7 +16,7 @@ export function renderParagraphBlock(block: PortableParagraphBlock, keepNext?: b
     alignment: toDocxAlignment(block.alignment),
     keepNext,
     ...docxParagraphTypography(block.typography, { after: 120 }, block.indent),
-    children: renderInlineTextRuns(block.children),
+    children: block.equationText ? [new WordMath({children:[new MathRun(block.equationText)]})] : renderInlineTextRuns(block.children),
   });
 }
 
