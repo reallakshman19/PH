@@ -106,7 +106,7 @@ export function PaddlePagePreviewPanel({
   };
   const result = preview?.kind === 'complete' ? preview.result : null;
   const resultText = result?.lines.join('\n');
-  const wordAlternative=result&&wordReview?wordCropAlternative(result,wordReview.word):undefined;
+  const wordAlternative=result&&wordReview?wordCropAlternative(result,wordReview.word,region?.bbox):undefined;
   const retryCrop=preview?.kind==='complete'?preview.crop:undefined;
   const comparison=React.useMemo(()=>result?.positionedLines?compareOcrLineReadings(primaryPage,pageIndex,result.positionedLines,retryCrop??region?.bbox,Boolean(retryCrop??region?.bbox)):undefined,[primaryPage,pageIndex,result,region,retryCrop]);
   const disagreements=comparison?.pairs.filter(pair=>!pair.agrees)??[];

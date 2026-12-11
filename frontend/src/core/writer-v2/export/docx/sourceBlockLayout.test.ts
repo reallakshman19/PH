@@ -71,3 +71,13 @@ describe('source line and leading image layout reconciliation',()=>{
   expect((output[0] as PortableImageBlock).sourceAnchor).toBeUndefined();expect((output[1] as PortableImageBlock).sourceAnchor).toBeUndefined();
  });
 });
+
+it('CF: source layout serializes independent measured insets while auto-flow retains ordinary padding',async()=>{
+ const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:40,cells:[{width:100,style:{padding:2,sourceInsets:{top:8,bottom:0,left:5,right:0}},children:[para('cell')]}]}]};
+ const fixed=applySourceBlockLayout([table],map([['table',{x:100,y:100,width:100,height:40}]]),[setup]);
+ const render=async(blocks:PortableExportBlock[])=>{const result=await buildWriterDocxDocument({blocks,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});return(await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');};
+ const fixedXml=await render(fixed),autoXml=await render([table]);
+ expect(fixedXml).toMatch(/<w:top [^>]*w:w="160"/);expect(fixedXml).toMatch(/<w:left [^>]*w:w="100"/);
+ expect(autoXml).toMatch(/<w:top [^>]*w:w="40"/);expect(autoXml).not.toMatch(/<w:top [^>]*w:w="160"/);
+ expect(fixedXml).toContain('Measured source line');expect(table.rows[0].cells[0].style?.padding).toBe(2);
+});

@@ -85,13 +85,26 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
     else if(top>=below+fontHeight&&below<=fontHeight)style.verticalAlign='bottom';
     else if(below>=top+fontHeight&&top<=fontHeight)style.verticalAlign='top';
    }
+   // Preserve the measured leading-side clearance separately from generic
+   // symmetric padding. Do not use both ink gaps as fixed padding, which
+   // would count the font line box twice and force the row to grow.
+   const insets:NonNullable<WriterTableCellStyle['sourceInsets']>={};
+   if(top>=-tolerance&&below>=-tolerance){
+    if(style.verticalAlign==='bottom'){insets.top=0;insets.bottom=Math.max(0,below);}
+    else if(style.verticalAlign==='middle'){insets.top=0;insets.bottom=0;}
+    else {style.verticalAlign='top';insets.top=Math.max(0,top);insets.bottom=0;}
+   }
    if(left>=-tolerance&&remaining>=-tolerance){
     const evidence=Math.max(tolerance,first?.height??0);
     if(Math.abs(left-remaining)<=evidence*.25)style.alignment='center';
     else if(left<=evidence&&remaining>left+evidence)style.alignment='left';
     else if(remaining<=evidence&&left>remaining+evidence)style.alignment='right';
     style.padding=Math.max(0,Math.min(left,remaining,evidence*.15));
+    if(style.alignment==='left'){insets.left=Math.max(0,left);insets.right=0;}
+    else if(style.alignment==='right'){insets.left=0;insets.right=Math.max(0,remaining);}
+    else if(style.alignment==='center'){insets.left=0;insets.right=0;}
    }
+   if(Object.keys(insets).length)style.sourceInsets=insets;
   }
   return Object.keys(style).length?{...cell,sourceStyle:style}:cell;
  })}))};

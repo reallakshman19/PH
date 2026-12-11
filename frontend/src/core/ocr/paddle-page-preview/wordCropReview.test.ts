@@ -20,3 +20,19 @@ it('CF: high-confidence literal warnings are actionable only on their unchanged 
  expect(collectEngineeringLiteralReviews({...raw,pages:[...raw.pages,...raw.pages]},raw)).toEqual([]);
  expect(collectEngineeringLiteralReviews({...raw,documentFingerprint:'other'},raw)).toEqual([]);
 });
+
+it('CF: requested margin respects neighbors and page bounds, with an explicit owned proposal',()=>{
+ const neighbor={...word,id:'other',bbox:{x:52,y:30,width:12,height:10}};
+ const d:OcrDocumentResult={...doc,pages:[{...doc.pages[0],width:100,height:100,viewportTransform:[1,0,0,-1,0,100],words:[word,neighbor]}]};
+ const crop=measuredWordReviewCrop(d,'source',word,4)!;
+ expect(crop).toEqual({x:16,y:26,width:36,height:18});
+ expect(wordCropAlternative({...result,positionedLines:[{...result.positionedLines![0],bbox:{x:19,y:29,width:32,height:12}}]},word,crop)).toBe('H₂O');
+ expect(wordCropAlternative({...result,positionedLines:[{...result.positionedLines![0],bbox:{x:50,y:30,width:2,height:10}}]},word,crop)).toBeUndefined();
+});
+it('GF: overlapping owners, unknown viewport and zero requested margin do not expand',()=>{
+ const overlap={...word,id:'overlap'};
+ const d:OcrDocumentResult={...doc,pages:[{...doc.pages[0],width:100,height:100,viewportTransform:[1,0,0,-1,0,100],words:[word,overlap]}]};
+ expect(measuredWordReviewCrop(d,'source',word,4)).toEqual(bbox);
+ expect(measuredWordReviewCrop(doc,'source',word,4)).toEqual(bbox);
+ expect(measuredWordReviewCrop(d,'source',word,0)).toEqual(bbox);
+});

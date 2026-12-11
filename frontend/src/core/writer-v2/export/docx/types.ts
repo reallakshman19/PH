@@ -107,6 +107,8 @@ export interface PortableTableCellStyle {
 
   backgroundColor?: string;
   padding?: number;
+  /** Independently measured source text inset, used by physical-layout export. */
+  sourceInsets?:Partial<Record<'top'|'bottom'|'left'|'right',number>>;
 
   borders?: {
     top?: PortableTableBorder;

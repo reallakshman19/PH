@@ -107,3 +107,12 @@ describe('shared OCR table import',()=>{
   expect(result.element.tableData?.rows[0].cells.map(c=>c.text)).toEqual(['OCR','corrected','']);
  });
 });
+
+it('CF: inferred borderless pitch retains sparse blank cells without false warning fill',()=>{
+ const source:OcrTableBlock={id:'native-borderless-0-pitch',source:'native-pdf',type:'table',rect:{x:0,y:20,width:100,height:90},rows:[20,60,100].map((y,i)=>({id:'row'+i,cells:[cell('a'+i,'TAG'+i,0,y,50,10),cell('b'+i,i===1?'':'12.50',50,y,50,10)]}))};
+ const result=importOcrTable(source).data;
+ expect(result.rows.map(r=>r.height)).toEqual([40,40,10]);
+ expect(result.rows[1].cells[1].text).toBe('');expect(result.rows[1].cells[1].style?.backgroundColor).toBeUndefined();
+ expect(result.rows[0].cells[1].style?.backgroundColor).toBe('#FEF3C7');
+ expect(importOcrTable({...source,id:'ordinary'}).data.rows.map(r=>r.height)).toEqual([10,10,10]);
+});

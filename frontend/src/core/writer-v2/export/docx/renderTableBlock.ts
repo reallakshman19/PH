@@ -59,7 +59,7 @@ export function renderTableBlock(block: PortableTableBlock): Table {
                   color: 'auto',
                 }
               : undefined,
-            margins: toDocxCellMargins(cell.style),
+            margins: toDocxCellMargins(cell.style,block.sourceWidth!==undefined),
             borders: toDocxCellBorders(cell.style),
             children: cellChildrenToDocxParagraphs(cell.children, row.keepWithNext,block.sourceWidth!==undefined),
           }),
@@ -123,8 +123,13 @@ function toDocxVerticalAlign(
 
 function toDocxCellMargins(
   style: PortableTableCellStyle | undefined,
+  measuredLayout:boolean,
 ): ITableCellOptions['margins'] | undefined {
   const padding = style?.padding;
+  if(measuredLayout&&style?.sourceInsets){
+    const value=(side:'top'|'bottom'|'left'|'right')=>{const v=style.sourceInsets?.[side];return Number.isFinite(v)&&v!>=0?ptToTwip(v!):ptToTwip(padding??6);};
+    return {top:value('top'),bottom:value('bottom'),left:value('left'),right:value('right')};
+  }
 
   if (padding === undefined) {
     return {

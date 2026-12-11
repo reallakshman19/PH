@@ -1,4 +1,4 @@
-import type {PortableTableBlock} from './types';
+import type {PortableTableBlock,PortableTableCellStyle} from './types';
 type Cell=PortableTableBlock['rows'][number]['cells'][number];
 /** Keep a measured row minimum, not a fixed height. When a nonspanning cell
  * has complete native font metrics, use a conservative measured line-box
@@ -20,7 +20,7 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Ce
   const runs=p.children.filter(r=>r.text.length);
   if(!runs.length||runs.some(r=>!r.style.fontFamily||!Number.isFinite(r.style.fontSize)||r.style.fontSize!<=0||r.style.script))return;
   const font=Math.max(...runs.map(r=>r.style.fontSize!));
-  const measured=sourceWrappedLineMetrics(runs,cell.width,cell.style?.padding,p.typography?.left,p.typography?.right);
+  const measured=sourceWrappedLineMetrics(runs,cell.width,cell.style?.padding,p.typography?.left,p.typography?.right,cell.style?.sourceInsets);
   if(!measured)return;
   const pitch=p.typography?.linePoints??font*1.15;
   // Preserve measured source pitch unless observed ink cannot fit in it.
@@ -28,7 +28,7 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined):Ce
   return {pitch,count:measured.count};
  });
  if(measures.some(m=>!m))return cell;
- const total=measures.reduce((n,m)=>n+m!.pitch*m!.count,0);
+ const total=measures.reduce((n,m)=>n+m!.pitch*m!.count,0)+(cell.style?.sourceInsets?.top??0)+(cell.style?.sourceInsets?.bottom??0);
  if(total>rowHeight)return cell;
  const padding=Math.min(cell.style?.padding??0,Math.max(0,(rowHeight-total)/2));
  return {...cell,style:{...cell.style,padding},children:paragraphs.map((p,i)=>({...p,sourceLineMinimum:true,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...p.typography,before:0,after:0,linePoints: p.typography?.linePoints??measures[i]!.pitch}}))};
@@ -42,10 +42,10 @@ type LineMetrics={count:number;inkHeight:number};
 let measurementCanvas:HTMLCanvasElement|undefined;
 /** Count legal whitespace boundaries across style runs; never invent a
  * break inside an engineering identifier split into differently styled runs. */
-function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined):LineMetrics|undefined{
+function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined,insets:PortableTableCellStyle['sourceInsets']):LineMetrics|undefined{
  const explicit={count:Math.max(1,runs.map(r=>r.text).join('').split('\n').length),inkHeight:0};
  if(!width||!Number.isFinite(width)||typeof document==='undefined'||!document.fonts)return explicit;
- const available=width-2*(padding??0)-(left??0)-(right??0);
+ const available=width-(insets?.left??padding??0)-(insets?.right??padding??0)-(left??0)-(right??0);
  if(available<=0)return undefined;
  let context:CanvasRenderingContext2D|null;
  try{

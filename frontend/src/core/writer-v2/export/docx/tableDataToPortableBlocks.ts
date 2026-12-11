@@ -161,6 +161,7 @@ function mergeCellStyles(
       strikethrough: style.strikethrough ?? merged.strikethrough,
       backgroundColor: style.backgroundColor ?? merged.backgroundColor,
       padding: style.padding ?? merged.padding,
+      sourceInsets:style.sourceInsets?{...style.sourceInsets}:merged.sourceInsets,
       borders: mergeBorders(merged.borders, style.borders),
     });
   }

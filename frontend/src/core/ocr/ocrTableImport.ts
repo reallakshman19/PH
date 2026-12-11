@@ -1,3 +1,4 @@
+import { measuredBorderlessRowPitch } from './ocrMeasuredRowPitch';
 import { recoverMeasuredRowHeights } from './ocrTableRowHeights';
 import { corroboratedColumnEdges, nearestColumnEdge } from './ocrTableColumnConsensus';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
@@ -149,6 +150,10 @@ export function importOcrTable(block:OcrTableBlock, options:{
     if(p.cs===1){sums[p.col]+=p.item.box.width;counts[p.col]++;}
     if(p.rs===1)rowHeights[p.item.r]=Math.max(rowHeights[p.item.r],p.item.box.height);
   }
+  if(block.source==='native-pdf'&&block.id.startsWith('native-borderless-')&&geometric&&!unresolved.length&&placed.length===physical.length&&placed.every(p=>p.rs===1&&p.item.box)){
+    const bands:PdfRect[][]=Array.from({length:nr},()=>[]);for(const p of placed)bands[p.item.r].push(p.item.box!);
+    measuredBorderlessRowPitch(bands,rowHeights);
+  }
   recoverMeasuredRowHeights(rowHeights,placed.flatMap(p=>p.rs>1&&p.item.box?[{row:p.item.r,span:p.rs,height:p.item.box.height}]:[]));
   const widths=Array.from({length:nc},(_,c)=>geometric?edges[c+1]-edges[c]:counts[c]?sums[c]/counts[c]:options.fallbackColumnWidth??120);
   const heights=Array.from({length:nr},(_,r)=>rowHeights[r]||24);
@@ -187,7 +192,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
         if(source)sources.set(id,source);
         return {id,text:result.table.cells[owner].text,...(source?.runs?{runs:runsFor(result.table.cells[owner].text,source.runs)}:{}),rowSpan:b.r1>b.r0?b.r1-b.r0+1:undefined,
           colSpan:b.c1>b.c0?b.c1-b.c0+1:undefined,
-          style:source?.sourceStyle??(source&&source.confidence<.7?{backgroundColor:'#FEF3C7'}:undefined)};
+          style:source?.sourceStyle??(source&&source.confidence<.7&&(source.text.trim()||source.sourceVisibility==='suppressed')?{backgroundColor:'#FEF3C7'}:undefined)};
       })};
     }),
     defaultCellStyle:{...defaultCellStyle,...((block.id.startsWith('paired-rows-')||block.source==='native-pdf'&&block.id.startsWith('native-borderless-'))?{borders:Object.fromEntries(['top','right','bottom','left'].map(side=>[side,{style:'none' as const,width:0}]))}:{} )},headerCellStyle:header?{...headerCellStyle}:undefined,

@@ -61,6 +61,7 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
   ]);
 
   const [correctedText, setCorrectedText] = React.useState('');
+  const [cropMargin,setCropMargin]=React.useState(0);
 
   React.useEffect(() => {
     if (!word) {
@@ -74,7 +75,7 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
     word,
   ]);
 
-  const crop=React.useMemo(()=>word&&effectiveDocumentFingerprint&&sourcePdfBytes?.length?measuredWordReviewCrop(store.correctedResult,effectiveDocumentFingerprint,word):undefined,[word,effectiveDocumentFingerprint,sourcePdfBytes,store.correctedResult]);
+  const crop=React.useMemo(()=>word&&effectiveDocumentFingerprint&&sourcePdfBytes?.length?measuredWordReviewCrop(store.correctedResult,effectiveDocumentFingerprint,word,cropMargin):undefined,[word,effectiveDocumentFingerprint,sourcePdfBytes,store.correctedResult,cropMargin]);
   const region=React.useMemo(()=>word&&crop?{id:word.id,bbox:crop}:undefined,[word,crop]);
   const sourceOwner=React.useMemo(()=>({owner:captureDocumentMutationOwner(),word,sourcePdfBytes,effectiveDocumentFingerprint}),[effectiveDocumentFingerprint,sourcePdfBytes,word]);
   if (!word) {
@@ -184,8 +185,9 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
         />
       </label>
 
+      {region&&<label className="block text-xs mt-2">Word crop margin <select aria-label="Word crop margin" value={cropMargin} onChange={e=>setCropMargin(Number(e.target.value))}><option value={0}>Exact word</option><option value={1}>Up to 1 pt</option><option value={2}>Up to 2 pt</option><option value={4}>Up to 4 pt</option></select><span className="ml-1">Limited by measured neighboring words and page bounds.</span></label>}
       {region&&sourcePdfBytes&&effectiveDocumentFingerprint&&<PaddlePagePreviewPanel documentFingerprint={effectiveDocumentFingerprint} pageIndex={word.pageIndex} pdfBytes={sourcePdfBytes} region={region}
-        wordReview={{word,onPropose:setCorrectedText}} isSourceCurrent={()=>{const current=useOcrStore.getState();return isDocumentMutationOwnerCurrent(sourceOwner.owner)&&!current.sourceFingerprintMismatch&&!!measuredWordReviewCrop(current.correctedResult,effectiveDocumentFingerprint,word);}}/>}
+        wordReview={{word,onPropose:setCorrectedText}} isSourceCurrent={()=>{const current=useOcrStore.getState();return isDocumentMutationOwnerCurrent(sourceOwner.owner)&&!current.sourceFingerprintMismatch&&JSON.stringify(measuredWordReviewCrop(current.correctedResult,effectiveDocumentFingerprint,word,cropMargin))===JSON.stringify(crop);}}/>}
       {script&&<div className="mt-2 rounded border border-slate-200 p-2 text-xs dark:border-slate-700">
         <p>Measured character positions suggest a raised or lowered digit. Verify the original source; the reading has not changed.</p>
         <Button type="button" size="sm" variant="ghost" onClick={()=>setCorrectedText(script.text)}>Review {script.text}</Button>
