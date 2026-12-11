@@ -11,6 +11,8 @@ const families=[
   {id:'NotoSans',label:'Noto Sans',face:'notoSans'},
   {id:'NotoSerif',label:'Noto Serif',face:'notoSerif'},
   {id:'LiberationSans',label:'Liberation Sans',face:'liberationSans'},
+  {id:'Tinos',label:'Tinos',face:'tinos'},
+  {id:'Cousine',label:'Cousine',face:'cousine'},
 ];
 const key=PDFName.of;
 const norm=(name:string)=>name.replace(/[^a-z0-9]/gi,'').toLowerCase();

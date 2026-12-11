@@ -108,3 +108,15 @@ export async function setPreferredBundledFont(family:string|undefined) {
   if(family)await connection.put('settings',family,'preferredBundledFont');
   else await connection.delete('settings','preferredBundledFont');
 }
+
+/** Match a user-imported face by exact family or PostScript identity and
+ * explicit physical style. Ambiguous imports and unknown styles are not
+ * silently chosen. This selects a record; its bytes are revalidated on use. */
+export function matchingLocalMeasurementFont(records:readonly ImportedFontRecord[],name:string,style:'Regular'|'Bold'|'Italic'|'BoldItalic'):ImportedFontRecord|undefined {
+  const identity=(s:string)=>s.trim().toLowerCase();
+  const subfamily=(s:string)=>identity(s).replace(/[ -]/g,'');
+  const requested=identity(name);
+  if(!requested)return;
+  const matches=records.filter(r=>(identity(r.family)===requested||identity(r.face)===requested)&&subfamily(r.style)===subfamily(style));
+  return matches.length===1?matches[0]:undefined;
+}

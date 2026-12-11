@@ -4,6 +4,7 @@ import { PDFDocument,PDFDict,PDFName,PDFArray,PDFRawStream,decodePDFRawStream,St
 import fontkit from '@pdf-lib/fontkit';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { stubNativeFilePickers } from './fixtures/stubNativeFilePickers';
+import { BUNDLED_PDF_FAMILIES } from '../src/core/pdf-fonts/fontCatalogMetadata';
 
 test.use({serviceWorkers:'block',viewport:{width:1440,height:1000}});
 const cases=[
@@ -41,7 +42,8 @@ for(const entry of cases){
     await open(bytes);
     await page.getByRole('button',{name:'Settings',exact:true}).click();
     await page.getByRole('link',{name:'PDF fonts'}).click();
-    await expect(page.getByText(/3 standard families and 14 embeddable families/)).toBeVisible();
+    const faces=BUNDLED_PDF_FAMILIES.reduce((n,f)=>n+f.styles.length,0);
+    await expect(page.getByText('3 standard families and '+BUNDLED_PDF_FAMILIES.length+' embeddable families ('+faces+' bundled faces). Font files load on demand.',{exact:true})).toBeVisible();
     await page.getByLabel('Preferred bundled substitute').selectOption(entry.id);
     await page.getByRole('button',{name:'Close settings'}).click();
     await open(bytes);

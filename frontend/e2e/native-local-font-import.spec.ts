@@ -130,3 +130,38 @@ for(const style of styles){
     await expect(page.getByTestId('existing-text-span-select').locator('option').filter({hasText:new RegExp('^'+characters[0]+'(?:\\s|$)')}).first()).toBeAttached();
   });
 }
+
+test('locally imported exact face is used for physical Word measurement and released',async({page})=>{
+  const full=await readFile(fontPath('Regular')),outline=fontkit.create(full);
+  const pdf=await PDFDocument.create();pdf.registerFontkit(fontkit);
+  const font=await pdf.embedFont(full,{subset:true,customName:outline.postscriptName});
+  const p=pdf.addPage([612,792]);p.drawText('Measured local font source',{font,x:72,y:700,size:12});
+  await stubNativeFilePickers(page);
+  // Observe the real native FontFaceSet calls; never replace their behavior.
+  await page.addInitScript(()=>{
+    const events:string[]=[];Object.assign(window,{__localFontMeasurementEvents:events});
+    const proto=FontFaceSet.prototype,add=proto.add,remove=proto.delete;
+    proto.add=function(face){if(face.family.includes('DocPlaneLocal-'))events.push('add:'+face.family+':'+face.status);return add.call(this,face);};
+    proto.delete=function(face){if(face.family.includes('DocPlaneLocal-'))events.push('delete:'+face.family);return remove.call(this,face);};
+  });
+  await page.goto('./');
+  const chooser=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Browse Files',exact:true}).click();
+  await(await chooser).setFiles({name:'local-font-word.pdf',mimeType:'application/pdf',buffer:Buffer.from(await pdf.save())});
+  await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('link',{name:'PDF fonts'}).click();
+  await page.getByLabel('Choose local font files').setInputFiles(fontPath('Regular'));
+  await page.getByRole('checkbox',{name:'I have permission to embed these fonts in editable PDFs.'}).check();
+  await page.getByRole('button',{name:'Import fonts',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Remove '+outline.postscriptName})).toBeVisible();
+  await page.getByRole('button',{name:'Close settings'}).click();
+  await page.getByRole('button',{name:'OCR',exact:true}).click();await page.getByTestId('run-ocr-button').click();
+  await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.',{timeout:180000});
+  await page.getByLabel('Preserve source page sizes').check();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByTestId('ocr-export-docx-btn').click()]);
+  const {default:JSZip}=await import('jszip');
+  const zip=await JSZip.loadAsync(await readFile((await download.path())!)),xml=await zip.file('word/document.xml')!.async('string');
+  expect(xml).toContain('Measured local font source');expect(xml).not.toContain('DocPlaneLocal-');
+  const evidence=await page.evaluate(()=>({events:(window as unknown as {__localFontMeasurementEvents:string[]}).__localFontMeasurementEvents,active:Array.from(document.fonts).filter(f=>f.family.includes('DocPlaneLocal-')).length}));
+  const added=evidence.events.filter(e=>e.startsWith('add:'));expect(added.length).toBeGreaterThan(0);
+  for(const event of added){expect(event.endsWith(':loaded')).toBe(true);expect(evidence.events).toContain(event.replace(/^add:/,'delete:').replace(/:loaded$/,''));}
+  expect(evidence.active).toBe(0);
+});

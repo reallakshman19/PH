@@ -1,8 +1,10 @@
 import type {PortableTableBlock,PortableTableCellStyle,PortableParagraphBlock,PortableHeadingBlock,PortableInlineText,PortableExportBlock,PortableTextStyle} from './types';
 import {ptToHalfPoints} from './docxUnits';
 import {lookupBundledFamily,metricCompatibleBundledFamily,bundledFontStyle} from '../../../pdf-fonts/fontCatalogMetadata';
+import {listLocalFonts,matchingLocalMeasurementFont,parseImportedFont,type ImportedFontRecord} from '../../../pdf-fonts/localFontLibrary';
 type Cell=PortableTableBlock['rows'][number]['cells'][number];
 type SourceFontFamilies=ReadonlyMap<string,string>;
+let sourceFontMeasurementScope=0;
 const fontKey=(s:PortableTextStyle)=>JSON.stringify([s.fontFamily,!!s.bold,!!s.italic]);
 const faceName=(s:PortableTextStyle)=>s.fontFamily?.split(',')[0].replace(/["']/g,'').trim();
 const fontPrefix=(s:PortableTextStyle)=>(s.italic?'italic ':'')+(s.bold?'bold ':'');
@@ -12,19 +14,46 @@ const fontFamilies=(s:PortableTextStyle,loaded?:SourceFontFamilies)=>loaded?.get
  * web font is loaded. Keep the requested family first, do not rewrite DOCX
  * names or alter the user's substitution preference. Missing faces retain
  * the established measurement path. A map is scoped to this export. */
-export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlock[]):Promise<SourceFontFamilies>{
+export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlock[]):Promise<{families:SourceFontFamilies;release:()=>void}>{
  const result=new Map<string,string>();
- if(typeof document==='undefined'||!document.fonts?.load)return result;
- const fonts=document.fonts,styles=new Map<string,PortableTextStyle>();
+ const registered:FontFace[]=[];
+ const fonts=typeof document==='undefined'?undefined:document.fonts;
+ const release=()=>{for(const face of registered.splice(0))fonts?.delete(face);};
+ if(!fonts?.load)return {families:result,release};
+ const styles=new Map<string,PortableTextStyle>();
  const visit=(block:PortableExportBlock)=>{
   if(block.type==='paragraph'||block.type==='heading')for(const r of block.children){if(r.style.fontFamily)styles.set(fontKey(r.style),r.style);}
   else if(block.type==='table')for(const row of block.rows)for(const cell of row.cells)for(const child of cell.children)visit(child);
  };
  blocks.forEach(visit);
+ // The existing local library is user-authorized and stays in IndexedDB.
+ // Exact matching local faces are measured under private, export-scoped
+ // aliases. No font bytes or aliases enter the generated Word package.
+ let records:ImportedFontRecord[]=[];
+ if(styles.size&&typeof FontFace!=='undefined')try{records=await listLocalFonts();}catch{/* Local storage unavailable. */}
+ const scope=++sourceFontMeasurementScope;
+ const loadedLocal=new Map<string,Promise<string|undefined>>();
+ const loadLocal=(record:ImportedFontRecord,s:PortableTextStyle)=>{
+  const previous=loadedLocal.get(record.id);if(previous)return previous;
+  const pending=(async()=>{
+   try{
+    const actual=await parseImportedFont(record.bytes);
+    if(actual.family!==record.family||actual.face!==record.face||actual.style!==record.style||actual.info.embeddingFlags!==record.embeddingFlags)return;
+    const alias='DocPlaneLocal-'+scope+'-'+record.id;
+    const face=await new FontFace(alias,Uint8Array.from(record.bytes),{weight:s.bold?'700':'400',style:s.italic?'italic':'normal'}).load();
+    fonts.add(face);registered.push(face);return alias;
+   }catch{return undefined;}
+  })();
+  loadedLocal.set(record.id,pending);return pending;
+ };
  await Promise.all([...styles].map(async([key,s])=>{
   const name=faceName(s),family=lookupBundledFamily(name)??metricCompatibleBundledFamily(name);
   const style=bundledFontStyle(!!s.bold,!!s.italic);
-  if(!name||!family?.nativeRecovery||!family.styles.includes(style)||family.styles.length!==4)return;
+  if(!name)return;
+  const local=matchingLocalMeasurementFont(records,name,style);
+  const alias=local?await loadLocal(local,s):undefined;
+  if(alias){result.set(key,[alias,name].map(n=>JSON.stringify(n)).join(', '));return;}
+  if(!family?.nativeRecovery||!family.styles.includes(style)||family.styles.length!==4)return;
   const css=family.origin==='plex'?'PDF Hub '+family.label:family.label;
   try{
    const faces=await fonts.load(fontPrefix(s)+'12pt '+JSON.stringify(css),'A');
@@ -32,7 +61,7 @@ export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlo
    result.set(key,[...new Set([name,css])].map(n=>JSON.stringify(n)).join(', '));
   }catch{/* Existing layout remains available when optional fonts cannot load. */}
  }));
- return result;
+ return {families:result,release};
 }
 /** Keep a measured row minimum, not a fixed height. When a nonspanning cell
  * has complete native font metrics, use a conservative measured line-box
