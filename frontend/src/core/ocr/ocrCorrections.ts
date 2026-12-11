@@ -1,4 +1,5 @@
 import { createCorrectionLookup,getMatchingTargetCorrection,readingMatchesCorrection,blockCorrectionReading,correctedEquationEvidence } from './ocrCorrectionOwnership';
+import { correctedCellWordReading } from './ocrCellWordCorrection';
 import { editNativeTextRuns } from './nativeOcrTextRuns';
 import { resolveOcrSourcePageIndex } from './ocrPageSourceIndex';
 import { editRuns } from '../../../packages/table-pro/src/content.js';
@@ -391,29 +392,24 @@ export function applyOcrCorrectionsToDocument(
     const rawLineById = new Map(rawLines.map((line) => [line.id, line]));
     const updatedLineById = new Map(lines.map((line) => [line.id, line]));
 
+    const cellOwnerCounts=new Map<string,number>();
+    for(const block of rawBlocks)if(block.type==='table')for(const row of block.rows??[])for(const cell of row.cells??[])
+      for(const id of cell.sourceRunIds??cell.wordIds??[])cellOwnerCounts.set(id,(cellOwnerCounts.get(id)??0)+1);
+    const uniqueCellWords=new Set([...cellOwnerCounts].filter(([,count])=>count===1).map(([id])=>id));
     const blocks = rawBlocks.map((block) => {
       const originalReading=blockCorrectionReading(block);
       const correction = matching(block.id,'block',originalReading);
 
       if (block.type === 'table') {
-        return {
-          ...block,
-          text: correction?.correctedText ?? block.text,
-          rows: (block.rows ?? []).map((row) => ({
-            ...row,
-            cells: (row.cells ?? []).map((cell) => {
-              const cellCorrection = matching(cell.id,'tableCell',cell.text);
-
-              if (!cellCorrection) return cell;
-
-              return {
-                ...cell,
-                text: cellCorrection.correctedText,
-                ...(cell.runs ? {runs:editRuns(cell.text,cell.runs,cellCorrection.correctedText)} : {}),
-              };
-            }),
-          })),
-        };
+        let changed=false;
+        const rows=(block.rows??[]).map(row=>({...row,cells:(row.cells??[]).map(cell=>{
+          const cellCorrection=matching(cell.id,'tableCell',cell.text);
+          const text=cellCorrection?.correctedText??correctedCellWordReading(cell,rawWordById,updatedWordById,uniqueCellWords);
+          if(text===undefined||text===cell.text)return cell;
+          changed=true;
+          return {...cell,text,...(cell.runs?{runs:editRuns(cell.text,cell.runs,text)}:{})};
+        })}));
+        return {...block,rows,text:correction?.correctedText??(changed?rows.map(row=>row.cells.map(cell=>cell.text).join('\t')).join('\n'):block.text)};
       }
 
       // Explicit block correction always takes precedence over reconstructed lines or words

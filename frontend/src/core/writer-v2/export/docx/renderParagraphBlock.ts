@@ -16,7 +16,7 @@ export function renderParagraphBlock(block: PortableParagraphBlock, keepNext?: b
     alignment: toDocxAlignment(block.alignment),
     ...(block.direction==='rtl'?{bidirectional:true}:{}),
     keepNext,
-    ...docxParagraphTypography(block.typography, { after: 120 }, block.indent),
+    ...docxParagraphTypography(block.typography, { after: 120 }, block.indent,block.sourceRightIndent,block.sourceLineMinimum),
     children: block.equationText ? [new WordMath({children:[new MathRun(block.equationText)]})] : renderInlineTextRuns(block.children),
   });
 }
@@ -31,7 +31,7 @@ export function toDocxAlignment(
   return undefined;
 }
 
-export function docxParagraphTypography(typography: WriterParagraphTypography | undefined, fallback: { before?: number; after: number }, indent = 0) {
+export function docxParagraphTypography(typography: WriterParagraphTypography | undefined, fallback: { before?: number; after: number }, indent = 0,sourceRightIndent?:number,sourceLineMinimum?:boolean) {
   const t = typography ?? {} as Partial<WriterParagraphTypography>;
   const left = indent * 360 + ptToTwip(t.left ?? 0);
   const first = (t.firstLine ?? 0) < 0 && left > 0 ? 0 : 1;
@@ -51,7 +51,7 @@ export function docxParagraphTypography(typography: WriterParagraphTypography | 
     indent: indent || t.left !== undefined || t.right !== undefined || t.firstLine !== undefined
       ? {
           left,
-          right: t.right === undefined ? undefined : ptToTwip(t.right),
+          right: sourceRightIndent!==undefined&&Number.isFinite(sourceRightIndent)?Math.round(sourceRightIndent*20):t.right === undefined ? undefined : ptToTwip(t.right),
           firstLine: t.firstLine !== undefined && t.firstLine >= 0 ? ptToTwip(t.firstLine) : undefined,
           hanging: t.firstLine !== undefined && t.firstLine < 0 ? ptToTwip(-t.firstLine) : undefined,
         }
@@ -60,7 +60,7 @@ export function docxParagraphTypography(typography: WriterParagraphTypography | 
       before: t.before === undefined ? fallback.before : ptToTwip(t.before),
       after: t.after === undefined ? fallback.after : ptToTwip(t.after),
       line: t.linePoints !== undefined ? ptToTwip(t.linePoints) : t.line === undefined ? undefined : Math.round(240 * t.line),
-      lineRule: t.linePoints !== undefined ? LineRuleType.EXACT : t.line === undefined ? undefined : LineRuleType.AUTO,
+      lineRule: t.linePoints !== undefined ? (sourceLineMinimum?LineRuleType.AT_LEAST:LineRuleType.EXACT) : t.line === undefined ? undefined : LineRuleType.AUTO,
     },
   };
 }

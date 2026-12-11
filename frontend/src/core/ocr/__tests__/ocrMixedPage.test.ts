@@ -21,6 +21,28 @@ function page(words: OcrWord[], status: OcrPageResult['status'] = 'success'): Oc
 }
 
 describe('mixed native/raster OCR', () => {
+  it('retains explicit raster block ownership even without reverse word or line links',()=>{
+    const duplicate={...word('raster-duplicate','CAD-427A',12),blockId:undefined,lineId:undefined};
+    const retained={...word('raster-reading','ADDITIONAL',300),blockId:undefined,lineId:undefined};
+    const raster=page([duplicate,retained]);
+    const merged=mergeMixedOcrPage(page([nativeWord]),{...raster,lines:[],blocks:[{
+      id:'combined',type:'paragraph',rect:{x:12,y:20,width:324,height:12},text:'CAD-427A ADDITIONAL',wordIds:[duplicate.id,retained.id],
+    }]});
+    const block=merged.blocks.find(b=>b.id==='combined');
+    expect(block).toMatchObject({wordIds:[retained.id],text:'ADDITIONAL',rect:retained.bbox});
+    expect(merged.words?.map(w=>w.id)).toEqual([nativeWord.id,retained.id]);
+  });
+  it('coalesces equivalent table-owned segmented OCR words but retains shared owners',()=>{
+    const n=word('native-joined','AB 012.50',12);
+    const a=word('raster-a','AB',12),b=word('raster-b','012.50',40);
+    const table:OcrTableBlock={id:'table-native',type:'table',rect:{x:0,y:0,width:120,height:40},wordIds:[n.id],rows:[{id:'r',cells:[{id:'c',text:'AB 012.50',bbox:{x:0,y:0,width:120,height:40},confidence:1}]}]};
+    const rasterTable={...table,id:'table-raster',wordIds:[a.id,b.id]};
+    const scan=page([{...a,blockId:undefined},{...b,blockId:undefined}]);
+    const merged=mergeMixedOcrPage({...page([n]),blocks:[table]},{...scan,blocks:[rasterTable,{id:'shared',type:'paragraph',rect:b.bbox,text:b.text,wordIds:[b.id]}]});
+    expect(merged.blocks.map(x=>x.id)).toEqual(['table-native','shared']);
+    expect(merged.words?.map(w=>w.id)).toEqual([n.id,b.id]);
+    expect(merged.lines?.some(l=>l.wordIds.includes(a.id))).toBe(false);
+  });
   it('keeps exact native text, drops a colocated misread, and retains a repeated tag elsewhere', () => {
     const merged = mergeMixedOcrPage(page([nativeWord]), page([
       word('duplicate', 'CAD-4274', 13),
@@ -35,6 +57,16 @@ describe('mixed native/raster OCR', () => {
     expect(merged.lines?.map((l) => l.id)).not.toContain('duplicate');
     expect(merged.blocks.map((b) => b.id)).not.toContain('duplicate');
     expect(merged.unlocatedText).toEqual(['Overlapping OCR alternative: CAD-4274 (native: CAD-427A)']);
+  });
+
+  it('localizes an opposite-sign reading to its original source word, not another equal tag',()=>{
+    const a=word('pressure-native','+12.50',12);
+    const merged=mergeMixedOcrPage(page([a,word('other-pressure','+12.50',220)]),page([word('pressure-raster','-12.50',12)]));
+    expect(merged.words?.map(w=>w.text)).toEqual(['+12.50','+12.50']);
+    const warnings=merged.diagnostics?.filter(d=>d.code==='OCR_ENGINEERING_LITERAL_REVIEW');
+    expect(warnings).toHaveLength(1);
+    expect(warnings?.[0]).toMatchObject({targetId:a.id});
+    expect(warnings?.[0].message).toContain('-12.50');
   });
 
   it('preserves table cells and removes only dangling scan references in a mixed page', () => {
@@ -142,4 +174,12 @@ describe('mixed native/raster OCR', () => {
     );
     expect(fillRect.mock.calls).toEqual([[0, 0, 100, 20], [0, 20, 10, 60], [70, 20, 30, 60]]);
   });
+});
+
+it('does not suppress a raster reading with two competing native source owners',()=>{
+ const native=page([word('a','+12.50',20),word('b','−12.50',20)]);
+ const raster=page([word('r','012.50',20)]);
+ const merged=mergeMixedOcrPage(native,raster);
+ expect(merged.words?.map(w=>w.id)).toEqual(['a','b','r']);
+ expect(merged.diagnostics?.some(d=>d.code==='OCR_ENGINEERING_LITERAL_REVIEW')).toBe(false);
 });

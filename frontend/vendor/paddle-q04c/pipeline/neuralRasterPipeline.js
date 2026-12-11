@@ -1,5 +1,6 @@
 import { normalizeIllumination } from '../enhancement/illumination';
 import { runRasterPipeline } from './pipelineController';
+import { rectQuad } from '../geometry/cropSampler';
 import { detectText } from '../detection/dbDetector';
 import { recognizeText } from '../recognition/textRecognizer';
 import { stripPolygon } from '../geometry/curvedStrip';
@@ -138,7 +139,14 @@ export async function runNeuralRasterPage(input, runtime, config, signal, decode
     let recognized;
     return runRasterPipeline(input, {
         decode, prepare: async (frame, ctx) => c.illumination ? normalizeIllumination(frame, c.illumination, ctx) : frame,
-        detect: (frame, ctx) => detectText(runtime, frame, c.detector, ctx),
+        detect: (frame, ctx) => {
+            if (!c.selectedWordCrop) return detectText(runtime, frame, c.detector, ctx);
+            ctx.checkpoint();
+            // Region supplied by the explicit word-review action. Its score
+            // describes supplied geometry only; the real CTC recognizer still
+            // determines the text and recognition score, including empty text.
+            return [{ id: 'selected-word-region', quad: rectQuad(frame.width, frame.height), score: 1 }];
+        },
         recognize: async (frame, detections, ctx) => { recognized = await recognizeText(runtime, frame, detections, c.recognizer, ctx); return recognized; },
         assemble: async (page, frame, detections, raw) => { if (!recognized || raw !== recognized)
             throw Error('RAW_EVIDENCE_MISSING'); return { documentFingerprint: page.documentFingerprint, pageIndex: page.pageIndex, rasterWidth: frame.width, rasterHeight: frame.height, pixelToPdf: page.pixelToPdf, detections, lines: recognized, status: !detections.length ? 'no-text-detected' : recognized.some(l => l.recognitionStatus === 'empty') ? 'partial' : 'recognized' }; },

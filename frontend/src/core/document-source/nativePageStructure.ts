@@ -1,11 +1,15 @@
 import type { PDFPageProxy,PDFDocumentProxy } from 'pdfjs-dist';
 import type { OcrPageResult,OcrTableBlock,OcrWord,PdfRect } from '../ocr/types';
+import { readNativePageOperators } from './nativePageOperators';
+import { classifyNativeTextPaint,hasLaterNativePaint,hasNonPaintingNativeText } from './nativeTextVisibility';
 import { readNativePageTextContent } from './nativePageTextContent';
 import { readCachedNativePageStructure,retainNativePageStructure } from './nativePageStructureCache';
 import { readNativeDocumentTables,nativeTableEvidenceKey } from './nativeDocumentTables';
 import { readNativeFontTypography } from './nativeStandard14Typography';
 import { nativeTableRuns } from './nativeTableRuns';
 import { convertTextContentToOcrPageResult } from '../ocr/ocrPdfSourceBridge';
+import { readNativeSourceScene } from './nativeSourceScene';
+import { applyNativeTableAppearance } from '../ocr/layout/nativeTableAppearance';
 import { recoverCaptionedBorderlessTables } from './nativeCaptionedBorderlessTables';
 import { buildNativeProseLayout } from './nativeProseLayout';
 import { extractScaleOneViewportTransform,projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
@@ -26,9 +30,10 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const inverse=invertAffineMatrix([...transform]);if(!inverse)return;
  const [x0,y0,x1,y1]=page.view,pageIndex=page.pageNumber-1;
  const rect={x:Math.min(x0,x1),y:Math.min(y0,y1),width:Math.abs(x1-x0),height:Math.abs(y1-y0)};
- const [content,tables]=await Promise.all([
+ const [content,tables,paintEvidence]=await Promise.all([
   readNativePageTextContent(page,'raw',()=>page.getTextContent({disableNormalization:true}),signal,'read native page structure text'),
   readNativeDocumentTables(page,rect,signal,document,verifiedImageRegions),
+  readNativePageOperators(page,'no-annotations',signal).then(operators=>({paint:classifyNativeTextPaint(operators),laterPaint:hasLaterNativePaint(operators),nonPainting:hasNonPaintingNativeText(operators)})).catch(error=>{signal.throwIfAborted();void error;return {paint:'unsupported' as const,laterPaint:false,nonPainting:false};}),
  ]);
  signal.throwIfAborted();
  const owned=new Map<string,string>();
@@ -57,8 +62,19 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
   blocks:[...(fallback?.blocks??[]),...tableBlocks],lines:fallback?.lines??[],words:fallback?.words??[],
  };
  if(complete&&prose.blocks.some(block=>block.type==='caption')){
-  const borderless=recoverCaptionedBorderlessTables(measured,prose.blocks,transform,pageIndex,viewport.width,viewport.height);
+  let borderless=recoverCaptionedBorderlessTables(measured,prose.blocks,transform,pageIndex,viewport.width,viewport.height);
   if(borderless.length){
+   // Same cached scene and appearance kernel used by ruled native tables.
+   // Only copy measured cell appearance back; preserve PDF-space geometry.
+   try{
+    const scene=await readNativeSourceScene(page,undefined,undefined,signal);
+    const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
+    borderless=borderless.map(table=>{
+     const display={...table,rect:projectRectWithAffineTransform(table.rect,transform),rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,transform)}))}))};
+     const styled=applyNativeTableAppearance(display,scene,tolerance,measured,transform);
+     return {...table,rows:table.rows.map((row,r)=>({...row,cells:row.cells.map((cell,c)=>({...cell,sourceStyle:styled.rows[r].cells[c].sourceStyle}))}))};
+    });
+   }catch(error){signal.throwIfAborted();void error;}
    const owners=new Map<string,string>();for(const table of borderless)for(const id of table.wordIds??[])owners.set(id,table.id);
    tableWords.push(...measured.filter(w=>owners.has(w.id)).map(w=>({id:w.id,pageIndex,text:w.text,normalizedText:w.normalizedText,confidence:w.confidence,bbox:w.bbox,source:'native-pdf' as const,blockId:owners.get(w.id)})));
    tableBlocks.push(...borderless);
@@ -69,6 +85,8 @@ export async function readNativePageStructure(page:PDFPageProxy,document:Pick<PD
  const diagnostics=tableBlocks.flatMap(table=>(table.readingWarnings??[]).map(message=>({
   level:'warning' as const,code:'TABLE_EXTRACTION_PARTIAL' as const,pageIndex,targetId:table.id,message,
  })));
+ if((paintEvidence.paint!=='visible'||paintEvidence.laterPaint)&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-'+pageIndex,message:'Native text has clipping, unresolved paint or later-paint evidence. Stored readings may differ from visible appearance; review against the rendered source.'});
+ if(paintEvidence.nonPainting&&sourceRuns.length)diagnostics.push({level:'warning',code:'TABLE_EXTRACTION_PARTIAL',pageIndex,targetId:'native-paint-nonpainting-'+pageIndex,message:'PDF has explicit non-painting text operators. Compare rendered raster readings; stored text is not proof of visible content.'});
  const result:OcrPageResult={pageIndex,pageNumber:pageIndex+1,width:viewport.width,height:viewport.height,viewportTransform:transform,
   geometryProvenance:'pdf-user-space-v2',pageType:verifiedImageRegions?.length?'mixed':'bornDigital',status:blocks.length?'success':'skipped',
   words:[...prose.words,...tableWords],lines:prose.lines,blocks,diagnostics:[...(fallback?.diagnostics??[]),...diagnostics]};

@@ -1,11 +1,11 @@
-import { compactNativeTextRuns, explicitBulletItems } from '../ocr/nativeOcrTextRuns';
+import { compactNativeTextRuns, explicitBulletItems, isSourceNoteMarker } from '../ocr/nativeOcrTextRuns';
 import type { NativeOcrTextRun,OcrAffineTransform,OcrLine,OcrAnyBlock,OcrWord,PdfRect } from '../ocr/types';
 import type { NativeTableRun } from './nativeTableRuns';
 import { projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 import { sortOcrBlocksInReadingOrder } from '../ocr/layout/readingOrderSorter';
 
 type Positioned={word:NativeTableRun;box:PdfRect;baseline:number;height:number;horizontal:boolean};
-type PhysicalLine={line:OcrLine;display:PdfRect;baseline:number;size:number;horizontal:boolean;runs:NativeOcrTextRun[]};
+type PhysicalLine={line:OcrLine;display:PdfRect;baseline:number;size:number;horizontal:boolean;runs:NativeOcrTextRun[];bodyStart?:number};
 const right=(r:PdfRect)=>r.x+r.width;
 const bottom=(r:PdfRect)=>r.y+r.height;
 function union(a:PdfRect,b:PdfRect):PdfRect{
@@ -36,7 +36,10 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   let group:Positioned[]=[];
   for(const p of sorted){
    const prev=group.at(-1);
-   if(prev&&p.box.x-right(prev.box)>2*Math.max(prev.height,p.height)){groups.push(group);group=[];}
+   if(prev&&p.box.x-right(prev.box)>2*Math.max(prev.height,p.height)){
+    const explicitMarker=group.length===1&&isSourceNoteMarker(prev.word.text,prev.word.nativeRun.typography?.fontFamily)&&p.box.x-right(prev.box)<=5*Math.max(prev.height,p.height);
+    if(!explicitMarker){groups.push(group);group=[];}
+   }
    group.push(p);
   }
   if(group.length)groups.push(group);
@@ -45,15 +48,16 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
  const lineRecords:PhysicalLine[]=groups.map(group=>{
   const first=group[0],id=first.word.id+':line';
   const runs:NativeOcrTextRun[]=[];let previous:Positioned|undefined;
+  const marker=group.length>1&&isSourceNoteMarker(first.word.text,first.word.nativeRun.typography?.fontFamily)&&group[1].box.x-right(first.box)>.12*Math.max(first.height,group[1].height);
   for(const p of group){
    if(previous&&(previous.word.nativeRun.trailingSpace||p.word.nativeRun.leadingSpace||
-      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:' ',fontSizePt:previous.word.nativeRun.height,...previous.word.nativeRun.typography});
+      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:marker&&previous===first?'\t':' ',fontSizePt:previous.word.nativeRun.height,...previous.word.nativeRun.typography});
    runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height,...p.word.nativeRun.typography});previous=p;
   }
   const text=runs.map(r=>r.text).join('');
   const bbox=group.map(p=>p.word.bbox).reduce(union);
   return {line:{id,pageIndex,text,bbox,confidence:Math.min(...group.map(p=>p.word.confidence)),wordIds:group.map(p=>p.word.id),source:'native-pdf'},
-   display:group.map(p=>p.box).reduce(union),baseline:first.baseline,size:median(group.map(p=>p.height)),horizontal:first.horizontal,runs:compactNativeTextRuns(runs)};
+   display:group.map(p=>p.box).reduce(union),baseline:first.baseline,size:median(group.map(p=>p.height)),horizontal:first.horizontal,runs:compactNativeTextRuns(runs),...(marker?{bodyStart:group[1].box.x}:{})};
  });
  // Estimate body size from the actual measured text population, not a
  // hard-coded font. Heading classification is conservative and editable.
@@ -78,10 +82,10 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   const dy=current&&prevLine?current.baseline-prevLine.baseline:0;
   const same=block.type==='paragraph'&&previous?.type==='paragraph'&&current?.horizontal&&prevLine?.horizontal
    &&dy>=.7*prevLine.size&&dy<=1.8*prevLine.size
-   &&Math.abs(current.display.x-prevLine.display.x)<=.8*prevLine.size
+   &&Math.abs((current.bodyStart??current.display.x)-(prevLine.bodyStart??prevLine.display.x))<=.8*prevLine.size
    &&Math.abs(current.size-prevLine.size)<=.15*prevLine.size
    &&Math.min(right(current.display),right(prevLine.display))>Math.max(current.display.x,prevLine.display.x);
-  const bulletCompatible=previous?.text?.startsWith('• ')===block.text?.startsWith('• ');
+  const bulletCompatible=previous?.text?.startsWith('• ')===block.text?.startsWith('• ')||!!prevLine?.bodyStart&&!current?.bodyStart;
   if(same&&previous&&current&&bulletCompatible){
    previous.text=(previous.text??'')+'\n'+(block.text??'');
    previous.nativeTextRuns=compactNativeTextRuns([...(previous.nativeTextRuns??[]),{text:'\n',fontSizePt:previous.nativeFontSizePt},...(block.nativeTextRuns??[])]);

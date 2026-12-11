@@ -1,0 +1,81 @@
+import {describe,it,expect} from 'vitest';
+import {PDFDocument,StandardFonts,rgb} from 'pdf-lib';
+import {getDocument} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import JSZip from 'jszip';
+import {readNativePageStructure} from './nativePageStructure';
+import {readNativeDocumentTables} from './nativeDocumentTables';
+import {inferRunningFurniture} from '../ocr/layout/runningFurniture';
+import {exportOcrDocumentDocx} from '../ocr/export/exportOcrDocumentDocx';
+import {measureSourceBlockGeometry} from '../ocr/layout/sourceBlockGeometry';
+import {projectRectWithAffineTransform} from '../ocr/ocrViewportGeometry';
+import type {OcrDocumentResult,OcrPageResult} from '../ocr/types';
+const signal=()=>new AbortController().signal;
+const proxy=async(pdf:PDFDocument)=>getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise;
+const result=(pages:OcrPageResult[]):OcrDocumentResult=>({documentFingerprint:'physical-lanes-real',createdAt:'2026-12-10T00:00:00Z',engineId:'tesseract-js',profileId:'balanced',pages,diagnostics:[]});
+describe('physical source ownership and editable Word geometry',()=>{
+ it('CF1: real landscape PDF recovers separate slash page-number lane and unique cover footer without consuming unrelated content',async()=>{
+  const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica);
+  for(let i=0;i<4;i++){
+   const p=pdf.addPage([842,595]);
+   p.drawText('Editable heading '+i,{x:80,y:500,size:14,font});
+   p.drawText('Source body '+i,{x:80,y:180,size:11,font});
+   p.drawText(i===0?'Cover revision control':'Repeated revision control',{x:60,y:25,size:9,font});
+   if(i>0)p.drawText((i+1)+' / 4',{x:760,y:25,size:9,font});
+  }
+  const doc=await proxy(pdf);
+  try{
+   const pages:OcrPageResult[]=[];for(let i=1;i<=4;i++)pages.push((await readNativePageStructure(await doc.getPage(i),doc,signal()))!);
+   const before=JSON.stringify(pages),f=inferRunningFurniture(pages);
+   expect(f.get(pages[0])?.setup.runningFooter).toBe('Cover revision control');
+   expect(f.get(pages[1])?.setup.sourceDocxFooter?.numberFormat).toBe('slash');
+   expect(f.get(pages[1])?.setup.footerPageNumbers).toBe(true);
+   expect(inferRunningFurniture(pages.slice(1)).get(pages[1])?.setup.footerPageNumbers).toBeUndefined();
+   const out=await exportOcrDocumentDocx(result(pages),'Physical footer',{preserveSourcePageGeometry:true});
+   const zip=await JSZip.loadAsync(out.bytes),xml=await zip.file('word/document.xml')!.async('string');
+   const footer=(await Promise.all(Object.keys(zip.files).filter(n=>/^word\/footer\d+\.xml$/.test(n)).map(n=>zip.file(n)!.async('string')))).join('');
+   expect(xml).not.toContain('Cover revision control');expect(footer).toContain('Cover revision control');
+   expect(footer).toContain('PAGE');expect(footer).toContain(' / ');expect(footer).toMatch(/w:val="right"/);
+   for(let i=0;i<4;i++)expect(xml).toContain('Source body '+i);
+   expect(JSON.stringify(pages)).toBe(before);
+  }finally{await doc.destroy();}
+ });
+ it('CF2: explicit measured note marker and continuation remain one source owner, with native Word tab/hanging indent',async()=>{
+  const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+  p.drawText('*',{x:60,y:650,size:10,font});
+  p.drawText('A measured source note',{x:92,y:650,size:10,font});
+  p.drawText('continues on its next line.',{x:92,y:636,size:10,font});
+  p.drawText('Independent left paragraph',{x:60,y:520,size:10,font});
+  p.drawText('Independent right paragraph',{x:320,y:520,size:10,font});
+  const doc=await proxy(pdf);
+  try{
+   const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+   const note=page.blocks.find(b=>b.text?.includes('measured source note'))!;
+   expect(note.text).toBe('*\tA measured source note\ncontinues on its next line.');
+   expect(note.wordIds).toHaveLength(3);expect(new Set(page.blocks.flatMap(b=>b.wordIds??[])).size).toBe(page.words?.length);
+   const rect=projectRectWithAffineTransform(note.rect,page.viewportTransform!);
+   expect(measureSourceBlockGeometry(page,note,rect).hangingBodyX).toBeCloseTo(92,1);
+   expect(page.blocks.some(b=>b.text?.includes('Independent left')&&b.text?.includes('Independent right'))).toBe(false);
+   const out=await exportOcrDocumentDocx(result([page]),'Note',{preserveSourcePageGeometry:true});
+   const xml=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+   expect(xml).toContain('<w:tab/>');expect(xml).toContain('w:hanging="640"');
+   expect(xml).toContain('continues on its next line.');
+  }finally{await doc.destroy();}
+ });
+ it('CF3: physically painted tall form cell retains lower label and thin filled rule color',async()=>{
+  const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+  const color=rgb(.2,.3,.4);
+  for(const y of [550,650,680])p.drawRectangle({x:60,y:y-.25,width:300,height:.5,color});
+  for(const x of [60,160,360])p.drawRectangle({x:x-.25,y:550,width:.5,height:130,color});
+  p.drawText('Field',{x:70,y:660,size:10,font});p.drawText('Value',{x:170,y:660,size:10,font});
+  p.drawText('Bottom label',{x:70,y:554,size:10,font});p.drawText('Upper label',{x:170,y:635,size:10,font});
+  const doc=await proxy(pdf);
+  try{
+   const table=(await readNativeDocumentTables(await doc.getPage(1),{x:0,y:0,width:612,height:792},signal(),doc))[0];
+   expect(table).toBeDefined();
+   const cells=table.rows.flatMap(r=>r.cells);
+   expect(cells.find(c=>c.text==='Bottom label')?.sourceStyle?.verticalAlign).toBe('bottom');
+   expect(cells.find(c=>c.text==='Upper label')?.sourceStyle?.verticalAlign).toBe('top');
+   expect(cells.find(c=>c.text==='Bottom label')?.sourceStyle?.borders?.bottom?.color).toMatch(/^#[0-9a-f]{6}$/i);
+  }finally{await doc.destroy();}
+ });
+});

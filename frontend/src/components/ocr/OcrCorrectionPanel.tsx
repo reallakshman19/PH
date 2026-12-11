@@ -5,6 +5,9 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import { captureDocumentMutationOwner,isDocumentMutationOwnerCurrent } from '@/core/session/mutationOwner';
+import { measuredWordReviewCrop } from '@/core/ocr/paddle-page-preview/wordCropReview';
+import { PaddlePagePreviewPanel } from './PaddlePagePreviewPanel';
 import { Button } from '@/components/ui/Button';
 import type { OcrWord } from '@/core/ocr/types';
 import {
@@ -17,6 +20,7 @@ import { useOcrStore } from '@/core/ocr/ocrStore';
 export interface OcrCorrectionPanelProps {
   word: OcrWord | null;
   documentFingerprint?: string | null;
+  sourcePdfBytes?:Uint8Array|null;
   onSaved?: () => void;
   onDeleted?: () => void;
 }
@@ -24,6 +28,7 @@ export interface OcrCorrectionPanelProps {
 export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
   word,
   documentFingerprint,
+  sourcePdfBytes,
   onSaved,
   onDeleted,
 }) => {
@@ -56,6 +61,7 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
   ]);
 
   const [correctedText, setCorrectedText] = React.useState('');
+  const [cropMargin,setCropMargin]=React.useState(0);
 
   React.useEffect(() => {
     if (!word) {
@@ -69,6 +75,9 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
     word,
   ]);
 
+  const crop=React.useMemo(()=>word&&effectiveDocumentFingerprint&&sourcePdfBytes?.length?measuredWordReviewCrop(store.correctedResult,effectiveDocumentFingerprint,word,cropMargin):undefined,[word,effectiveDocumentFingerprint,sourcePdfBytes,store.correctedResult,cropMargin]);
+  const region=React.useMemo(()=>word&&crop?{id:word.id,bbox:crop}:undefined,[word,crop]);
+  const sourceOwner=React.useMemo(()=>({owner:captureDocumentMutationOwner(),word,sourcePdfBytes,effectiveDocumentFingerprint}),[effectiveDocumentFingerprint,sourcePdfBytes,word]);
   if (!word) {
     return (
       <div
@@ -80,6 +89,7 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
     );
   }
 
+  const script=word.engineeringScriptAlternative?.originalText===word.text?word.engineeringScriptAlternative:undefined;
   const canSave = Boolean(
     effectiveDocumentFingerprint &&
     correctedText.trim() &&
@@ -98,6 +108,7 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
         id: existingCorrection?.id ?? `ocr-correction-${word.id}-${Date.now()}`,
         documentFingerprint: effectiveDocumentFingerprint,
         pageIndex: word.pageIndex,
+        pageId:word.pageId,
         targetId: word.id,
         targetType: 'word',
         originalText: existingCorrection?.originalText ?? word.text,
@@ -173,6 +184,14 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
           data-testid="ocr-correction-input"
         />
       </label>
+
+      {region&&<label className="block text-xs mt-2">Word crop margin <select aria-label="Word crop margin" value={cropMargin} onChange={e=>setCropMargin(Number(e.target.value))}><option value={0}>Exact word</option><option value={1}>Up to 1 pt</option><option value={2}>Up to 2 pt</option><option value={4}>Up to 4 pt</option></select><span className="ml-1">Limited by measured neighboring words and page bounds.</span></label>}
+      {region&&sourcePdfBytes&&effectiveDocumentFingerprint&&<PaddlePagePreviewPanel documentFingerprint={effectiveDocumentFingerprint} pageIndex={word.pageIndex} pdfBytes={sourcePdfBytes} region={region}
+        wordReview={{word,onPropose:setCorrectedText}} isSourceCurrent={()=>{const current=useOcrStore.getState();return isDocumentMutationOwnerCurrent(sourceOwner.owner)&&!current.sourceFingerprintMismatch&&JSON.stringify(measuredWordReviewCrop(current.correctedResult,effectiveDocumentFingerprint,word,cropMargin))===JSON.stringify(crop);}}/>}
+      {script&&<div className="mt-2 rounded border border-slate-200 p-2 text-xs dark:border-slate-700">
+        <p>Measured character positions suggest a raised or lowered digit. Verify the original source; the reading has not changed.</p>
+        <Button type="button" size="sm" variant="ghost" onClick={()=>setCorrectedText(script.text)}>Review {script.text}</Button>
+      </div>}
 
       {existingCorrection ? (
         <p

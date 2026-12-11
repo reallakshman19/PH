@@ -8,6 +8,7 @@ import {
   TableRow,
   VerticalAlign,
   WidthType,
+  TableLayoutType,
 } from 'docx';
 import type {
   ITableCellBorders,
@@ -33,10 +34,8 @@ export function renderTableBlock(block: PortableTableBlock): Table {
 
   return new Table({
     ...(block.columnWidths?{columnWidths:block.columnWidths.map(ptToTwip)}:{}),
-    width: {
-      size: 100,
-      type: WidthType.PERCENTAGE,
-    },
+    width: block.sourceWidth===undefined?{size:100,type:WidthType.PERCENTAGE}:{size:ptToTwip(block.sourceWidth),type:WidthType.DXA},
+    ...(block.sourceWidth!==undefined?{layout:TableLayoutType.FIXED,indent:{size:ptToTwip(block.sourceIndent??0),type:WidthType.DXA}}:{}),
     rows: block.rows.map((row) =>
       new TableRow({
         tableHeader: row.repeatHeader,
@@ -48,8 +47,8 @@ export function renderTableBlock(block: PortableTableBlock): Table {
             rowSpan: cell.rowSpan,
             width: cell.width
               ? {
-                  size: widthToPct(cell.width, columnTotalWidth),
-                  type: WidthType.PERCENTAGE,
+                  size: block.sourceWidth===undefined?widthToPct(cell.width, columnTotalWidth):ptToTwip(cell.width),
+                  type: block.sourceWidth===undefined?WidthType.PERCENTAGE:WidthType.DXA,
                 }
               : undefined,
             verticalAlign: toDocxVerticalAlign(cell.style?.verticalAlign),
@@ -60,9 +59,9 @@ export function renderTableBlock(block: PortableTableBlock): Table {
                   color: 'auto',
                 }
               : undefined,
-            margins: toDocxCellMargins(cell.style),
+            margins: toDocxCellMargins(cell.style,block.sourceWidth!==undefined),
             borders: toDocxCellBorders(cell.style),
-            children: cellChildrenToDocxParagraphs(cell.children, row.keepWithNext),
+            children: cellChildrenToDocxParagraphs(cell.children, row.keepWithNext,block.sourceWidth!==undefined,cell.style?.sourceAlignment),
           }),
         ),
       }),
@@ -73,7 +72,12 @@ export function renderTableBlock(block: PortableTableBlock): Table {
 function cellChildrenToDocxParagraphs(
   blocks: PortableExportBlock[],
   keepWithNext?: boolean,
+  measuredLayout?:boolean,
+  sourceAlignment?:PortableTableCellStyle['sourceAlignment'],
 ): (Paragraph | Table)[] {
+  if(measuredLayout&&blocks.every(block=>block.type==='paragraph')){
+    return blocks.length?blocks.map(block=>renderParagraphBlock({...block,...(sourceAlignment?{alignment:sourceAlignment}:{}),typography:{firstLine:undefined,line:undefined,linePoints:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...block.typography,before:0,after:0}},keepWithNext)): [new Paragraph({spacing:{before:0,after:0}})];
+  }
   if (keepWithNext && blocks.every(block => block.type === 'paragraph')) {
     return blocks.length ? blocks.map(block => renderParagraphBlock(block, true)) : [new Paragraph({ keepNext: true })];
   }
@@ -120,8 +124,13 @@ function toDocxVerticalAlign(
 
 function toDocxCellMargins(
   style: PortableTableCellStyle | undefined,
+  measuredLayout:boolean,
 ): ITableCellOptions['margins'] | undefined {
   const padding = style?.padding;
+  if(measuredLayout&&style?.sourceInsets){
+    const value=(side:'top'|'bottom'|'left'|'right')=>{const v=style.sourceInsets?.[side];return Number.isFinite(v)&&v!>=0?ptToTwip(v!):ptToTwip(padding??6);};
+    return {top:value('top'),bottom:value('bottom'),left:value('left'),right:value('right')};
+  }
 
   if (padding === undefined) {
     return {

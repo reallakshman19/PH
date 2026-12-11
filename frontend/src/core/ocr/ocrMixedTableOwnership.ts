@@ -1,7 +1,7 @@
 import type {OcrAnyBlock,OcrTableBlock,PdfRect} from './types';
 const valid=(r:PdfRect)=>[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
 const reading=(text:string)=>text.replace(/\s+/gu,' ').trim();
-function sameFootprint(a:PdfRect,b:PdfRect):boolean{
+export function sameFootprint(a:PdfRect,b:PdfRect):boolean{
  if(!valid(a)||!valid(b))return false;
  const area=Math.max(0,Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x))*
   Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));

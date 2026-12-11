@@ -4,6 +4,7 @@ import type { OcrLowConfidenceWord } from '@/core/ocr/ocrConfidence';
 export interface OcrLowConfidencePanelProps {
   words: OcrLowConfidenceWord[];
   selectedWordId?: string | null;
+  selectedPageIndex?:number;
   maxItems?: number;
   onSelectWord?: (item: OcrLowConfidenceWord) => void;
 }
@@ -11,10 +12,14 @@ export interface OcrLowConfidencePanelProps {
 export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
   words,
   selectedWordId,
+  selectedPageIndex,
   maxItems = 12,
   onSelectWord,
 }) => {
-  const visibleWords = words.slice(0, maxItems);
+  const [expanded,setExpanded]=React.useState(false);
+  const visibleWords = expanded?words:words.slice(0, maxItems);
+  const hasScripts=words.some(item=>item.word.engineeringScriptAlternative?.originalText===item.word.text);
+  const hasLiteralReviews=words.some(item=>item.reviewReason);
 
   return (
     <div
@@ -27,7 +32,7 @@ export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
             Low-confidence OCR
           </h4>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Review words below 70% confidence.
+            {hasLiteralReviews?'Review engineering literal discrepancies, script evidence and low-confidence words.':hasScripts?'Review measured script proposals and low-confidence words.':'Review words below 70% confidence.'}
           </p>
         </div>
 
@@ -46,7 +51,7 @@ export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
       ) : (
         <div className="space-y-1">
           {visibleWords.map((item) => {
-            const selected = selectedWordId === item.word.id;
+            const selected = selectedWordId === item.word.id&&(selectedPageIndex===undefined||selectedPageIndex===item.pageIndex);
 
             return (
               <button
@@ -69,8 +74,9 @@ export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
                     {Math.round(item.word.confidence * 100)}%
                   </span>
                 </div>
+                {item.reviewReason&&<p className="mt-1 break-words text-[11px]">{item.reviewReason}</p>}
                 <div className="mt-0.5 text-[11px] text-slate-500">
-                  Page {item.pageIndex + 1} · show in document
+                  Page {item.pageIndex + 1} · {item.word.engineeringScriptAlternative?.originalText===item.word.text?'Script evidence · ':''}show in document
                 </div>
               </button>
             );
@@ -78,6 +84,7 @@ export const OcrLowConfidencePanel: React.FC<OcrLowConfidencePanelProps> = ({
         </div>
       )}
 
+      {words.length>maxItems&&<button type="button" className="text-xs underline" onClick={()=>setExpanded(v=>!v)}>{expanded?'Show fewer words':'Show all review words'}</button>}
       {words.length > visibleWords.length ? (
         <p className="mt-2 text-[11px] text-slate-500">
           Showing {visibleWords.length} of {words.length}.

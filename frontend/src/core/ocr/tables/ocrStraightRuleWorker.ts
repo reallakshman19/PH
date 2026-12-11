@@ -1,9 +1,11 @@
+import {boundedRuleAnalysisSize} from './boundedRuleAnalysisSize';
+import { partitionRuledComponents,type RuledComponent } from '../../../../packages/table-pro/src/ruledComponents.js';
 import type { SourceLine } from '../../../../packages/table-pro/src/reconstruction.js';
 import type { PdfRect } from '../types';
 import { findStraightRuleBands, hasStraightRuleEvidence, isBoundedStraightRuleGrid, straightRuleAxes, straightRuleLines, MAX_STRAIGHT_RULE_PIXELS } from './ocrStraightRuleGeometry';
 
-interface Request { bytes: Uint8Array; bounds: PdfRect }
-export type StraightRuleResult = { lines: SourceLine[]; tolerance: number; cleanedImage?: Uint8Array<ArrayBuffer> };
+interface Request { bytes: Uint8Array; bounds: PdfRect; wholePage?:boolean }
+export type StraightRuleResult = { lines: SourceLine[]; tolerance: number; cleanedImage?: Uint8Array<ArrayBuffer>; components?:RuledComponent[] };
 
 // The application TypeScript project includes DOM globals; this module runs
 // in a dedicated worker and uses the worker's transferable overload.
@@ -12,26 +14,46 @@ declare const self: {
   postMessage: (result: StraightRuleResult | null, transfer?: Transferable[]) => void;
 };
 
-self.onmessage = async ({ data: { bytes, bounds } }) => {
+self.onmessage = async ({ data: { bytes, bounds, wholePage } }) => {
   let bitmap: ImageBitmap | undefined;
   let canvas: OffscreenCanvas | undefined;
   let result: StraightRuleResult | null = null;
   try {
     bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
-    const { width, height } = bitmap;
-    if (width * height <= MAX_STRAIGHT_RULE_PIXELS && width >= 2 && height >= 2) {
+    const size=boundedRuleAnalysisSize(bitmap.width,bitmap.height,MAX_STRAIGHT_RULE_PIXELS,!!wholePage);
+    if (size) {
+      const {width,height,resampled}=size;
       canvas = new OffscreenCanvas(width, height);
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (context) {
         context.fillStyle = '#fff';
         context.fillRect(0, 0, width, height);
-        context.drawImage(bitmap, 0, 0);
+        context.drawImage(bitmap, 0, 0,width,height);
         const pixels = context.getImageData(0, 0, width, height).data;
         const tolerance = Math.max(.25, Math.min(Math.min(bounds.width,bounds.height)*.03,
           1.6 * Math.max(bounds.width / width, bounds.height / height)));
         const bands=findStraightRuleBands({width,height,pixels,channels:4});
         const lines=straightRuleLines(bands,width,height,bounds);
-        if(isBoundedStraightRuleGrid(lines,tolerance)){
+        if(wholePage){
+          // A small grid within a full page must be judged against its own
+          // connected frame, not the page envelope. Reuse Table Pro's physical partition.
+          const components=lines.length<=6000?partitionRuledComponents(lines,tolerance).filter(component=>{
+            const {x,y}=straightRuleAxes(component.lines,tolerance);
+            return isBoundedStraightRuleGrid(component.lines,tolerance)&&hasStraightRuleEvidence(component.lines,x,y,component.region,tolerance);
+          }):[];
+          if(components.length){
+            const supported=components.flatMap(c=>c.lines);
+            const equivalent=(a:SourceLine,b:SourceLine)=>Math.max(Math.abs(a.x1-b.x1),Math.abs(a.y1-b.y1),Math.abs(a.x2-b.x2),Math.abs(a.y2-b.y2))<=tolerance;
+            // Erase only the observed narrow bands belonging to a corroborated grid.
+            for(const [i,b] of bands.entries())if(supported.some(line=>equivalent(line,lines[i]))){
+              if(b.horizontal)context.fillRect(b.alongStart,b.acrossStart,b.alongEnd-b.alongStart,b.acrossEnd-b.acrossStart+1);
+              else context.fillRect(b.acrossStart,b.alongStart,b.acrossEnd-b.acrossStart+1,b.alongEnd-b.alongStart);
+            }
+            // Downsampled evidence is mapped to the original pixel bounds, but
+            // never send a differently sized raster to the recognition adapter.
+            result={lines:supported,tolerance,components,...(!resampled?{cleanedImage:new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer())}:{})};
+          }
+        }else if(isBoundedStraightRuleGrid(lines,tolerance)){
           const {x,y}=straightRuleAxes(lines,tolerance);
           if(hasStraightRuleEvidence(lines,x,y,bounds,tolerance)){
             // Rule-only mask on a disposable OCR raster. Do not erase nearby

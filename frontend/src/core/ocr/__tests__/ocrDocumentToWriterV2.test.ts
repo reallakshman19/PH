@@ -79,6 +79,14 @@ describe('ocrDocumentToWriterV2', () => {
     ],
   };
 
+  it('uses deterministic export identities without reusing independent live insertion identities',()=>{
+    const a=convertOcrDocumentToWriterElements(sampleResult,{sourceProjectionNamespace:'export'});
+    const b=convertOcrDocumentToWriterElements(sampleResult,{sourceProjectionNamespace:'export'});
+    expect(a.elements.map(e=>e.id)).toEqual(b.elements.map(e=>e.id));
+    const liveA=convertOcrDocumentToWriterElements(sampleResult),liveB=convertOcrDocumentToWriterElements(sampleResult);
+    expect(liveA.elements.some(e=>liveB.elements.some(other=>other.id===e.id))).toBe(false);
+    expect(liveA.elements.map(e=>e.plainText)).toEqual(a.elements.map(e=>e.plainText));
+  });
   it('handles empty results safely', () => {
     const res = convertOcrDocumentToWriterElements({
       documentFingerprint: 'empty',

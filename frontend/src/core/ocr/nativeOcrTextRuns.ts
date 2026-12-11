@@ -62,6 +62,11 @@ export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},pl
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[node]}});
 }
 
+/** Explicit source note marker, including the documented legacy Symbol bullet. */
+export function isSourceNoteMarker(text:string,fontFamily?:string){
+ const value=text.trim();return /^[*•†‡⁎]$/u.test(value)||(value==='\uF0B7'&&fontFamily==='Symbol');
+}
+
 /** Use a native list only for explicit Unicode bullet evidence, never infer
  * numbering, indentation or replace engineering dashes/signs. */
 export function explicitBulletItems(text:string){
@@ -69,4 +74,25 @@ export function explicitBulletItems(text:string){
  if(lines.length<2)return;
  const items=lines.map(raw=>({raw,prefix:raw.match(/^\s*•[ \t]+/u)?.[0].length??0}));
  return items.every(item=>item.prefix>0&&item.raw.slice(item.prefix).trim())?items:undefined;
+}
+
+/** The source paragraph classifier already establishes the shared owner.
+ * Auto-flow may remove physical line wrapping, but must not guess whether
+ * a hyphen is discretionary or join a source note/tabular sequence. */
+export function reflowSourceParagraph<T extends OcrBaseBlock&{type?:OcrBlockType}>(block:T):T{
+ if(block.type!=='paragraph'||block.source!=='native-pdf'||(block.lineIds?.length??0)<2||
+   !block.text||block.text.includes('\t')||!block.nativeTextRuns?.length||
+   block.nativeTextRuns.map(r=>r.text).join('')!==block.text)return block;
+ const lines=block.text.split('\n');
+ if(lines.length!==block.lineIds?.length||lines.some(line=>!line.trim()||/^[\s]*[•*†‡]/u.test(line)))return block;
+ const joins=new Set<number>();let offset=0;
+ for(let i=0;i<lines.length-1;i++){
+  offset+=lines[i].length;
+  if(!/[-−–—\u00ad]\s*$/u.test(lines[i])&&!/^\s/u.test(lines[i+1])&&!/\s$/u.test(lines[i]))joins.add(offset);
+  offset++;
+ }
+ if(!joins.size)return block;
+ let index=0;
+ const runs=compactNativeTextRuns(block.nativeTextRuns.map(run=>({...run,text:run.text.split('').map(c=>{const n=index++;return joins.has(n)?' ':c;}).join('')})));
+ return {...block,text:runs.map(run=>run.text).join(''),nativeTextRuns:runs};
 }

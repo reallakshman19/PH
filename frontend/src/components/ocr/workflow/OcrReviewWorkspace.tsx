@@ -13,6 +13,7 @@ import {
   type OcrWriterInsertionQueueState,
 } from '@/core/ocr/ocrWriterInsertion';
 import { OcrResultSummary } from '../OcrResultSummary';
+import { collectMeasuredScriptReviews,collectEngineeringLiteralReviews } from '@/core/ocr/ocrConfidence';
 import { OcrConfidenceLegend } from '../OcrConfidenceLegend';
 import { OcrLowConfidencePanel } from '../OcrLowConfidencePanel';
 import { OcrCorrectionPanel } from '../OcrCorrectionPanel';
@@ -68,6 +69,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
   const store = useOcrStore(useShallow((state) => ({
     confidenceSummary: state.confidenceSummary,
     correctedResult: state.correctedResult,
+    rawResult:state.result,
     lowConfidenceWords: state.lowConfidenceWords,
     regions: state.regions,
     reviewFocus: state.reviewFocus,
@@ -112,6 +114,12 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
     [currentResult, store.lowConfidenceWords],
   );
 
+  const reviewWords=React.useMemo(()=>{
+    if(!currentResult)return currentLowConfidenceWords;
+    const candidates=[...collectEngineeringLiteralReviews(currentResult,store.rawResult),...collectMeasuredScriptReviews(currentResult),...currentLowConfidenceWords];
+    const owned=new Set<string>();return candidates.filter(item=>{const key=JSON.stringify([item.pageIndex,item.word.id]);if(owned.has(key))return false;owned.add(key);return true;});
+  },[currentResult,currentLowConfidenceWords,store.rawResult]);
+
   const currentConfidenceSummary = currentResult
     ? store.confidenceSummary
     : null;
@@ -147,11 +155,11 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
       return null;
     }
 
-    return currentLowConfidenceWords.find(
-      (item) => item.word.id === selectedLowConfidenceWordId,
+    return reviewWords.find(
+      (item) => JSON.stringify([item.pageIndex,item.word.id]) === selectedLowConfidenceWordId,
     )?.word ?? null;
   }, [
-    currentLowConfidenceWords,
+    reviewWords,
     selectedLowConfidenceWordId,
   ]);
 
@@ -246,17 +254,18 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
         </div>
       ) : null}
 
-      {currentLowConfidenceWords.length > 0 || selectedLowConfidenceWord ? (
+      {reviewWords.length > 0 || selectedLowConfidenceWord ? (
         <div
           hidden={!showPageReview}
           className="space-y-2"
           data-testid="ocr-review-workspace-corrections"
         >
           <OcrLowConfidencePanel
-            words={currentLowConfidenceWords}
-            selectedWordId={selectedLowConfidenceWordId}
+            words={reviewWords}
+            selectedWordId={selectedLowConfidenceWord?.id}
+            selectedPageIndex={selectedLowConfidenceWord?.pageIndex}
             onSelectWord={(item) => {
-              setSelectedLowConfidenceWordId(item.word.id);
+              setSelectedLowConfidenceWordId(JSON.stringify([item.pageIndex,item.word.id]));
               useOcrStore.getState().focusOcrTarget({
                 documentFingerprint,
                 pageIndex: item.pageIndex,
@@ -270,6 +279,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           <OcrCorrectionPanel
             word={selectedLowConfidenceWord}
             documentFingerprint={documentFingerprint}
+            sourcePdfBytes={paddlePreviewPdfBytes}
           />
         </div>
       ) : null}

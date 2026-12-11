@@ -113,6 +113,8 @@ export interface WriterPageTemplateOptions {
   dotSize?: number;
 }
 
+/** Export-only physical footer evidence; ordinary Writer page settings unchanged. */
+export interface WriterSourceDocxFooter {top:number;bottom:number;fontSize?:number;textLeft?:number;numberRight?:number;numberFormat?:'page-of'|'slash'}
 export interface WriterPageSetupV2 {
   preset: WriterPagePreset;
   width: number;
@@ -132,6 +134,7 @@ export interface WriterPageSetupV2 {
   runningFooter?: string;
   runningFooterAlignment?: 'left' | 'center' | 'right';
   footerPageNumbers?: boolean;
+  sourceDocxFooter?:WriterSourceDocxFooter;
   pageTemplate?: WriterPageTemplateOptions;
   pageTemplates?: Record<number, WriterPageTemplateOptions>;
 }
@@ -239,6 +242,10 @@ export interface WriterTableCellStyle {
    * Cell padding in points.
    */
   padding?: number;
+  /** Independently measured source text inset, used by physical-layout export. */
+  sourceInsets?:Partial<Record<'top'|'bottom'|'left'|'right',number>>;
+  /** Physical-layout alignment can differ from inferred editable flow alignment. */
+  sourceAlignment?:'left'|'center'|'right';
 
   borders?: {
     top?: WriterTableBorder;

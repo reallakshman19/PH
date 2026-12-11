@@ -6,9 +6,12 @@ import {
   Header,
   Footer,
   PageNumber,
+  Tab,
+  TabStopType,
   TextRun,
   Document,
   LevelFormat,
+  LineRuleType,
   Packer,
   Paragraph,
   Table,
@@ -58,17 +61,19 @@ export async function buildWriterDocxDocument(
   };
   let setup=setupAt(0);
   const sections:{children:DocxDocumentChild[];setup:WriterPageSetupV2|undefined}[]=[];
+  const clearance=(points:number)=>new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(points)),lineRule:LineRuleType.EXACT},keepNext:true});
   const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
   throwIfAborted(input.signal,'build Word sections');
   for (const block of input.blocks) {
     throwIfAborted(input.signal,'build Word content');
-    if (block.type === 'paragraph') {
-      children.push(renderParagraphBlock(block));
-      continue;
-    }
-
-    if (block.type === 'heading') {
-      children.push(renderHeadingBlock(block));
+    if (block.type === 'paragraph'||block.type==='heading') {
+      // Word can suppress paragraph spacing at the beginning of a page.
+      // Explicit measured clearance retains the physical source top gap.
+      const gap=block.sourceLeadingClearance;
+      const measured=!!input.sourcePageSetups&&!!block.typography&&Number.isFinite(gap)&&gap!>0;
+      if(measured)children.push(clearance(gap!));
+      const content=measured&&block.typography?{...block,typography:{...block.typography,before:0}}:block;
+      children.push(content.type==='paragraph'?renderParagraphBlock(content):renderHeadingBlock(content));
       continue;
     }
 
@@ -78,6 +83,11 @@ export async function buildWriterDocxDocument(
     }
 
     if (block.type === 'table') {
+      // Word flow tables have no native spacing-before property. Retain
+      // measured clearance as an empty line, not an extra data row.
+      if(block.sourceWidth!==undefined&&Number.isFinite(block.sourceBefore)&&block.sourceBefore!>0){
+        children.push(clearance(block.sourceBefore!));
+      }
       children.push(renderTableBlock(block));
       continue;
     }
@@ -200,6 +210,9 @@ export async function buildWriterDocxDocument(
       const headerAppearance=writerHeaderAppearance(setup);
       const runningHeader=normalizeWriterRunningHeader(setup?.runningHeader);
       const footer=writerFooterAppearance(setup);
+      const measured=setup?.sourceDocxFooter;
+      const separate=!!(measured&&footer.text&&footer.pageNumbers&&measured.textLeft!==undefined&&measured.numberRight!==undefined&&measured.numberRight>measured.textLeft);
+      const footerIndent=measured?.textLeft!==undefined&&setup?Math.max(0,measured.textLeft-setup.marginLeft):undefined;
       return {
         properties: {
           page: createDocxPageProperties(setup),
@@ -220,14 +233,16 @@ export async function buildWriterDocxDocument(
         ...(footer.text || footer.pageNumbers ? {
           footers: { default: new Footer({ children: [new Paragraph({
             spacing: { before: 0, after: 0 },
-            alignment: footer.alignment,
+            alignment: separate?AlignmentType.LEFT:footer.alignment,
+            ...(footerIndent!==undefined?{indent:{left:ptToTwip(footerIndent)}}:{}),
+            ...(separate&&setup?{tabStops:[{type:TabStopType.RIGHT,position:ptToTwip(measured!.numberRight!-setup.marginLeft)}]}:{}),
             children: [new TextRun({
               children: [
                 ...(footer.text ? [footer.text] : []),
-                ...(footer.text && footer.pageNumbers ? [WRITER_FOOTER_SEPARATOR] : []),
-                ...(footer.pageNumbers ? ['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES] : []),
+                ...(footer.text && footer.pageNumbers ? [separate?new Tab():WRITER_FOOTER_SEPARATOR] : []),
+                ...(footer.pageNumbers ? measured?.numberFormat==='slash'?[PageNumber.CURRENT,' / ',PageNumber.TOTAL_PAGES]:['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES] : []),
               ],
-              font: 'Arial', size: ptToHalfPoints(WRITER_HEADER_FONT_SIZE), color: WRITER_HEADER_RULE_COLOR.slice(1),
+              font: 'Arial', size: ptToHalfPoints(measured?.fontSize??WRITER_HEADER_FONT_SIZE), color: WRITER_HEADER_RULE_COLOR.slice(1),
             })],
           })] }) },
         } : sectionIndex>0&&sections.slice(0,sectionIndex).some(s=>{const f=writerFooterAppearance(s.setup);return f.text||f.pageNumbers;})?{footers:{default:new Footer({children:[new Paragraph('')]})}}:{}),
@@ -248,7 +263,7 @@ export async function buildWriterDocxDocument(
 /** Word inherits header/footer from preceding sections unless explicitly
  * replaced. The layout key includes all represented section-level semantics. */
 function sectionLayoutKey(setup:WriterPageSetupV2|undefined){
-  return JSON.stringify([createDocxPageProperties(setup),normalizeWriterRunningHeader(setup?.runningHeader),writerHeaderAppearance(setup),writerFooterAppearance(setup)]);
+  return JSON.stringify([createDocxPageProperties(setup),normalizeWriterRunningHeader(setup?.runningHeader),writerHeaderAppearance(setup),writerFooterAppearance(setup),setup?.sourceDocxFooter]);
 }
 function createDocxPageProperties(pageSetup: WriterPageSetupV2 | undefined) {
   if (!pageSetup) {
@@ -274,7 +289,7 @@ function createDocxPageProperties(pageSetup: WriterPageSetupV2 | undefined) {
       bottom: ptToTwip(Math.max(pageSetup.marginBottom, footer.text || footer.pageNumbers ? WRITER_FOOTER_MIN_BOTTOM_MARGIN : 0)),
       left: ptToTwip(pageSetup.marginLeft),
       ...(pageSetup.runningHeader ? { header: ptToTwip(WRITER_HEADER_TOP) } : {}),
-      ...(footer.text || footer.pageNumbers ? { footer: ptToTwip(WRITER_FOOTER_BOTTOM) } : {}),
+      ...(footer.text || footer.pageNumbers ? { footer: ptToTwip(pageSetup.sourceDocxFooter?Math.max(0,pageSetup.height-pageSetup.sourceDocxFooter.bottom):WRITER_FOOTER_BOTTOM) } : {}),
     },
   };
 }

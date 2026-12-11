@@ -84,7 +84,7 @@ describe('ocrTableDetector', () => {
       makeWord('PUMP', 200, 100, 30, 12),
       makeWord('25', 260, 100, 15, 12),
       makeWord('KW', 280, 100, 20, 12),
-    ];
+    ].map(word=>({...word,pageIndex:1}));
 
     const tables = detectOcrTables({
       words,
@@ -104,6 +104,11 @@ describe('ocrTableDetector', () => {
     expect(table.rows[1].cells[2].text).toBe('10 BAR');
     expect(table.rows[2].cells[1].text).toBe('CENTRIFUGAL PUMP');
     expect(table.rows[2].cells[2].text).toBe('25 KW');
+    // The detector must not launder physical page-zero readings into page one.
+    const foreign=words.map(word=>({...word,pageIndex:0}));
+    expect(detectOcrTables({words:foreign,pageWidth:500,pageHeight:700,pageIndex:1,coordinateOrigin:'top-left'})).toEqual([]);
+    const mixed=detectOcrTables({words:[...words,...foreign.map(word=>({...word,id:'foreign-'+word.id,text:'WRONG'}))],pageWidth:500,pageHeight:700,pageIndex:1,coordinateOrigin:'top-left'});
+    expect(mixed).toHaveLength(1);expect(mixed[0].rows).toEqual(table.rows);
   });
 
   it('handles empty cells gracefully in sparse tables', () => {
@@ -246,4 +251,15 @@ describe('ocrTableDetector', () => {
     });
     expect(rejected).toHaveLength(0);
   });
+});
+
+
+describe('raster table evidence custody and fractional confidence',()=>{
+ const grid=()=>['TAG','PRESSURE','TEMP','P001','001.50','200','P002','-12.5','125'].map((s,i)=>makeWord(s,50+(i%3)*100,100+Math.floor(i/3)*30,35,15,.82));
+ const detect=(words:OcrWord[])=>detectOcrTables({words,pageWidth:600,pageHeight:800,coordinateOrigin:'top-left'});
+ it('CF: signed value preserves fractional uncertainty rather than rounding to a perfect score',()=>{const words=grid();words[7].confidence=.51;const table=detect(words)[0];expect(table.rows[2].cells[1]).toMatchObject({text:'-12.5',confidence:.51});expect(table.confidence).toBeLessThan(.82);});
+ it('CF: duplicate physical word cannot claim either conflicting cell',()=>{const words=grid();const bad={...words[7],text:'12.5',bbox:{...words[7].bbox,x:250}};const tables=detect([...words,bad]);expect(tables.flatMap(t=>t.wordIds??[])).not.toContain(bad.id);});
+ it('CF: invalid geometry never claims a table word',()=>{const words=grid();const id=words[7].id;words[7].bbox.width=0;expect(detect(words).flatMap(t=>t.wordIds??[])).not.toContain(id);});
+ it('GF: legacy percentage is normalized, not published as a fraction above one',()=>{const words=grid().map(w=>({...w,confidence:95}));expect(detect(words)[0].rows[1].cells[1].confidence).toBeCloseTo(.95);});
+ it('GF: empty sparse cell retains zero confidence and no fabricated value',()=>{const words=grid().filter(w=>w.text!=='001.50');expect(detect(words)[0].rows[1].cells[1]).toMatchObject({text:'',confidence:0,wordIds:[]});});
 });

@@ -1,4 +1,5 @@
 import { readNativePageOperators, nativePageImagePaint } from '../document-source/nativePageOperators';
+import { nativePaintNeedsReconciliation,reconcileNativeCanvas,recoverEmptyNativeReading,requiresUnmaskedNativeRecovery,markUnmaskedNativeRecovery } from './layout/nativeRegionVisibility';
 import { readNativePageStructure } from '../document-source/nativePageStructure';
 import { readNativePageTextContent } from '../document-source/nativePageTextContent';
 import {
@@ -176,7 +177,9 @@ export async function loadPdfDocumentForOcrRasterizer(
   pdfBytes: Uint8Array,
 ): Promise<PdfRasterizerDocumentLike> {
   const data = new Uint8Array(pdfBytes);
-  const task = getDocument({ data });
+  // Retain sanitized embedded font metadata only for the dedicated OCR proxy.
+  // The normal viewer retains its existing memory policy; disposal releases this proxy.
+  const task = getDocument({ data, fontExtraProperties: true });
   return task.promise as unknown as Promise<PdfRasterizerDocumentLike>;
 }
 
@@ -269,7 +272,7 @@ export async function rasterizePdfPageForOcr(
       }
     }
 
-    if (input.skipNativePageRaster && !input.region && !input.forceOcr && nativePageResult?.pageType === 'bornDigital') {
+    if (input.skipNativePageRaster && !input.region && !input.forceOcr && nativePageResult?.pageType === 'bornDigital' && !nativePaintNeedsReconciliation(nativePageResult)) {
       const skipped: OcrDiagnostic = {
         level: 'info',
         code: 'OCR_NATIVE_RASTER_SKIPPED',
@@ -351,7 +354,7 @@ export async function rasterizePdfPageForOcr(
         const boxes = readPaintedImageBoxes(page.imageCoordinates, expectedImages, canvas.width, canvas.height);
         paintedImageBoxes=boxes;
         const regionMaskApplied = Boolean(boxes && canvas.maskOutsideImages);
-        if (boxes) canvas.maskOutsideImages?.(boxes);
+        // Mask after source structure has consumed the original painted pixels.
         nativePageResult = {
           ...nativePageResult,
           diagnostics: [
@@ -368,12 +371,6 @@ export async function rasterizePdfPageForOcr(
         };
       }
 
-      const imageBytes = await raceWithAbort(
-        canvas.toBytes(mimeType, quality),
-        input.signal,
-        'encode selected OCR raster',
-      );
-      throwIfAborted(input.signal, 'publish selected OCR raster');
       const pixelToPdfTransform = regionPlan?.pixelToPdfTransform ?? derivePagePixelToPdfTransform({
         viewport,
         rasterWidth: canvas.width,
@@ -408,6 +405,22 @@ export async function rasterizePdfPageForOcr(
           }
         }
       }
+      if(nativePageResult&&!input.region){
+        const before=nativePageResult;
+        const reconciled=reconcileNativeCanvas(before,canvas.context,canvas.width,canvas.height);
+        nativePageResult=recoverEmptyNativeReading(before,reconciled);
+        if(requiresUnmaskedNativeRecovery(before,nativePageResult)){
+          nativePageResult=markUnmaskedNativeRecovery(nativePageResult);
+          paintedImageBoxes=null;
+        }
+      }
+      if(paintedImageBoxes)canvas.maskOutsideImages?.(paintedImageBoxes);
+      const imageBytes = await raceWithAbort(
+        canvas.toBytes(mimeType, quality),
+        input.signal,
+        'encode selected OCR raster',
+      );
+      throwIfAborted(input.signal, 'publish selected OCR raster');
       if (input.region) {
         diagnostics.push({
           level: 'info',

@@ -1,3 +1,8 @@
+import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
+import { invertAffineMatrix } from '../../cad-geometry/matrix';
+import type { OcrAffineTransform } from '../types';
+import { independentSentenceLanes } from './ocrIndependentSentenceLanes';
+import { recoverPairedRowTables } from '../layout/pairedRowStructure';
 import { measuredColumnGutters, type ColumnBoundary } from './ocrColumnGutters';
 import type { PdfRect } from '../../writer-v2/types';
 import type {
@@ -23,6 +28,7 @@ export interface DetectOcrTablesInput {
    * - 'top-left': Screen / raster canvas space (Y increases downwards; top of page has Y=0).
    */
   coordinateOrigin?: 'bottom-left' | 'top-left';
+  viewportTransform?:OcrAffineTransform;
 }
 
 interface RowCandidate {
@@ -39,6 +45,17 @@ interface RowCandidate {
  * structured 2D table matrices (OcrTableBlock) without server or external model dependencies.
  */
 export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
+  const transform=input.viewportTransform;
+  if(transform){
+    const inverse=invertAffineMatrix([...transform]);
+    if(!inverse)return detectOcrTables({...input,viewportTransform:undefined});
+    const project=(r:PdfRect)=>projectRectWithAffineTransform(r,transform);
+    const restore=(r:PdfRect)=>projectRectWithAffineTransform(r,inverse);
+    return detectOcrTables({...input,viewportTransform:undefined,coordinateOrigin:'top-left',
+      words:input.words.map(w=>({...w,bbox:project(w.bbox)})),
+      lines:input.lines?.map(l=>({...l,bbox:project(l.bbox),...(l.rect?{rect:project(l.rect)}:{})}))
+    }).map(t=>({...t,rect:restore(t.rect),bbox:restore(t.bbox??t.rect),rows:t.rows.map(row=>({...row,cells:row.cells.map(c=>({...c,bbox:restore(c.bbox)}))}))}));
+  }
   const {
     words,
     pageIndex = 0,
@@ -53,18 +70,25 @@ export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
   }
 
   // 1. Group words into horizontal row bands based on vertical overlap
-  const rows = clusterWordsIntoRows(words, coordinateOrigin);
+  // Page-local duplicate IDs are ambiguous ownership, not extra readings.
+  // Leave them in the original OCR result instead of claiming a table cell.
+  const local=words.filter(word=>word.pageIndex===pageIndex);
+  const counts=new Map<string,number>();for(const word of local)counts.set(word.id,(counts.get(word.id)??0)+1);
+  const owned=local.filter(word=>counts.get(word.id)===1&&[word.bbox.x,word.bbox.y,word.bbox.width,word.bbox.height].every(Number.isFinite)&&word.bbox.width>0&&word.bbox.height>0);
+  const paired = minColumns <= 2 ? recoverPairedRowTables({words:owned,pageIndex,coordinateOrigin,minRows,minGutterWidth}) : [];
+  const pairedIds=new Set(paired.flatMap(table=>table.wordIds??[]));
+  const rows = clusterWordsIntoRows(owned.filter(word=>!pairedIds.has(word.id)), coordinateOrigin);
   if (rows.length < minRows) {
-    return [];
+    return paired;
   }
 
   // 2. Identify potential table clusters among consecutive rows
-  const tableClusters = findTableClusters(rows, minRows);
+  const tableClusters = findTableClusters(rows, minRows,minGutterWidth);
   if (tableClusters.length === 0) {
-    return [];
+    return paired;
   }
 
-  const detectedTables: OcrTableBlock[] = [];
+  const detectedTables: OcrTableBlock[] = [...paired];
 
   for (let clusterIndex = 0; clusterIndex < tableClusters.length; clusterIndex++) {
     const clusterRows = tableClusters[clusterIndex];
@@ -86,7 +110,7 @@ export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
 
     if (tableBlock && tableBlock.rows.length >= minRows) {
       const validation = validateRectangularOcrTable(tableBlock);
-      if (validation.valid) {
+      if (validation.valid && !independentSentenceLanes(tableBlock,input.lines??[],clusterRows.flatMap(row=>row.words))) {
         detectedTables.push(tableBlock);
       }
     }
@@ -194,7 +218,7 @@ export function validateRectangularOcrTable(
   }
 
   // Reject speculative 2-column splits of continuous wrapped prose paragraphs
-  if (nonEmptyRows.length <= 3 && maxCols === 2) {
+  if (maxCols === 2) {
     const rowWords = nonEmptyRows.map((r) =>
       (r.cells ?? []).map((c) => (c.text ?? '').trim().split(/\s+/).filter(Boolean)),
     );
@@ -208,7 +232,8 @@ export function validateRectangularOcrTable(
       const right = rw[1]?.join(' ') ?? '';
       return /^[a-z]/.test(right) && !/[.?!:]$/.test(left);
     });
-    if (!hasCompactHeaderRow && allCellsLongProse && wrappedAcrossCols) {
+    const continuousLanes=rowWords.slice(1).filter(rw=>rw.every(w=>/^[a-z]/.test(w.join('')))).length;
+    if (!hasCompactHeaderRow && allCellsLongProse && wrappedAcrossCols && (nonEmptyRows.length<=3||continuousLanes>=Math.ceil((rowWords.length-1)/2))) {
       return {
         valid: false,
         reason: 'speculative-wrapped-prose-split',
@@ -284,7 +309,7 @@ function clusterWordsIntoRows(
 /**
  * Finds groups of consecutive rows that have multiple words.
  */
-function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[][] {
+function findTableClusters(rows: RowCandidate[], minRows: number,minGutterWidth:number): RowCandidate[][] {
   const clusters: RowCandidate[][] = [];
   let currentCluster: RowCandidate[] = [];
 
@@ -292,8 +317,23 @@ function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[
     const row = rows[i];
     // Rows in a table cluster should generally have at least 2 words, or be flanked by multi-word rows
     const isMultiWordRow = row.words.length >= 2;
+    const before=rows[i-1],after=rows[i+1];
+    // A sparse data row can be bounded by two corroborating full rows. A
+    // heading, footer or off-lane note cannot be claimed by this evidence.
+    const sparse=row.words.length===1&&currentCluster.length>0&&before&&after&&before.words.length>=2&&after.words.length>=2&&isSparseWitness(row,before,after,minGutterWidth);
 
-    if (isMultiWordRow) {
+    if (isMultiWordRow||sparse) {
+      const prev=currentCluster.at(-1),earlier=currentCluster.at(-2),next=rows[i+1];
+      if(prev&&earlier&&next&&next.words.length>=2){
+        const pitch=(a:RowCandidate,b:RowCandidate)=>Math.abs((a.yMin+a.yMax-b.yMin-b.yMax)/2);
+        const gap=pitch(prev,row),before=pitch(earlier,prev),after=pitch(row,next);
+        // A large empty band is evidence only when both sides establish a
+        // shorter physical row rhythm; don't split a single tall wrapped row.
+        if(before>0&&after>0&&gap>3*Math.max(before,after,prev.height,row.height)){
+          if(currentCluster.length>=minRows)clusters.push(currentCluster);
+          currentCluster=[];
+        }
+      }
       currentCluster.push(row);
     } else {
       if (currentCluster.length >= minRows) {
@@ -308,6 +348,17 @@ function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[
   }
 
   return clusters;
+}
+
+function isSparseWitness(row:RowCandidate,before:RowCandidate,after:RowCandidate,gutter:number):boolean{
+ const center=(r:RowCandidate)=>(r.yMin+r.yMax)/2;
+ const a=Math.abs(center(row)-center(before)),b=Math.abs(center(after)-center(row)),h=Math.max(row.height,before.height,after.height);
+ if(!a||!b||Math.max(a,b)>3.2*h||Math.min(a,b)<.65*Math.max(a,b))return false;
+ const lanes=detectColumnBoundaries([before,after],gutter);
+ if(lanes.length<2)return false;
+ const owns=(w:OcrWord,col:ColumnBoundary)=>w.bbox.x>=col.xMin&&w.bbox.x+w.bbox.width<=col.xMax;
+ const witnesses=lanes.filter(col=>before.words.some(w=>owns(w,col))&&after.words.some(w=>owns(w,col)));
+ return witnesses.length>=2&&witnesses.filter(col=>owns(row.words[0],col)).length===1;
 }
 
 /**
@@ -358,10 +409,12 @@ function buildTableBlock(input: {
       cellWords.sort((a, b) => a.bbox.x - b.bbox.x);
       const text = cellWords.map((w) => w.text).join(' ').trim();
 
-      const confidences = cellWords.map((w) => w.confidence).filter((c) => c > 0);
+      // OCR's shared contract is fractional [0,1]. Legacy percent input
+      // can occur in older imported results. Unknown readings stay unknown.
+      const confidences = cellWords.map(({confidence:c})=>Number.isFinite(c)&&c>=0&&c<=100?(c>1?c/100:c):0);
       const cellConfidence = confidences.length > 0
-        ? Math.round(confidences.reduce((a, b) => a + b, 0) / confidences.length)
-        : (text.length > 0 ? 80 : 0);
+        ? confidences.reduce((a, b) => a + b, 0) / confidences.length
+        : 0;
 
       if (confidences.length > 0) {
         tableConfidenceSum += cellConfidence;
@@ -375,13 +428,16 @@ function buildTableBlock(input: {
         height: Math.round((rowCandidate.yMax - rowCandidate.yMin) * 10) / 10,
       };
 
+      const inkLeft=cellWords.length&&cellWords.every(w=>w.bbox.x>=col.xMin&&w.bbox.x+w.bbox.width<=col.xMax)&&Math.max(...cellWords.map(w=>w.bbox.y))<Math.min(...cellWords.map(w=>w.bbox.y+w.bbox.height))?Math.max(0,Math.min(...cellWords.map(w=>w.bbox.x))-cellBbox.x):undefined;
       cells.push({
+        ...(inkLeft!==undefined?{inferredInkLeft:inkLeft}:{}),
         id: `ocr-cell-${pageIndex}-${tableIndex}-${rIndex + 1}-${cIndex + 1}`,
         text,
         confidence: cellConfidence,
         bbox: cellBbox,
         rowSpan: 1,
         colSpan: 1,
+        wordIds:cellWords.map(w=>w.id),
       });
     }
 
@@ -399,17 +455,18 @@ function buildTableBlock(input: {
   };
 
   const tableConfidence = tableConfidenceCount > 0
-    ? Math.round(tableConfidenceSum / tableConfidenceCount)
-    : 85;
+    ? tableConfidenceSum / tableConfidenceCount
+    : 0;
 
   return {
     id: `ocr-table-${pageIndex}-${tableIndex + 1}`,
     pageIndex,
     type: 'table',
+    rowGeometry:'ink-bands',
     bbox: tableBbox,
     rect: tableBbox,
     confidence: tableConfidence,
-    wordIds: clusterRows.flatMap(({ words }) => words.map(({ id }) => id)),
+    wordIds: tableRows.flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??[])),
     rows: tableRows,
     text: tableRows.map((r) => r.cells.map((c) => c.text).join('\t')).join('\n'),
   };

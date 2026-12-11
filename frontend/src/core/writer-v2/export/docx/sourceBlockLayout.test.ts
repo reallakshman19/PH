@@ -1,0 +1,106 @@
+import {describe,it,expect} from 'vitest';
+import {applySourceBlockLayout,type SourceBlockRect} from './sourceBlockLayout';
+import {WRITER_PAGE_PRESETS} from '../../types';
+import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock,PortableTableBlock} from './types';
+import {buildWriterDocxDocument} from './buildWriterDocxDocument';
+import {createWriterDocxAssetResolver} from './writerDocxAssetResolver';
+import JSZip from 'jszip';
+const setup=WRITER_PAGE_PRESETS.Letter;
+const para=(id:string):PortableParagraphBlock=>({type:'paragraph',elementId:id,pageIndex:0,children:[{text:'Measured source line',style:{fontSize:10,fontFamily:'Arial'}}]});
+const image=(id:string):PortableImageBlock=>({type:'image',elementId:id,pageIndex:0,width:40,height:25,src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kv1sAAAAASUVORK5CYII='});
+const map=(pairs:[string,SourceBlockRect][])=>new Map(pairs);
+describe('source line and leading image layout reconciliation',()=>{
+ it('CF: source-disjoint lateral image anchors without consuming the adjacent lane',()=>{
+  const result=applySourceBlockLayout([para('a'),image('side'),para('b')],map([['a',{x:100,y:100,width:120,height:10}],['side',{x:350,y:95,width:40,height:25}],['b',{x:100,y:150,width:120,height:10}]]),[setup]);
+  expect((result[1] as PortableImageBlock).sourceAnchor).toEqual({x:350,y:95});
+  expect((result[2] as PortableParagraphBlock).typography?.before).toBe(40);
+ });
+ it('CF: revisiting a prior physical band never consumes its vertical gap twice',()=>{
+  const result=applySourceBlockLayout([para('a'),para('b'),para('c'),para('d')],map([['a',{x:100,y:100,width:120,height:10}],['b',{x:100,y:300,width:120,height:10}],['c',{x:350,y:150,width:120,height:10}],['d',{x:350,y:400,width:120,height:10}]]),[setup]);
+  expect((result[2] as PortableParagraphBlock).typography?.before).toBe(0);
+  expect((result[3] as PortableParagraphBlock).typography?.before).toBe(90);
+ });
+ it('GF: isolated mid-page image anchors without consuming its blank band twice',()=>{
+  const result=applySourceBlockLayout([para('a'),image('mid'),para('b')],map([['a',{x:100,y:100,width:200,height:10}],['mid',{x:130,y:140,width:40,height:25}],['b',{x:100,y:220,width:200,height:10}]]),[setup]);
+  expect((result[1] as PortableImageBlock).sourceAnchor).toEqual({x:130,y:140});
+  expect((result[2] as PortableParagraphBlock).typography?.before).toBe(110);
+ });
+ it('CF1: independently positioned leading images are page anchored, not stacked as body text',async()=>{
+  const input:PortableExportBlock[]=[image('a'),image('b'),para('p')];
+  const measured=map([['a',{x:80,y:80,width:40,height:25}],['b',{x:450,y:75,width:40,height:25}],['p',{x:80,y:150,width:200,height:10,lineCount:1,lineInkHeight:10}]]);
+  const output=applySourceBlockLayout(input,measured,[setup]);
+  expect(output[0]).toMatchObject({sourceAnchor:{x:80,y:80}});expect(output[1]).toMatchObject({sourceAnchor:{x:450,y:75}});
+  expect(output[2]).toMatchObject({typography:{before:150-setup.marginTop}});
+  const doc=await buildWriterDocxDocument({blocks:output,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});
+  const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+  expect(xml.match(/<wp:anchor /g)).toHaveLength(2);expect(xml).toContain('<wp:posOffset>1016000</wp:posOffset>');expect(xml).toContain('<wp:posOffset>5715000</wp:posOffset>');
+ });
+ it('CF2: measured line reserve uses only available blank margin, never changes font size',()=>{
+  const input=para('p');const out=applySourceBlockLayout([input],map([['p',{x:100,y:150,width:440,height:40,linePitch:15,lineCount:3,lineInkHeight:10}]]),[setup])[0] as PortableParagraphBlock;
+  expect(out.sourceRightIndent).toBeLessThan(0);expect(out.sourceRightIndent).toBeGreaterThanOrEqual(-10);expect(out.typography?.right).toBe(0);
+  expect(out.children).toEqual(input.children);expect(out.typography?.linePoints).toBe(15);
+ });
+ it('CF3: measured line leading is not added a second time to the next physical gap',()=>{
+  const output=applySourceBlockLayout([para('a'),para('b')],map([['a',{x:100,y:100,width:200,height:40,linePitch:15,lineCount:3,lineInkHeight:10}],['b',{x:100,y:160,width:200,height:10,lineCount:1,lineInkHeight:10}]]),[setup]);
+  expect((output[1] as PortableParagraphBlock).typography?.before).toBe(15);
+ });
+ it('GF1: adjacent column keeps its physical lane boundary',()=>{
+  const output=applySourceBlockLayout([para('p')],map([['p',{x:100,y:100,width:180,height:40,lineCount:3,lineInkHeight:10,laneRight:300}]]),[setup])[0] as PortableParagraphBlock;
+  expect(output.typography?.right).toBe(setup.width-setup.marginRight-300);
+ });
+ it('CF4: measured source pitch is an expanding Word minimum, explicit Writer exact spacing is unchanged',async()=>{
+  const ordinary={...para('ordinary'),typography:{linePoints:10}} as PortableParagraphBlock;
+  const output=applySourceBlockLayout([para('measured')],map([['measured',{x:100,y:100,width:200,height:36,linePitch:12,lineCount:3,lineInkHeight:10}]]),[setup]);
+  expect(output[0]).toMatchObject({sourceLineMinimum:true,typography:{linePoints:12}});
+  const doc=await buildWriterDocxDocument({blocks:[...output,ordinary],assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});
+  const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+  expect(xml).toMatch(/w:line="240"[^>]*w:lineRule="atLeast"|w:lineRule="atLeast"[^>]*w:line="240"/);
+  expect(xml).toMatch(/w:line="200"[^>]*w:lineRule="exact"|w:lineRule="exact"[^>]*w:line="200"/);
+ });
+ it('CF: measured clearance before a table is serialized once, without inserting a table row',async()=>{
+  const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:20,cells:[{width:100,children:[para('cell')]}]}]};
+  const out=applySourceBlockLayout([para('before'),table,para('after')],map([['before',{x:100,y:100,width:100,height:10}],['table',{x:100,y:150,width:100,height:20}],['after',{x:100,y:190,width:100,height:10}]]),[setup]);
+  expect(out[1]).toMatchObject({sourceBefore:40,sourceWidth:100});expect(out[2]).toMatchObject({typography:{before:20}});
+  const doc=await buildWriterDocxDocument({blocks:out,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});
+  const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+  expect(xml).toMatch(/w:line="800"[^>]*w:lineRule="exact"|w:lineRule="exact"[^>]*w:line="800"/);expect(xml.match(/<w:tr(?:\s|>)/g)).toHaveLength(1);
+  expect(table.sourceBefore).toBeUndefined();
+ });
+ it('GF2: overlapping or captioned images remain editable inline content',()=>{
+  const output=applySourceBlockLayout([image('a'),{...image('b'),caption:'Measured caption'},para('p')],map([['a',{x:80,y:130,width:40,height:25}],['b',{x:450,y:75,width:40,height:25}],['p',{x:80,y:150,width:200,height:10}]]),[setup]);
+  expect((output[0] as PortableImageBlock).sourceAnchor).toBeUndefined();expect((output[1] as PortableImageBlock).sourceAnchor).toBeUndefined();
+ });
+});
+
+it('CF: source layout serializes independent measured insets while auto-flow retains ordinary padding',async()=>{
+ const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:40,cells:[{width:100,style:{padding:2,sourceInsets:{top:8,bottom:0,left:5,right:0}},children:[para('cell')]}]}]};
+ const fixed=applySourceBlockLayout([table],map([['table',{x:100,y:100,width:100,height:40}]]),[setup]);
+ const render=async(blocks:PortableExportBlock[])=>{const result=await buildWriterDocxDocument({blocks,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});return(await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');};
+ const fixedXml=await render(fixed),autoXml=await render([table]);
+ expect(fixedXml).toMatch(/<w:top [^>]*w:w="160"/);expect(fixedXml).toMatch(/<w:left [^>]*w:w="100"/);
+ expect(autoXml).toMatch(/<w:top [^>]*w:w="40"/);expect(autoXml).not.toMatch(/<w:top [^>]*w:w="160"/);
+ expect(fixedXml).toContain('Measured source line');expect(table.rows[0].cells[0].style?.padding).toBe(2);
+});
+
+it('CF: continuation page clearance is a real line, not suppressible paragraph-before spacing',async()=>{
+ const next={...para('next'),pageIndex:1};
+ const blocks:PortableExportBlock[]=[para('first'),{type:'pageBreak',fromPageIndex:0,toPageIndex:1},next];
+ const fixed=applySourceBlockLayout(blocks,map([['first',{x:100,y:100,width:100,height:10}],['next',{x:100,y:114,width:100,height:10}]]),[setup,setup]);
+ expect(fixed[0]).not.toHaveProperty('sourceLeadingClearance');expect(fixed[2]).toMatchObject({sourceLeadingClearance:114-setup.marginTop});
+ const doc=await buildWriterDocxDocument({blocks:fixed,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup,setup]});
+ const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+ const tail=xml.slice(xml.indexOf('w:type="page"'));const gap=(114-setup.marginTop)*20;
+ expect(tail).toContain('w:line="'+gap+'"');expect(tail).toContain('w:lineRule="exact"');expect(tail).toContain('w:before="0"');
+ expect((next as PortableParagraphBlock).typography).toBeUndefined();
+});
+it('GF: an ordinary paragraph after a Writer page break retains its existing spacing',async()=>{
+ const ordinary={...para('ordinary'),pageIndex:1,typography:{before:42}} as PortableParagraphBlock;
+ const doc=await buildWriterDocxDocument({blocks:[para('first'),{type:'pageBreak',fromPageIndex:0,toPageIndex:1},ordinary],assets:createWriterDocxAssetResolver([])});
+ const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');expect(xml).toContain('w:before="840"');expect(xml).not.toContain('w:line="840"');
+});
+it('CF: source-only measured alignment preserves native text origin without changing flow alignment',async()=>{
+ const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:40,cells:[{width:100,style:{padding:2,sourceInsets:{left:25,right:0,top:0,bottom:0},sourceAlignment:'left'},children:[{...para('cell'),alignment:'right'}]}]}]};
+ const fixed=applySourceBlockLayout([table],map([['table',{x:100,y:100,width:100,height:40}]]),[setup]);
+ const render=async(blocks:PortableExportBlock[])=>{const result=await buildWriterDocxDocument({blocks,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});return(await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');};
+ const physical=await render(fixed),flow=await render([table]);expect(physical).toContain('w:val="left"');expect(physical).toMatch(/<w:left [^>]*w:w="500"/);expect(flow).toContain('w:val="right"');expect(flow).toMatch(/<w:left [^>]*w:w="40"/);
+});

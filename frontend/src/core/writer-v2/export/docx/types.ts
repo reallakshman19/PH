@@ -37,6 +37,11 @@ export interface PortableParagraphBlock extends PortableBlockSource {
   type: 'paragraph';
   /** Verified linear source equation; ordinary paragraphs do not set this. */
   equationText?: string;
+  sourceRightIndent?: number;
+  /** Source-derived spacing must expand to fit Word glyphs. */
+  sourceLineMinimum?:boolean;
+  /** Measured gap after a physical page break, not ordinary paragraph spacing. */
+  sourceLeadingClearance?:number;
   direction?: 'rtl'|'ltr';
   typography?: WriterParagraphTypography;
   alignment?: PortableTextAlignment;
@@ -46,6 +51,10 @@ export interface PortableParagraphBlock extends PortableBlockSource {
 
 export interface PortableHeadingBlock extends PortableBlockSource {
   type: 'heading';
+  sourceRightIndent?: number;
+  sourceLineMinimum?:boolean;
+  /** Measured gap after a physical page break, not ordinary paragraph spacing. */
+  sourceLeadingClearance?:number;
   typography?: WriterParagraphTypography;
   tag: PortableHeadingTag;
   direction?: 'rtl'|'ltr';
@@ -102,6 +111,10 @@ export interface PortableTableCellStyle {
 
   backgroundColor?: string;
   padding?: number;
+  /** Independently measured source text inset, used by physical-layout export. */
+  sourceInsets?:Partial<Record<'top'|'bottom'|'left'|'right',number>>;
+  /** Physical-layout alignment can differ from inferred editable flow alignment. */
+  sourceAlignment?:'left'|'center'|'right';
 
   borders?: {
     top?: PortableTableBorder;
@@ -115,6 +128,10 @@ export interface PortableTableBlock extends PortableBlockSource {
   type: 'table';
   /** Measured logical column widths in points, including covered grid slots. */
   columnWidths?: number[];
+  /** Source-layout mode only: measured outer table width and indentation. */
+  sourceWidth?:number;
+  sourceIndent?:number;
+  sourceBefore?:number;
   rows: Array<{
     repeatHeader?: boolean;
     cantSplit?: boolean;
@@ -136,6 +153,10 @@ export interface PortableTableBlock extends PortableBlockSource {
 }
 
 export interface PortableImageBlock extends PortableBlockSource {
+  sourceIndent?:number;
+  sourceBefore?:number;
+  /** Physical page-relative position for independently placed leading images. */
+  sourceAnchor?:{x:number;y:number};
   type: 'image';
 
   /**

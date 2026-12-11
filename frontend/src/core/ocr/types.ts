@@ -50,9 +50,11 @@ export type OcrDiagnosticCode =
   | 'OCR_NATIVE_RASTER_SKIPPED'
   | 'LOW_CONFIDENCE_WORDS'
   | 'OCR_ENGINE_FAILED'
+  | 'OCR_ENGINEERING_LITERAL_REVIEW'
   | 'OUT_OF_PAGE_BBOX'
   | 'EMPTY_TEXT'
   | 'TABLE_EXTRACTION_PARTIAL'
+  | 'OCR_NATIVE_RENDER_DISAGREEMENT'
   | 'UNSUPPORTED_LANGUAGE'
   | 'CORRECTION_APPLIED'
   | 'INVALID_OCR_RESULT'
@@ -107,6 +109,8 @@ export interface OcrWord {
   pageIndex: number;
   text: string;
   normalizedText: string;
+  /** Measured raster script hypothesis; raw reading remains authoritative until correction. */
+  engineeringScriptAlternative?:import('./engines/engineeringScriptGeometry').EngineeringScriptAlternative;
   confidence: number;
   bbox: PdfRect;
   lineId?: string;
@@ -152,6 +156,8 @@ export interface OcrBaseBlock {
   nativeTextRuns?: NativeOcrTextRun[];
   headingLevel?:1|2|3|4|5|6;
   source?: string;
+  /** A raster block contained in a verified painted-image placement. */
+  sourceImageOrdinal?: number;
 }
 
 export interface OcrBlock extends OcrBaseBlock {
@@ -162,6 +168,8 @@ export interface OcrTableBlock extends OcrBaseBlock {
   type: 'table';
   rows: OcrTableRow[];
   readingWarnings?: string[];
+  /** Inferred row bounds are text-ink bands, not measured ruling edges. */
+  rowGeometry?:'ink-bands';
 }
 
 export interface OcrTableRow {
@@ -173,6 +181,14 @@ export interface OcrTableCell {
   id: string;
   /** Measured native run identities; scoped to the immutable page revision. */
   sourceRunIds?: string[];
+  /** Recognized word identities in physical cell reading order. */
+  wordIds?:string[];
+  /** Render reconciliation removed the stored reading, not the physical cell. */
+  sourceVisibility?:'suppressed'|'raster-recovered';
+  /** Display-space leading clearance of a measured single-line OCR cell. */
+  inferredInkLeft?:number;
+  /** Source appearance from measured native paint, not a guessed header style. */
+  sourceStyle?: import('../writer-v2/types').WriterTableCellStyle;
   /** Source text with measured script formatting; concatenated runs equal text. */
   runs?: import('../../../packages/table-pro/src/content.js').TextRun[];
   text: string;

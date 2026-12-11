@@ -17,6 +17,14 @@ function complex():OcrTableBlock{
  ]};
 }
 describe('shared OCR table import',()=>{
+ it('uses borderless inferred source styling without overriding witnessed source paint or changing ordinary grids',()=>{
+  const source=complex();source.id='native-borderless-0-caption';source.source='native-pdf';source.rows[1].cells[0].sourceStyle={fontFamily:'Arial',borders:{bottom:{style:'single',color:'#112233',width:1}}};
+  const before=JSON.stringify(source),data=importOcrTable(source).data;
+  expect(data.defaultCellStyle?.borders?.top?.style).toBe('none');
+  expect(data.rows[1].cells[0].style?.borders?.bottom).toEqual({style:'single',color:'#112233',width:1});
+  expect(importOcrTable(complex()).data.defaultCellStyle?.borders?.top?.style).toBe('single');
+  expect(JSON.stringify(source)).toBe(before);
+ });
  it('retains merged headings, rowspan ownership and sparse column alignment',()=>{
   const source=complex(),data=ocrTableBlockToWriterTableData(source);
   expect(data.hasHeaderRow).toBe(false);
@@ -26,6 +34,12 @@ describe('shared OCR table import',()=>{
   expect(data.rows[2].cells[1].text).toBe('');
   expect(data.rows[2].cells[2].text).toBe('D');
   expect(getWriterTableFlowGroups(data)).toEqual([{start:0,end:1},{start:1,end:3}]);
+ });
+ it('recovers a covered row minimum from measured rowspan without inventing uniform row height',()=>{
+  const source=complex();source.rows[2].cells=[];source.rows[1].cells[0].bbox.height=52;
+  const result=importOcrTable(source).data;
+  expect(result.rows[1].height).toBe(20);expect(result.rows[2].height).toBe(32);
+  expect(result.rows[2].cells[0].mergedInto).toEqual({rowIndex:1,columnIndex:0});
  });
  it('retains the same topology through optional review, edits and conversion',()=>{
   const source=complex();
@@ -92,4 +106,25 @@ describe('shared OCR table import',()=>{
   expect(result.element.rect).toEqual(region.bbox);
   expect(result.element.tableData?.rows[0].cells.map(c=>c.text)).toEqual(['OCR','corrected','']);
  });
+});
+
+it('CF: inferred borderless pitch retains sparse blank cells without false warning fill',()=>{
+ const source:OcrTableBlock={id:'native-borderless-0-pitch',source:'native-pdf',type:'table',rect:{x:0,y:20,width:100,height:90},rows:[20,60,100].map((y,i)=>({id:'row'+i,cells:[cell('a'+i,'TAG'+i,0,y,50,10),cell('b'+i,i===1?'':'12.50',50,y,50,10)]}))};
+ const result=importOcrTable(source).data;
+ expect(result.rows.map(r=>r.height)).toEqual([40,40,10]);
+ expect(result.rows[1].cells[1].text).toBe('');expect(result.rows[1].cells[1].style?.backgroundColor).toBeUndefined();
+ expect(result.rows[0].cells[1].style?.backgroundColor).toBe('#FEF3C7');
+ expect(importOcrTable({...source,id:'ordinary'}).data.rows.map(r=>r.height)).toEqual([10,10,10]);
+});
+
+it('CF: inferred raster row bands retain physical pitch and word-owned horizontal clearance',()=>{
+ const source:OcrTableBlock={id:'raster-table',type:'table',rowGeometry:'ink-bands',rect:{x:0,y:20,width:100,height:90},rows:[20,60,100].map((y,i)=>({id:'r'+i,cells:[cell('a'+i,'TAG'+i,0,y,50,10,{wordIds:['wa'+i],inferredInkLeft:3}),cell('b'+i,i===1?'':'−12.50',50,y,50,10,{wordIds:i===1?[]:['wb'+i],inferredInkLeft:17})]}))};
+ const data=importOcrTable(source).data;
+ expect(data.rows.map(r=>r.height)).toEqual([40,40,10]);expect(data.rows[0].cells[1].style?.sourceInsets?.left).toBe(17);expect(data.rows[0].cells[1].text).toBe('−12.50');expect(data.rows[1].cells[1].style?.sourceInsets).toBeUndefined();
+ const ruled=importOcrTable({...source,source:'native-pdf'}).data;
+ expect(ruled.rows.map(r=>r.height)).toEqual([10,10,10]);expect(ruled.rows[0].cells[1].style?.sourceInsets).toBeUndefined();
+});
+it('GF: absent word ownership or invalid ink clearance never creates positioned text',()=>{
+ const source:OcrTableBlock={id:'raster',type:'table',rowGeometry:'ink-bands',rect:{x:0,y:0,width:100,height:40},rows:[{id:'r',cells:[cell('a','A',0,0,50,10,{inferredInkLeft:10}),cell('b','B',50,0,50,10,{wordIds:['b'],inferredInkLeft:60})]}]};
+ expect(importOcrTable(source).data.rows[0].cells.every(c=>!c.style?.sourceInsets)).toBe(true);
 });

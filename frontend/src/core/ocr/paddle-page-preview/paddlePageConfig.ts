@@ -244,3 +244,9 @@ export function needsCompactPaddlePageDetector(frame: { width: number; height: n
     return true;
   }
 }
+
+/** Opt-in user-selected word region: bypass DB text localization only, not the recognizer. */
+export const paddleSelectedWordConfig = {
+ ...paddleCropConfig,
+ pipeline:{...paddleCropConfig.pipeline,selectedWordCrop:true},
+} as const satisfies WorkerModelConfiguration;

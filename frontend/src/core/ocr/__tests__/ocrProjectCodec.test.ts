@@ -217,6 +217,42 @@ describe('ocrProjectCodec', () => {
     expect(second?.regions[1].geometryProvenance).toBe('pdf-user-space-v2');
   });
 
+  it('detaches foreign OCR records on archive read without rewriting their source', async () => {
+    const doc = 'actual-source';
+    const payload = createOcrProjectPayload({ documentFingerprint: doc,
+      regions: [makeRegion(doc)], corrections: [makeCorrection(doc)] });
+    const zip = new JSZip();
+    await writeOcrProjectPayloadToZip(zip, payload);
+    const foreign = { ...makeRegion('foreign-source'), id: 'foreign-region' };
+    zip.file('ocr/regions.json', JSON.stringify([...payload.regions, foreign]));
+    zip.file('ocr/corrections.json', JSON.stringify([makeCorrection('foreign-source')]));
+    const reopened = await readOcrProjectPayloadFromZip(zip);
+    expect(reopened?.regions).toEqual(payload.regions);
+    expect(reopened?.corrections).toEqual([]);
+    expect(reopened?.manifest.counts.regions).toBe(1);
+    expect(reopened?.admissionNotice).toContain('Foreign source');
+    expect(JSON.parse(await zip.file('ocr/regions.json')!.async('text'))[1].documentFingerprint).toBe('foreign-source');
+  });
+
+  it('checks foreign insertion ownership independently of valid marked regions', async () => {
+    const doc = 'same-source';
+    const payload = createOcrProjectPayload({ documentFingerprint: doc, regions: [makeRegion(doc)],
+      writerInsertionQueue: createOcrWriterInsertionQueue([createOcrWriterInsertionCandidate({
+        source: 'ocrRegion', element: makeWriterElement(doc),
+      })]) });
+    const zip = new JSZip();
+    await writeOcrProjectPayloadToZip(zip, payload);
+    const queue = payload.writerInsertionQueue;
+    const foreign = {...queue.candidates[0], id: 'foreign-insertion',
+      element: {...queue.candidates[0].element, documentFingerprint: 'different-source'}};
+    zip.file('ocr/writer-insertion-queue.json', JSON.stringify({candidates:[...queue.candidates, foreign]}));
+    const reopened = await readOcrProjectPayloadFromZip(zip);
+    expect(reopened?.regions).toEqual(payload.regions);
+    expect(reopened?.writerInsertionQueue.candidates).toEqual(queue.candidates);
+    expect(reopened?.manifest.counts.writerInsertionCandidates).toBe(1);
+    expect(reopened?.admissionNotice).toContain('Foreign source');
+  });
+
   it('returns null when ZIP has no OCR manifest', async () => {
     const zip = new JSZip();
 

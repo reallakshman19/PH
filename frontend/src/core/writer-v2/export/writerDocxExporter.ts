@@ -1,3 +1,4 @@
+import { applySourceBlockLayout,type SourceBlockRect } from './docx/sourceBlockLayout';
 import { throwIfAborted } from '../../cancellation/operationCancellation';
 import type { WriterPageSetupV2 } from '../types';
 import type {
@@ -23,9 +24,11 @@ export interface WriterDocxExporterInput {
   /** Explicit physical page scope for a reconstructed source document. */
   sourcePageCount?:number;
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
+  sourceRects?:ReadonlyMap<string,SourceBlockRect>;
   sourceEquations?: ReadonlyMap<string,string>;
   sourceRepeatHeaders?:ReadonlySet<string>;
   sourceTableContinuations?:readonly SourceTableContinuation[];
+  sourceContinuationCaptionsOutsideTable?:boolean;
   signal?: AbortSignal;
 }
 
@@ -53,8 +56,8 @@ export async function exportWriterDocx(
     }
     return block;
   });
-  const reflow=input.sourceTableContinuations?.length&&!input.sourcePageSetups?reflowContinuedSourceTables(prepared,input.sourceTableContinuations):{blocks:prepared,joined:0};
-  const blocks=reflow.blocks;
+  const reflow=input.sourceTableContinuations?.length&&!input.sourcePageSetups?reflowContinuedSourceTables(prepared,input.sourceTableContinuations,input.sourceContinuationCaptionsOutsideTable):{blocks:prepared,joined:0};
+  const blocks=input.sourcePageSetups&&input.sourceRects?applySourceBlockLayout(reflow.blocks,input.sourceRects,input.sourcePageSetups):reflow.blocks;
   const documentResult = await buildWriterDocxDocument({
     blocks: blocks.map(block=>{
       const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;

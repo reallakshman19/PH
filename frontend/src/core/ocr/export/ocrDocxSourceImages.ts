@@ -1,3 +1,4 @@
+import { imageOwnedTextForLayout } from '../layout/imageRegionOwnership';
 import { associateDocxFigureCaptions } from './ocrDocxFigureCaptions';
 import { resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
 import type { OcrDocumentResult,OcrAnyBlock } from '../types';
@@ -20,6 +21,9 @@ export interface OcrDocxSourceOptions {
  preserveSourcePageGeometry?:boolean;
  /** Opt-in continuous editable tables; physical source records stay unchanged. */
  reflowContinuedTables?:boolean;
+ continuationCaptionsOutsideTable?:boolean;
+ /** Explicit layout-mode choice; default leaves OCR editable. */
+ deduplicateImageText?:boolean;
 }
 function pngDataUrl(bytes:Uint8Array){
  let binary='';
@@ -57,7 +61,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
    if(page.geometryProvenance!=='pdf-user-space-v2'){
     warnings.push('Page '+(pageIndex+1)+': image coordinates lack source PDF provenance.');continue;
    }
-   const markers:OcrAnyBlock[]=[],byMarker=new Map<string,WriterElementV2>();
+   const markers:OcrAnyBlock[]=[],byMarker=new Map<string,WriterElementV2>(),successfulOrdinals=new Set<number>();
    for(const [ordinal,rect] of regions.entries()){
     throwIfAborted(options.signal,'export source image placement');
     try{
@@ -71,6 +75,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
      const id='source-image-'+(page.pageId??pageIndex)+':'+ordinal;
      const display=page.viewportTransform?projectRectWithAffineTransform(rect,page.viewportTransform):rect;
      markers.push({id,type:'figure',rect,bbox:rect,source:'native-image-placement'});
+     successfulOrdinals.add(ordinal);
      byMarker.set(id,{id,documentFingerprint:result.documentFingerprint,pageIndex,...(page.pageId?{pageId:page.pageId}:{}),
        type:'imageBox',imageAssetId:assetId,rect:{...rect,width:display.width,height:display.height},
        plainText:'Source image placement '+(ordinal+1),style:{zIndex:0},createdAt:result.createdAt,updatedAt:result.createdAt,locked:false,hidden:false});
@@ -80,6 +85,9 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
     const blocks=sortOcrBlocksInReadingOrder([...page.blocks,...markers],{viewportTransform:page.viewportTransform,geometryProvenance:page.geometryProvenance});
     const captions=associateDocxFigureCaptions(page,blocks,new Set(byMarker.keys()));
     const consumed=new Set([...captions.values()].map(c=>c.id));
+    const imageOwned=options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
+    if(imageOwned.size)warnings.push('Page '+(pageIndex+1)+': '+imageOwned.size+' image-owned OCR text block(s) represented by their source image in layout mode. Editable OCR remains available in auto-flow and OCR review.');
+    for(const id of imageOwned)consumed.add(id);
     const retained=blocks.filter(block=>!consumed.has(block.id));
     pages[index]={...page,blocks:retained,structureReadingOrder:true};
     for(const [order,block] of retained.entries()){

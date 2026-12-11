@@ -3,12 +3,12 @@ import {downloadBlob} from '../../document/download';
 import type {OcrDocumentResult} from '../types';
 import type {OcrDocxSourceOptions} from './ocrDocxSourceImages';
 
-type WordOptions={preserveSourcePageGeometry:boolean;reflowContinuedTables:boolean};
+type WordOptions={preserveSourcePageGeometry:boolean;reflowContinuedTables:boolean;deduplicateImageText:boolean;continuationCaptionsOutsideTable:boolean};
 /** Same user-configurable options for both existing Download DOCX and the
  * File command. The initial choices are the existing export UI choices. */
-export const useOcrWordOptions=create<WordOptions>(()=>({preserveSourcePageGeometry:false,reflowContinuedTables:false}));
+export const useOcrWordOptions=create<WordOptions>(()=>({preserveSourcePageGeometry:false,reflowContinuedTables:false,deduplicateImageText:false,continuationCaptionsOutsideTable:false}));
 export function chooseOcrWordOption(option:keyof WordOptions,checked:boolean){
- useOcrWordOptions.setState(current=>({...current,[option]:checked,...(checked?{[option==='preserveSourcePageGeometry'?'reflowContinuedTables':'preserveSourcePageGeometry']:false}:{})}));
+ useOcrWordOptions.setState(current=>({...current,[option]:checked,...(checked&&(option==='preserveSourcePageGeometry'||option==='reflowContinuedTables')?{[option==='preserveSourcePageGeometry'?'reflowContinuedTables':'preserveSourcePageGeometry']:false}:{})}));
 }
 export async function downloadOcrDocx(input:{result:OcrDocumentResult;title?:string|null;partial:boolean;source?:OcrDocxSourceOptions;signal:AbortSignal;isCurrent?:()=>boolean}):Promise<string|undefined>{
  const {result,title,partial,source,signal,isCurrent}=input;

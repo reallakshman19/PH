@@ -136,3 +136,17 @@ describe('recognized OCR structure', () => {
     expect(blocks.map(({ type }) => type)).toEqual(['equation', 'equation']);
   });
 });
+
+it('retains distinct editable prose before and after a claimed table and discards stale mixed line IDs',()=>{
+ const head=sample('before','Before schedule',10,300,90),tail=sample('after','After schedule',10,80,90);
+ const table=[sample('h1','TAG',10,160,23),sample('h2','MASS',95,160,22),sample('h3','VALUE',173,160,25),sample('a1','P001',10,145,27),sample('a2','001.5',95,145,20),sample('a3','24',173,145,11),sample('b1','P002',10,130,27),sample('b2','−12.5',95,130,22),sample('b3','12',173,130,11)];
+ const source=[head,...table,tail],words=source.map(s=>s.word);
+ const stale={...head.line,id:'mixed-line',wordIds:[head.word.id,table[0].word.id]};
+ const rect={x:10,y:80,width:200,height:230};
+ const result=structureRecognizedOcrPage({pageIndex:0,width:400,height:350,words,lines:[...source.map(s=>s.line),stale],detectTables:true,blocks:[{id:'source',type:'paragraph',rect,wordIds:words.map(w=>w.id),lineIds:[head.line.id,tail.line.id,stale.id],text:words.map(w=>w.text).join(' ')}]});
+ const prose=result.filter(b=>b.type==='paragraph');
+ expect(prose.map(b=>b.text)).toEqual(['Before schedule','After schedule']);
+ expect(prose.map(b=>b.lineIds)).toEqual([[head.line.id],[tail.line.id]]);
+ expect(new Set(result.flatMap(b=>b.wordIds??[])).size).toBe(words.length);
+ expect(result.find(b=>b.type==='table')?.text).toContain('−12.5');
+});

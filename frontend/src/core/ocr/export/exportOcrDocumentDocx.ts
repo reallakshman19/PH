@@ -1,5 +1,9 @@
 import { throwIfAborted } from '../../cancellation/operationCancellation';
 import { indexOcrSourcePages, sourcePageAlternativeText, sourceUnrepresentedText } from '../ocrPageSourceIndex';
+import { inferRunningFurniture } from '../layout/runningFurniture';
+import { createSourceBlockGeometryMeasurer } from '../layout/sourceBlockGeometry';
+import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
+import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import type { OcrDocumentResult } from '../types';
 import { convertOcrDocumentToWriterElementsAsync } from '../ocrDocumentToWriterV2';
@@ -19,7 +23,9 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  throwIfAborted(options.signal,'project Word source');
  const entries=buildPhysicalExportEntries(canonical);
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
- const conversion=await convertOcrDocumentToWriterElementsAsync(source.result,{continuationEvidence:result},options.signal);
+ const furniture=options.preserveSourcePageGeometry?inferRunningFurniture(source.result.pages):new Map();
+ const layoutPages=source.result.pages.map(page=>{const f=furniture.get(page);return f?{...page,blocks:page.blocks.filter(b=>!f.ids.has(b.id))}:page;});
+ const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export'},options.signal);
  const elements=[...conversion.elements,...source.images].flatMap(element=>{
   const pageIndex=ordinal.get(element.pageIndex);
   return pageIndex===undefined?[]:[{...element,pageIndex}];
@@ -58,11 +64,39 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   elements.push({id:'source-coverage-'+entry.sourcePageIndex,documentFingerprint:result.documentFingerprint,pageIndex:index,
    type:'richTextBox',rect:{x:0,y:0,width:1,height:1},plainText:marker.replace(/^> /,''),style:{zIndex:0},createdAt:timestamp,updatedAt:timestamp,locked:false,hidden:false});
  }
- const sourcePageSetups=options.preserveSourcePageGeometry?entries.map(entry=>sourceDocxPageSetup(entry.page)):undefined;
+ const originalByIndex=new Map(source.result.pages.map(p=>[p.pageIndex,p]));
+ const layoutByIndex=new Map(layoutPages.map(p=>[p.pageIndex,p]));
+ const sourcePageSetups=options.preserveSourcePageGeometry?entries.map(entry=>{
+  const sourcePage=originalByIndex.get(entry.sourcePageIndex);
+  const page=layoutByIndex.get(entry.sourcePageIndex)??entry.page;
+  const setup=sourceDocxPageSetup(page);
+  if(!setup)return undefined;
+  const furnitureSetup=sourcePage?furniture.get(sourcePage)?.setup:undefined;
+  const footer=furnitureSetup?.sourceDocxFooter;
+  // Reserve the measured footer band plus one line of clearance, not the
+  // generic 72pt margin. Source body retains its original editable text.
+  const marginBottom=footer&&footer.top>0&&footer.bottom<=setup.height&&footer.bottom>footer.top?
+   Math.min(setup.marginBottom,Math.max(36,setup.height-footer.top+(footer.fontSize??footer.bottom-footer.top))):setup.marginBottom;
+  return {...setup,...furnitureSetup,marginBottom};
+ }):undefined;
+ const orderedLayoutPages=new Map(layoutPages.map(p=>[p.pageIndex,sortPageBlocksInReadingOrder(p)]));
+ const geometryMeasurers=options.preserveSourcePageGeometry?new Map([...orderedLayoutPages].map(([index,page])=>[index,createSourceBlockGeometryMeasurer(page)])):undefined;
+ const sourceRects=options.preserveSourcePageGeometry?new Map(elements.flatMap(element=>{
+  const entry=entries[element.pageIndex],page=entry?.page;
+  if(!page?.viewportTransform||element.id.startsWith('source-')&&element.type!=='imageBox')return [];
+  const sourcePage=orderedLayoutPages.get(entry.sourcePageIndex);
+  const sourceBlock=sourcePage?.blocks[element.docxOrder??-1];
+  const measured=element.type==='imageBox'?page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]:sourceBlock?.rect;
+  if(!measured)return [];
+  const projected=projectRectWithAffineTransform(measured,page.viewportTransform);
+  return [[element.id,sourceBlock&&sourcePage&&element.type!=='imageBox'?(geometryMeasurers?.get(entry.sourcePageIndex)?.(sourceBlock,projected)??projected):projected] as const];
+ })):undefined;
+ if(furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
- const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourcePageSetups,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,signal:options.signal});
+ const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourcePageSetups,sourceRects,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,sourceContinuationCaptionsOutsideTable:options.continuationCaptionsOutsideTable,signal:options.signal});
  if(options.reflowContinuedTables){
   const candidates=conversion.sourceTableContinuations?.length??0;
+  if(options.continuationCaptionsOutsideTable&&output.joinedSourceContinuations)warnings.push('Continuation captions retained as editable paragraphs before the joined grid; their original mid-table positions are not preserved.');
   warnings.push('Continuous table export: '+(output.joinedSourceContinuations??0)+' of '+candidates+' explicit continuation(s) reflowed. Original captions and rows retained; physical page breaks inside joined tables are not preserved. Incompatible fragments remain separate.');
  }
  return {...output,sourcePageCount:entries.length,warnings};

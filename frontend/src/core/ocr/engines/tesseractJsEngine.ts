@@ -1,3 +1,8 @@
+import {recoverStraightRulePass} from './recoverStraightRulePass';
+import {rasterRuledTables,type RasterRuleEvidence} from '../tables/rasterRuledTables';
+import {hasSeparatedRecognitionLanes,preservesRecognitionEvidence} from './recognitionPassGeometry';
+import { inferEngineeringScripts } from './engineeringScriptGeometry';
+import { engineeringLiteralReview } from './engineeringLiteralReview';
 import { hasVerifiedImageSupplement } from '../ocrImageSupplementEvidence';
 import type { PdfRect } from '../../writer-v2/types';
 import type {
@@ -97,6 +102,7 @@ export interface TesseractWorkerLike {
 }
 
 export interface TesseractRecognizeData {
+  rasterRuleEvidence?:RasterRuleEvidence;
   text?: string;
   confidence?: number;
   words?: TesseractTextNode[];
@@ -109,6 +115,7 @@ export interface TesseractTextNode {
   text?: string;
   confidence?: number;
   bbox?: TesseractBbox;
+  symbols?: TesseractTextNode[];
   words?: TesseractTextNode[];
   lines?: TesseractTextNode[];
   paragraphs?: TesseractTextNode[];
@@ -170,7 +177,7 @@ function replaceWeakTextBlock(
     const y = (bbox.y0 + bbox.y1) / 2;
     return !(x >= left && x < left + width && y >= top && y < top + height);
   });
-  if (outsideRegion) return primary;
+  if (outsideRegion||!preservesRecognitionEvidence(selected.words,fallbackWords)) return primary;
   const confidence = recognitionConfidencePercent(fallbackWords);
   if (confidence <= selected.confidence) return primary;
   const best = selectBestRecognitionPass(
@@ -267,6 +274,7 @@ export function createTesseractJsEngine(
                 language,
                 detectTables: input.profile.detectTables,
                 minTableRows: input.profile.id === 'clean-scan' ? 3 : undefined,
+                reviewEngineeringLiterals: input.profile.id==='table-heavy'||input.profile.domainLexicon==='engineering'||(input.profile.domainLexicon===undefined&&input.profile.id==='engineering-drawing'),
               }),
             );
           } catch (error) {
@@ -312,6 +320,7 @@ export function tesseractDataToOcrPageResult(input: {
   language: string;
   detectTables?: boolean;
   minTableRows?: number;
+  reviewEngineeringLiterals?:boolean;
 }): OcrPageResult {
   const measured = Boolean(input.page.pixelToPdfTransform);
   const recognizedNodes = collectTesseractWords(input.data, !measured);
@@ -382,6 +391,7 @@ export function tesseractDataToOcrPageResult(input: {
   const blocks = structureRecognizedOcrPage({
     pageIndex: input.page.pageIndex, width: input.page.width, height: input.page.height,
     words, lines,
+    ruledTables:input.detectTables===false?undefined:rasterRuledTables(input.page,words,input.data.rasterRuleEvidence),
     blocks: input.page.region ? rawBlocks.filter((block) => block.text?.trim()) : rawBlocks,
     detectTables: input.detectTables ?? true, minTableRows: input.minTableRows,
     viewportTransform: input.page.pixelToPdfTransform ? viewportTransform : undefined,
@@ -419,7 +429,7 @@ export function tesseractDataToOcrPageResult(input: {
     ...(unlocatedText.length?{unlocatedText}:{}),
     lines,
     blocks,
-    diagnostics: unlocatedText.length?[{level:'warning',code:'INVALID_OCR_RESULT',pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning',code:'OCR_MIXED_IMAGE_NO_TEXT',pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[],
+    diagnostics: [...(input.reviewEngineeringLiterals?engineeringLiteralReview(words,input.page.pageIndex):[]),...(unlocatedText.length?[{level:'warning' as const,code:'INVALID_OCR_RESULT' as const,pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning' as const,code:'OCR_MIXED_IMAGE_NO_TEXT' as const,pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[])],
     pageNumber: input.page.pageIndex + 1,
   };
 }
@@ -551,13 +561,15 @@ export function createDefaultTesseractRecognizer(input: {
           || profileId === 'engineering-drawing'
           || profileId === 'low-quality-scan'
         );
-        const selected = isMultiPassActive && !isRegionCrop && !userPreferredPsm && profileId !== 'engineering-drawing'
+        const separated=isMultiPassActive&&!userPreferredPsm&&hasSeparatedRecognitionLanes(words);
+        const layoutRetry=separated&&(primaryPsm===TESSERACT_PSM.AUTO||primaryPsm===TESSERACT_PSM.SPARSE_TEXT);
+        const selected = isMultiPassActive && !layoutRetry && !isRegionCrop && !userPreferredPsm && profileId !== 'engineering-drawing'
           ? weakTextBlock(data, page)
           : undefined;
 
         if (
           isMultiPassActive
-          && (selected || shouldTriggerMultiPass({
+          && (selected || layoutRetry || shouldTriggerMultiPass({
             wordsCount: words.length,
             averageConfidence: avgConf,
             primaryPsm,
@@ -565,8 +577,8 @@ export function createDefaultTesseractRecognizer(input: {
           }))
         ) {
           try {
-            const fallbackPsm = selected ? TESSERACT_PSM.SINGLE_BLOCK
-              : userPreferredPsm ?? determineFallbackPsm(primaryPsm, isRegionCrop);
+            const fallbackPsm = selected ? (hasSeparatedRecognitionLanes(selected.words)?TESSERACT_PSM.SPARSE_TEXT:TESSERACT_PSM.SINGLE_BLOCK)
+              : userPreferredPsm ?? (layoutRetry?determineFallbackPsm(primaryPsm,false):determineFallbackPsm(primaryPsm,isRegionCrop));
             if (worker.setParameters) {
               await raceWithAbort(
                 worker.setParameters({
@@ -597,7 +609,7 @@ export function createDefaultTesseractRecognizer(input: {
                 { wordsCount: fallbackWords.length, averageConfidence: fallbackAvgConf, text: fallbackData.text },
               );
 
-              if (best === 'B') {
+              if (best === 'B' && preservesRecognitionEvidence(words,fallbackWords)) {
                 data = fallbackData;
               }
             }
@@ -609,6 +621,11 @@ export function createDefaultTesseractRecognizer(input: {
           }
         }
 
+        // User-selectable table-heavy multi-pass profile: a corroborated printed
+        // grid warrants rule-only raster recovery even when initial OCR confidence is high.
+        if(isMultiPassActive&&profileId==='table-heavy'&&!isRegionCrop&&!userPreferredPsm){
+          data=await recoverStraightRulePass({page,data,worker,signal,preserveSpaces:shouldPreserveSpaces,collectWords:collectTesseractWords,confidence:recognitionConfidencePercent});
+        }
         if (domainLexicon === 'engineering' || (domainLexicon === undefined && profileId === 'engineering-drawing')) {
           data = applyEngineeringDictionaryToTesseractData(data);
         }
@@ -785,6 +802,7 @@ function tesseractNodeToOcrWord(input: {
   blockId?: string;
 }): OcrWord {
   const text = sanitizeOcrText(input.node.text ?? '');
+  const engineeringScriptAlternative=input.page.pixelToPdfTransform?inferEngineeringScripts(text,input.node.symbols):undefined;
   const bbox = tesseractBboxToPdfRect(
     input.node.bbox,
     input.page,
@@ -796,6 +814,7 @@ function tesseractNodeToOcrWord(input: {
     pageIndex: input.page.pageIndex,
     text,
     normalizedText: normalizeOcrText(text),
+    ...(engineeringScriptAlternative?{engineeringScriptAlternative}:{}),
     confidence: normalizeTesseractConfidence(input.node.confidence),
     bbox,
     lineId: input.lineId,
@@ -1214,7 +1233,9 @@ function sanitizeOcrText(
     if (code >= 14 && code <= 31) continue;
     result += text[i];
   }
-  return result.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  // Canonical Unicode composition preserves superscripts, subscripts and
+  // compatibility symbols; search normalization is deliberately separate.
+  return result.normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
 function inferImageMimeType(

@@ -1,6 +1,6 @@
 import { throwIfAborted } from '../cancellation/operationCancellation';
 import { findContinuedTablePairs } from './ocrContinuedTableHeaders';
-import { sourceTextEditorState } from './nativeOcrTextRuns';
+import { reflowSourceParagraph,sourceTextEditorState } from './nativeOcrTextRuns';
 import { indexOcrSourcePages } from './ocrPageSourceIndex';
 import { recoverOcrTableForInsertion } from './ocrTableFallback';
 import { importOcrTable } from './ocrTableImport';
@@ -37,6 +37,10 @@ export interface OcrWriterConversionOptions {
   now?: string;
   /** Original evidence may contain conflicts withheld from positioned projection. */
   continuationEvidence?:OcrDocumentResult;
+  /** Auto-flow Word only: remove corroborated physical paragraph wraps. */
+  reflowSourceParagraphs?:boolean;
+  /** Export-only namespace: deterministic IDs for the same physical source. */
+  sourceProjectionNamespace?:string;
 }
 
 export interface OcrDocumentToWriterConversionResult {
@@ -97,6 +101,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
   const includeTables = options.includeTables ?? true;
   const includeText = options.includeText ?? true;
   const timestamp = options.now ?? new Date().toISOString();
+  const insertionNamespace=options.sourceProjectionNamespace??crypto.randomUUID();
 
   const elements: WriterElementV2[] = [];
   let tableCount = 0;
@@ -118,12 +123,13 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     const page = sortPageBlocksInReadingOrder(rawPage);
     const blocks = page.blocks ?? [];
 
-    blocks.forEach((block, bIdx) => {
+    blocks.forEach((sourceBlock, bIdx) => {
+      const block=options.reflowSourceParagraphs&&sourceBlock.type==='paragraph'?reflowSourceParagraph(sourceBlock):sourceBlock;
       const confidence = block.confidence ?? 1.0;
       if (block.type !== 'table' && confidence < minConfidence) lowConfidenceCount++;
 
       const rect = block.rect ?? block.bbox ?? { x: 50, y: 50, width: 200, height: 30 };
-      const baseId = `ocr-elem-p${pageIndex}-b${bIdx}-${Date.now().toString(36)}`;
+      const baseId = `ocr-elem-p${pageIndex}-b${bIdx}-${insertionNamespace}`;
       const sourceKey=key(pageIndex,block.id);
       elementIds.set(sourceKey,elementIds.has(sourceKey)?null:baseId);
 
@@ -131,6 +137,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
         if (!includeTables) return;
 
         const tableBlock = block as OcrTableBlock;
+        warnings.push(...(tableBlock.readingWarnings??[]).map(message=>'Page '+(pageIndex+1)+': '+message));
         const fallback=!tableBlock.rows?.some(row=>row.cells.length)?recoverOcrTableForInsertion({
           id:tableBlock.id,pageIndex,rect,words:page.words??[],viewportTransform:page.viewportTransform,text:tableBlock.text,
         }):undefined;
@@ -140,8 +147,8 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           tableData=imported.data;warnings.push(...(fallback?.warnings??[]),...imported.warnings);
         }catch(cause){
           // Preserve physical cell readings, even if the logical occupancy is too large or inconsistent.
-          const text=tableBlock.rows?.map(row=>row.cells.map(cell=>cell.text??'').join('\t')).join('\n')||tableBlock.text||'';
-          tableData={hasHeaderRow:false,columns:[{id:baseId+'-column',label:'',width:Math.max(20,rect.width)}],rows:[{id:baseId+'-row',cells:[{id:baseId+'-cell',text}]}]};
+          const rows=tableBlock.rows?.length?tableBlock.rows.map(row=>row.cells.map(cell=>cell.text??'').join('\t')):[tableBlock.text??''];
+          tableData={hasHeaderRow:false,columns:[{id:baseId+'-column',label:'',width:Math.max(20,rect.width)}],rows:rows.map((text,i)=>({id:baseId+'-row-'+i,cells:[{id:baseId+'-cell-'+i,text}]}))};
           warnings.push('Page '+(pageIndex+1)+': table retained as editable text because its grid could not be imported: '+String(cause));
         }
 

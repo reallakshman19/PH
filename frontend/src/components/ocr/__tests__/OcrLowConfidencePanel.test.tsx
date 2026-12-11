@@ -54,6 +54,11 @@ describe('OcrLowConfidencePanel', () => {
     expect(selectedId).toBe('word-1');
   });
 
+  it('allows review beyond the first visible group',()=>{
+    render(<OcrLowConfidencePanel words={makeLowConfidenceWords()} maxItems={1}/>);
+    fireEvent.click(screen.getByText('Show all review words'));expect(screen.getAllByTestId('ocr-low-confidence-item')).toHaveLength(2);
+    fireEvent.click(screen.getByText('Show fewer words'));expect(screen.getAllByTestId('ocr-low-confidence-item')).toHaveLength(1);
+  });
   it('limits visible words', () => {
     render(
       <OcrLowConfidencePanel
