@@ -263,7 +263,7 @@ export async function buildWriterDocxDocument(
                 ...(footer.text && footer.pageNumbers ? [separate?new Tab():WRITER_FOOTER_SEPARATOR] : []),
                 ...(footer.pageNumbers ? measured?.numberFormat==='slash'?[PageNumber.CURRENT,' / ',PageNumber.TOTAL_PAGES]:['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES] : []),
               ],
-              font: measured?.fontFamily??'Arial', size: ptToHalfPoints(measured?.fontSize??WRITER_HEADER_FONT_SIZE),bold:measured?.bold,italics:measured?.italic, color: WRITER_HEADER_RULE_COLOR.slice(1),
+              font: measured?.fontFamily??'Arial', size: ptToHalfPoints(Number.isFinite(measured?.fontSize)&&measured!.fontSize!>0?measured!.fontSize!:WRITER_HEADER_FONT_SIZE),bold:measured?.bold,italics:measured?.italic, color: WRITER_HEADER_RULE_COLOR.slice(1),
             })],
           })] }) },
         } : sectionIndex>0&&sections.slice(0,sectionIndex).some(s=>{const f=writerFooterAppearance(s.setup);return f.text||f.pageNumbers;})?{footers:{default:new Footer({children:[new Paragraph('')]})}}:{}),
