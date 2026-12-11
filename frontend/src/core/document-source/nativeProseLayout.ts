@@ -56,7 +56,8 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   }
   const text=runs.map(r=>r.text).join('');
   const bbox=group.map(p=>p.word.bbox).reduce(union);
-  return {line:{id,pageIndex,text,bbox,confidence:Math.min(...group.map(p=>p.word.confidence)),wordIds:group.map(p=>p.word.id),source:'native-pdf'},
+  return {line:{id,pageIndex,text,bbox,confidence:Math.min(...group.map(p=>p.word.confidence)),wordIds:group.map(p=>p.word.id),source:'native-pdf',
+   ...(first.horizontal?{nativeBaseline:{origin:first.word.nativeRun.baseline,axis:first.word.nativeRun.axis}}:{})},
    display:group.map(p=>p.box).reduce(union),baseline:first.baseline,size:median(group.map(p=>p.height)),horizontal:first.horizontal,runs:compactNativeTextRuns(runs),...(marker?{bodyStart:group[1].box.x}:{})};
  });
  // Estimate body size from the actual measured text population, not a
