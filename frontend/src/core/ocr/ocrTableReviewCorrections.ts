@@ -43,3 +43,20 @@ export function collectTableReviewCorrections(
 export function mergeTableReviewCorrections(existing:OcrCorrection[], corrections:readonly OcrCorrection[]){
  return corrections.reduce((all, correction)=>upsertOcrCorrection(all,correction),existing);
 }
+
+/** Revert only source-owned table-cell corrections from this exact view.
+ * Local insert-only draft data and all unrelated corrections remain separate. */
+export function collectTableCorrectionReverts(raw:OcrDocumentResult,reviewed:OcrTableBlock,existing:readonly OcrCorrection[]){
+ const pages=raw.pages.filter((page,i)=>resolveOcrSourcePageIndex(page,i)===reviewed.pageIndex&&page.pageId===reviewed.pageId);
+ if(pages.length!==1)return [];
+ const tables=pages[0].blocks.filter((block):block is OcrTableBlock=>block.type==='table');
+ const matches=tables.filter(table=>table.id===reviewed.id);
+ if(matches.length!==1)return [];
+ const counts=new Map<string,number>();
+ for(const table of tables)for(const row of table.rows)for(const cell of row.cells)counts.set(cell.id,(counts.get(cell.id)??0)+1);
+ const rawCells=new Map(matches[0].rows.flatMap(row=>row.cells).map(cell=>[cell.id,cell]));
+ const shown=new Map(reviewed.rows.flatMap(row=>row.cells).map(cell=>[cell.id,cell]));
+ const eligible=existing.filter(c=>c.documentFingerprint===raw.documentFingerprint&&c.pageIndex===reviewed.pageIndex&&c.pageId===reviewed.pageId&&c.targetType==='tableCell'&&counts.get(c.targetId)===1&&rawCells.get(c.targetId)?.text===c.originalText&&shown.get(c.targetId)?.text===c.correctedText);
+ const claims=new Map<string,number>();for(const c of eligible)claims.set(c.targetId,(claims.get(c.targetId)??0)+1);
+ return eligible.filter(c=>claims.get(c.targetId)===1).map(c=>c.id);
+}

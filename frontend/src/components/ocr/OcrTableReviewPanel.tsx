@@ -5,6 +5,7 @@ import {
   Table2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import {reconcileTableReviewDraft} from '@/core/ocr/reconcileTableReviewDraft';
 import type { WriterTableData } from '@/core/writer-v2/types';
 import type { OcrTableBlock, OcrAffineTransform } from '@/core/ocr/types';
 import {
@@ -22,6 +23,7 @@ export interface OcrTableReviewPanelProps {
   onAcceptTable?: (tableData: WriterTableData, model: OcrTableReviewModel) => void;
   viewportTransform?: OcrAffineTransform;
   onSaveCorrections?: (model:OcrTableReviewModel)=>{saved:number;notice:string};
+  onRevertCorrections?:()=>{saved:number;notice:string};
   inserting?:boolean;
   directInsertion?:boolean;
 }
@@ -31,6 +33,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
   onAcceptTable,
   viewportTransform,
   onSaveCorrections,
+  onRevertCorrections,
   inserting=false,
   directInsertion=true,
 }) => {
@@ -48,7 +51,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
     const next=createOcrTableReviewModel(tableBlock,{useFirstRowAsHeader:true,viewportTransform});
     // Saving physical source cells must not erase local-only edits to newly
     // created slots or the user's chosen presentation of the same table.
-    setModel(draft?.sourceBlockId===next.sourceBlockId&&draft.pageIndex===next.pageIndex?draft:next);
+    setModel(reconcileTableReviewDraft(draft,next));
   }, [tableBlock, viewportTransform]);
 
   if (!tableBlock || !model) {
@@ -209,6 +212,8 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
           {model.rows.length} rows × {model.columns.length} columns
         </div>
 
+        {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={()=>{savedDraft.current=null;setModel(createOcrTableReviewModel(tableBlock,{useFirstRowAsHeader:true,viewportTransform}));setSaveNotice('Unsaved table edits discarded. Saved source corrections retained.');}}>Discard unsaved edits</Button>}
+        {onRevertCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting} onClick={()=>{savedDraft.current=null;const result=onRevertCorrections();setSaveNotice(result.notice);}}>Revert saved table corrections</Button>}
         {onSaveCorrections&&<Button type="button" variant="secondary" size="sm" disabled={inserting}
           onClick={()=>{const result=onSaveCorrections(model);if(result.saved)savedDraft.current=model;setSaveNotice(result.notice);}}>Save corrections</Button>}
         <Button

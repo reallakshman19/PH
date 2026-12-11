@@ -22,6 +22,7 @@ import type {
   PortableTableCellStyle,
 } from './types';
 import { renderParagraphBlock } from './renderParagraphBlock';
+import {sourceRowMinimum} from './sourceRowMinimum';
 import { renderPortableBlockChildren } from './renderPortableBlockChildren';
 import {
   cssColorToDocxHex,
@@ -40,7 +41,7 @@ export function renderTableBlock(block: PortableTableBlock): Table {
       new TableRow({
         tableHeader: row.repeatHeader,
         cantSplit: row.cantSplit,
-        height: Number.isFinite(row.minHeight) && row.minHeight! > 0 ? { value: ptToTwip(row.minHeight!), rule: HeightRule.ATLEAST } : undefined,
+        height: Number.isFinite(row.minHeight) && row.minHeight! > 0 ? { value: ptToTwip(sourceRowMinimum(block,row)!), rule: HeightRule.ATLEAST } : undefined,
         children: row.cells.map((cell) =>
           new TableCell({
             columnSpan: cell.colSpan,

@@ -25,17 +25,17 @@ export async function downloadOcrDocx(input:{result:OcrDocumentResult;title?:str
  const durationMs=performance.now()-started;
  if(!current())return;
  if(!output.bytes.length)return 'Word export produced no file. '+output.diagnostics.map(d=>d.message).join(' ');
- downloadBlob(new Blob([output.bytes.slice()],{type:output.mimeType}),name+(partial||output.fatal?'-partial':'')+'.docx');
- let receiptNotice='';
+ const filename=name+(partial||output.fatal?'-partial':'')+'.docx';
+ let receiptNotice='',receiptBlob:Blob|undefined;
  if(source?.downloadReceipt){
   try{
    const receipt=await createOcrDocxReceipt({result,source,output,partial,identity:{runId,startedAt,durationMs,
     buildSha:typeof import.meta.env.VITE_DOCPLANE_BUILD_SHA==='string'?import.meta.env.VITE_DOCPLANE_BUILD_SHA:null}});
-   if(current()){
-    downloadBlob(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),name+(partial||output.fatal?'-partial':'')+'.docx-receipt.json');
-    receiptNotice=' Export receipt downloaded (run '+runId+').';
-   }
+   receiptBlob=new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'});
   }catch{receiptNotice=' Word downloaded; export receipt unavailable.';}
  }
+ if(!current())return;
+ downloadBlob(new Blob([output.bytes.slice()],{type:output.mimeType}),filename);
+ if(receiptBlob){try{downloadBlob(receiptBlob,filename+'-receipt.json');receiptNotice=' Export receipt downloaded (run '+runId+').';}catch{receiptNotice=' Word downloaded; export receipt unavailable.';}}
  return (partial||output.fatal?'Downloaded partial Word document (':'Downloaded Word document (')+output.sourcePageCount+' source pages). '+[...output.warnings,...output.diagnostics.filter(d=>d.level!=='info').map(d=>d.message)].join(' ')+receiptNotice;
 }

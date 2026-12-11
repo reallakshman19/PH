@@ -1,0 +1,20 @@
+import {describe,it,expect} from 'vitest';
+import {createOcrTableReviewModel,updateOcrTableReviewCellText} from '../ocrTableReviewModel';
+import {reconcileTableReviewDraft} from '../reconcileTableReviewDraft';
+import {collectTableReviewCorrections,collectTableCorrectionReverts} from '../ocrTableReviewCorrections';
+import {applyOcrCorrectionsToDocument} from '../ocrCorrections';
+import type {OcrTableBlock,OcrDocumentResult} from '../types';
+const bbox={x:20,y:30,width:80,height:20};
+const table=(text:string):OcrTableBlock=>({id:'t',type:'table',pageIndex:0,pageId:'page-A',rect:bbox,rows:[{id:'r',cells:[{id:'cell',text,bbox,confidence:1}]}]});
+const model=(text:string)=>createOcrTableReviewModel(table(text),{useFirstRowAsHeader:false});
+const edit=(text:string)=>updateOcrTableReviewCellText(model('001'),{rowIndex:0,columnIndex:0,text});
+const raw:OcrDocumentResult={documentFingerprint:'source',createdAt:'2026-12-11T00:00:00Z',engineId:'tesseract-js',profileId:'default',diagnostics:[],pages:[{pageIndex:0,pageNumber:1,pageId:'page-A',status:'success',blocks:[table('001')]}]};
+describe('R11 table draft and correction ownership',()=>{
+ it('CF1 saved reading becomes new edit baseline',()=>{const next=reconcileTableReviewDraft(edit('-001.50'),model('-001.50'));expect(next.rows[0].cells[0]).toMatchObject({originalText:'-001.50',text:'-001.50',edited:false});});
+ it('CF2 valid local edit survives only unchanged source owner',()=>{expect(reconcileTableReviewDraft(edit('002'),model('001')).rows[0].cells[0].text).toBe('002');expect(reconcileTableReviewDraft(edit('002'),model('003')).rows[0].cells[0].text).toBe('003');});
+ it('CF3 foreign page draft cannot populate new table',()=>{const next={...model('001'),sourcePageId:'page-B'};expect(reconcileTableReviewDraft(edit('002'),next)).toBe(next);});
+ it('CF4 actual subsequent correction and revert use new source baseline',()=>{const first=collectTableReviewCorrections(raw,table('001'),edit('002'),[],raw.createdAt).corrections;const view=applyOcrCorrectionsToDocument(raw,first).pages[0].blocks[0] as OcrTableBlock;const next=reconcileTableReviewDraft(edit('002'),createOcrTableReviewModel(view,{useFirstRowAsHeader:false}));const second=updateOcrTableReviewCellText(next,{rowIndex:0,columnIndex:0,text:'003'});expect(collectTableReviewCorrections(raw,view,second,first,raw.createdAt).corrections[0].correctedText).toBe('003');expect(collectTableCorrectionReverts(raw,view,first)).toEqual([first[0].id]);});
+ it('CF5 foreign or stale revert is not applied',()=>{const first=collectTableReviewCorrections(raw,table('001'),edit('002'),[],raw.createdAt).corrections;expect(collectTableCorrectionReverts(raw,table('001'),first)).toEqual([]);expect(collectTableCorrectionReverts(raw,{...table('002'),pageId:'page-B'},first)).toEqual([]);});
+ it('GF1 original genuine blank not edited',()=>{const next=model('');expect(reconcileTableReviewDraft(null,next)).toBe(next);});
+ it('GF2 reverting a table cannot remove a word correction',()=>{const first=collectTableReviewCorrections(raw,table('001'),edit('002'),[],raw.createdAt).corrections;expect(collectTableCorrectionReverts(raw,table('002'),[...first,{...first[0],id:'word',targetType:'word'}])).toEqual([first[0].id]);});
+});

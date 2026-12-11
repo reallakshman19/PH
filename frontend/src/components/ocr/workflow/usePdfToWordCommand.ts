@@ -33,7 +33,7 @@ export function usePdfToWordCommand(workflow:UseOcrRunWorkflowResult,pdfBytes:Ui
   // StrictMode's setup/cleanup replay). Only one panel can claim the token.
   void Promise.resolve().then(async()=>{
    if(disposed||!claimPdfToWord(request.id))return;
-   const controller=new AbortController(),owner=request.owner;
+   const controller=new AbortController(),owner=request.owner,wordOptions={...useOcrWordOptions.getState()};
    active.current={id:request.id,controller,owner};
    const current=()=>!controller.signal.aborted&&isDocumentMutationOwnerCurrent(owner)&&active.current?.id===request.id;
    const notify=(message:string,type:'info'|'error'='info')=>{if(current()){setStatus(message);useToastStore.getState().addToast({type,title:'Convert PDF to Word',message});}};
@@ -57,7 +57,7 @@ export function usePdfToWordCommand(workflow:UseOcrRunWorkflowResult,pdfBytes:Ui
     if(coverage.downloadMode==='disabled'){notify('No usable OCR output yet. Review the OCR results.');return;}
     const partial=!canReuseFullWordSource(result,session.documentKey,session.activeRevisionId,session.pageCount);
     setStatus('Building '+(partial?'partial ':'')+'Word document…');
-    const message=await downloadOcrDocx({result,title:session.fileName,partial,source:{pdfBytes,pageGraph:session.pageGraph,...useOcrWordOptions.getState(),entryPoint:'file-convert'},signal:controller.signal,isCurrent:current});
+    const message=await downloadOcrDocx({result,title:session.fileName,partial,source:{pdfBytes,pageGraph:session.pageGraph,...wordOptions,entryPoint:'file-convert'},signal:controller.signal,isCurrent:current});
     if(message)notify(message);
    }catch(cause){notify('Word conversion failed: '+String(cause),'error');}
    finally{if(active.current?.id===request.id)active.current=null;finishPdfToWord(request.id);}
