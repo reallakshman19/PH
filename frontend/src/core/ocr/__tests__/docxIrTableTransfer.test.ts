@@ -78,3 +78,57 @@ describe('engineering table transfer — DOCX-IR A1+B1',()=>{
   expect(two).toEqual(one);
  });
 });
+
+describe('review-to-Writer measured appearance custody',()=>{
+ const styled=()=>{
+  const t=table();
+  t.id='native-borderless-review';
+  t.source='native-pdf';
+  t.rows[1].cells[0].sourceStyle={fontFamily:'Times New Roman',fontSize:12,bold:false,alignment:'right',verticalAlign:'middle',backgroundColor:'#E0E1E2',sourceAlignment:'left',sourceInsets:{left:4,right:0},borders:{bottom:{style:'single',color:'#234567',width:0.75}}};
+  return t;
+ };
+ it('CF1 preserves measured appearance and alignment rather than replacing it with review confidence color',()=>{
+  const src=styled(),model=review(src),data=ocrTableReviewModelToWriterTableData(model);
+  expect(data.rows[1].cells[0].style).toMatchObject(src.rows[1].cells[0].sourceStyle!);
+ });
+ it('CF2 preserves inherited borderless topology styling',()=>{
+  const data=ocrTableReviewModelToWriterTableData(review(styled()));
+  expect(data.defaultCellStyle?.borders?.top?.style).toBe('none');
+  expect(data.defaultCellStyle?.borders?.bottom?.style).toBe('none');
+  expect(data.rows[0].cells[0].colSpan).toBe(2);
+  expect(data.rows[0].cells[1].mergedInto).toEqual({rowIndex:0,columnIndex:0});
+ });
+ it('CF3 preserves rich units, signed readings, genuine blanks and appearance through edits',()=>{
+  const src=styled(),model=review(src),edited=updateOcrTableReviewCellText(model,{rowIndex:1,columnIndex:0,text:'mm3'});
+  const data=ocrTableReviewModelToWriterTableData(edited);
+  expect(data.rows[1].cells[0].style).toMatchObject(src.rows[1].cells[0].sourceStyle!);
+  expect(tableRowsForCsv(data)).toEqual([['Units',''],['mm³','-12.5'],['','']]);
+ });
+ it('CF4 does not alias nested source style or review style when transferring',()=>{
+  const src=styled(),before=JSON.stringify(src),model=review(src),modelBefore=JSON.stringify(model);
+  const data=ocrTableReviewModelToWriterTableData(model),style=data.rows[1].cells[0].style!;
+  style.sourceInsets!.left=99;style.borders!.bottom!.width=5;
+  expect(JSON.stringify(src)).toBe(before);expect(JSON.stringify(model)).toBe(modelBefore);
+ });
+ it('CF5 emits measured color in editable Word after actual reviewed table transfer',async()=>{
+  const src=styled(),elements=convertOcrDocumentToWriterElements(document(src)).elements;
+  const data=ocrTableReviewModelToWriterTableData(review(src));
+  const out=await exportWriterDocx({elements:[{...elements[0],tableData:data}]});
+  const xml=await (await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+  expect(out.fatal).toBe(false);
+  expect(xml).toContain('E0E1E2');expect(xml).toContain('234567');
+  expect(xml).toContain('-12.5');expect(xml).toContain('w:gridSpan');
+ });
+ it('GF1 low-confidence blank cells remain blank, not manufactured readings',()=>{
+  const src=styled();src.rows[2].cells[0].confidence=0.1;
+  const data=ocrTableReviewModelToWriterTableData(review(src));
+  expect(data.rows[2].cells[0].text).toBe('');
+  expect(data.rows[2].cells[0].style?.backgroundColor).toBeUndefined();
+ });
+ it('GF2 repeated transfer retains exact source ownership, values and dimensions',()=>{
+  const src=styled(),before=JSON.stringify(src),model=review(src);
+  expect(ocrTableReviewModelToWriterTableData(model)).toEqual(ocrTableReviewModelToWriterTableData(model));
+  expect(JSON.stringify(src)).toBe(before);
+  expect(ocrTableReviewModelToWriterTableData(model).rows[1].height).toBe(30);
+ });
+});

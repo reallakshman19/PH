@@ -18,6 +18,7 @@ function median(v:number[]){const s=v.slice().sort((a,b)=>a-b);return s[Math.flo
  * Geometric criteria scale with measured type size; no inferred glyph widths. */
 export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:OcrAnyBlock[],transform:OcrAffineTransform,pageIndex:number){
  const [a,b,c,d,,f]=transform;
+ const pointScale=Math.hypot(a,b);
  const positioned:Positioned[]=words.map(word=>{
   const n=word.nativeRun,box=projectRectWithAffineTransform(word.bbox,transform);
   return {word,box,baseline:b*n.baseline[0]+d*n.baseline[1]+f,height:box.height,
@@ -51,14 +52,14 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   const marker=group.length>1&&isSourceNoteMarker(first.word.text,first.word.nativeRun.typography?.fontFamily)&&group[1].box.x-right(first.box)>.12*Math.max(first.height,group[1].height);
   for(const p of group){
    if(previous&&(previous.word.nativeRun.trailingSpace||p.word.nativeRun.leadingSpace||
-      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:marker&&previous===first?'\t':' ',fontSizePt:previous.word.nativeRun.height,...previous.word.nativeRun.typography});
-   runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height,...p.word.nativeRun.typography});previous=p;
+      p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:marker&&previous===first?'\t':' ',fontSizePt:previous.word.nativeRun.height*pointScale,...previous.word.nativeRun.typography});
+   runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height*pointScale,...p.word.nativeRun.typography});previous=p;
   }
   const text=runs.map(r=>r.text).join('');
   const bbox=group.map(p=>p.word.bbox).reduce(union);
   return {line:{id,pageIndex,text,bbox,confidence:Math.min(...group.map(p=>p.word.confidence)),wordIds:group.map(p=>p.word.id),source:'native-pdf',
    ...(first.horizontal?{nativeBaseline:{origin:first.word.nativeRun.baseline,axis:first.word.nativeRun.axis}}:{})},
-   display:group.map(p=>p.box).reduce(union),baseline:first.baseline,size:median(group.map(p=>p.height)),horizontal:first.horizontal,runs:compactNativeTextRuns(runs),...(marker?{bodyStart:group[1].box.x}:{})};
+   display:group.map(p=>p.box).reduce(union),baseline:first.baseline,size:median(group.map(p=>p.word.nativeRun.height*pointScale)),horizontal:first.horizontal,runs:compactNativeTextRuns(runs),...(marker?{bodyStart:group[1].box.x}:{})};
  });
  // Estimate body size from the actual measured text population, not a
  // hard-coded font. Heading classification is conservative and editable.

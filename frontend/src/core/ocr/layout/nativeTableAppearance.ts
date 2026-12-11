@@ -24,6 +24,7 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
   return [{rect,color:path.fillColor}];
  });
  const byId=new Map(words.map(w=>[w.id,w]));
+ const pointScale=transform?Math.hypot(transform[0],transform[1]):1;
  const lines=scene.paths.flatMap(path=>{
   if((path.paintingOp==='fill'||path.paintingOp==='fill-even-odd')&&path.fillColor&&/^#[0-9a-f]{6}$/i.test(path.fillColor)&&(path.fillAlpha===undefined||path.fillAlpha===1)){
    if(path.subpaths.length!==1)return [];
@@ -72,7 +73,7 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
   if(same('fontFamily'))style.fontFamily=first?.typography?.fontFamily;
   if(same('bold'))style.bold=first?.typography?.bold;
   if(same('italic'))style.italic=first?.typography?.italic;
-  if(complete&&first&&runs.every(w=>Math.abs(w.nativeRun.height-first.height)<.05))style.fontSize=first.height;
+  if(complete&&first&&runs.every(w=>Math.abs(w.nativeRun.height-first.height)<.05))style.fontSize=first.height*pointScale;
   if(complete&&transform){
    const rects=runs.map(w=>projectRectWithAffineTransform(w.bbox,transform));
    const left=Math.min(...rects.map(r=>r.x))-b.x,remaining=right(b)-Math.max(...rects.map(right));
@@ -95,7 +96,7 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
     else {style.verticalAlign='top';insets.top=Math.max(0,top);insets.bottom=0;}
    }
    if(left>=-tolerance&&remaining>=-tolerance){
-    const evidence=Math.max(tolerance,first?.height??0);
+    const evidence=Math.max(tolerance,(first?.height??0)*pointScale);
     if(Math.abs(left-remaining)<=evidence*.25)style.alignment='center';
     else if(left<=evidence&&remaining>left+evidence)style.alignment='left';
     else if(remaining<=evidence&&left>remaining+evidence)style.alignment='right';

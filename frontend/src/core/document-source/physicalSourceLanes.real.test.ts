@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {PDFDocument,StandardFonts,rgb} from 'pdf-lib';
+import {PDFDocument,PDFName,PDFNumber,StandardFonts,rgb} from 'pdf-lib';
 import {getDocument} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
 import {readNativePageStructure} from './nativePageStructure';
@@ -133,5 +133,28 @@ it('keeps measured viewport dimensions consistent with a real rotated and croppe
   expect(sourceDocxPageSetup(cropped)).toMatchObject({width:570,height:730});
   expect(cropped.words![0].bbox).toEqual(word.bbox);
   expect(JSON.stringify(page)).toBe(before);
+ }finally{await doc.destroy();}
+});
+
+it('uses physical point font sizes consistently for prose and table cells on scaled PDF user space',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([306,396]);
+ p.node.set(PDFName.of('UserUnit'),PDFNumber.of(2));
+ p.drawText('Measured body',{x:30,y:330,size:10,font});
+ for(const y of [220,240,260])p.drawLine({start:{x:30,y},end:{x:240,y},thickness:.5});
+ for(const x of [30,120,240])p.drawLine({start:{x,y:220},end:{x,y:260},thickness:.5});
+ for(const [x,y,text] of [[40,246,'Item'],[130,246,'Value'],[40,226,'Pipe'],[130,226,'12.5']] as const)p.drawText(text,{x,y,size:9,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  expect([page.width,page.height]).toEqual([612,792]);
+  const body=page.blocks.find(b=>b.text==='Measured body')!;
+  expect(body.nativeFontSizePt).toBeCloseTo(20,4);
+  expect(body.nativeTextRuns?.[0].fontSizePt).toBeCloseTo(20,4);
+  const table=page.blocks.find(b=>b.type==='table')!;
+  expect(table.rows!.flatMap(r=>r.cells).find(c=>c.text==='12.5')?.sourceStyle?.fontSize).toBeCloseTo(18,4);
+  const out=await exportOcrDocumentDocx(result([page]),'Scaled source',{preserveSourcePageGeometry:true});
+  const xml=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+  expect(xml).toContain('w:sz w:val="40"');expect(xml).toContain('w:sz w:val="36"');
+  expect(xml).toContain('Measured body');expect(xml).toContain('12.5');
  }finally{await doc.destroy();}
 });
