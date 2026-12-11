@@ -14,12 +14,12 @@ export function projectSourceCellInk(page:OcrPageResult):OcrPageResult{
  const words=new Map<string,OcrWord>(),duplicate=new Set<string>(),claims=new Map<string,number>();
  for(const word of page.words??[]){if(words.has(word.id))duplicate.add(word.id);words.set(word.id,word);}
  for(const b of page.blocks){
-  const ids=b.type==='table'?b.rows.flatMap(row=>row.cells.flatMap(c=>[...new Set(c.sourceRunIds??c.wordIds??[])])):b.wordIds??[];
+  const ids=b.type==='table'?(b.rows??[]).flatMap(row=>row.cells.flatMap(c=>[...new Set(c.sourceRunIds??c.wordIds??[])])):b.wordIds??[];
   for(const id of ids)claims.set(id,(claims.get(id)??0)+1);
  }
  let changed=false;
  const blocks=page.blocks.map(block=>{
-  if(block.type!=='table'||block.source!=='native-pdf')return block;
+  if(block.type!=='table'||block.source!=='native-pdf'||!block.rows)return block;
   return {...block,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
    const ids=cell.sourceRunIds??[],style=cell.sourceStyle;
    const top=style?.borders?.top,bottomBorder=style?.borders?.bottom;
