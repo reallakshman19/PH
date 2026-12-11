@@ -170,3 +170,37 @@ describe('physical empty-cell paragraph mark custody',()=>{
   expect(marks(await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string'))).toHaveLength(0);
  });
 });
+
+describe('measured footer field typography',()=>{
+ const measured={top:755,bottom:765,fontFamily:'Arial',fontSize:8.46,bold:false,italic:true,numberFormat:'page-of' as const,numberRight:540};
+ const build=async (sourceDocxFooter: typeof measured | Partial<typeof measured> | undefined, source=true,footerPageNumbers=true)=>{
+  const options={...setup,footerPageNumbers,sourceDocxFooter:sourceDocxFooter as typeof measured|undefined};
+  const before=JSON.stringify(options);
+  const result=await buildWriterDocxDocument({blocks:[para('body')],assets:createWriterDocxAssetResolver([]),...(source?{sourcePageSetups:[options]}:{pageSetup:options})});
+  expect(JSON.stringify(options)).toBe(before);
+  const zip=await JSZip.loadAsync(result.bytes);
+  const footer=zip.file('word/footer1.xml');return footer?footer.async('string'):'';
+ };
+ const mark=(xml:string)=>xml.match(/<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*?<w:rPr>[\s\S]*?<\/w:rPr><\/w:pPr>/)?.[0]??'';
+ it('CF1 preserves the source font and rounded size on calculated field results',async()=>{
+  const xml=await build(measured);expect(mark(xml)).toContain('w:ascii="Arial"');expect(mark(xml)).toContain('w:sz w:val="17"');
+ });
+ it('CF2 retains dynamic PAGE and NUMPAGES fields',async()=>{
+  const xml=await build(measured);expect(xml).toContain('PAGE');expect(xml).toContain('NUMPAGES');expect(xml.match(/<w:instrText/g)).toHaveLength(2);
+ });
+ it('CF3 preserves measured false bold and italic',async()=>{
+  const xml=await build(measured);expect(mark(xml)).toMatch(/<w:b w:val="(?:false|0)"\/>/);expect(mark(xml)).toContain('<w:i/>');
+ });
+ it('CF4 leaves missing or invalid measurement unmodified',async()=>{
+  for(const input of [undefined,{...measured,fontSize:0},{...measured,fontSize:NaN},{...measured,fontFamily:undefined}])expect(mark(await build(input))).toBe('');
+ });
+ it('CF5 retains the existing slash page-number format',async()=>{
+  const xml=await build({...measured,numberFormat:'slash' as never});expect(xml).toContain('NUMPAGES');expect(xml).toContain(' / ');
+ });
+ it('GF1 leaves ordinary authored footers without measured typography unchanged',async()=>{
+  expect(mark(await build(undefined,false))).toBe('');
+ });
+ it('GF2 does not add a footer when numbering is disabled',async()=>{
+  expect(await build(measured,true,false)).toBe('');
+ });
+});

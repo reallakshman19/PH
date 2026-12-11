@@ -249,6 +249,10 @@ export async function buildWriterDocxDocument(
         } : sectionIndex>0&&sections.slice(0,sectionIndex).some(s=>normalizeWriterRunningHeader(s.setup?.runningHeader))?{headers:{default:new Header({children:[new Paragraph('')]})}}:{}),
         ...(footer.text || footer.pageNumbers ? {
           footers: { default: new Footer({ children: [new Paragraph({
+            // Calculated PAGE/NUMPAGES field results can inherit paragraph
+            // typography rather than the field's containing text run.
+            ...(measured?.fontFamily&&Number.isFinite(measured.fontSize)&&measured.fontSize!>0
+              ? {run:{font:measured.fontFamily,size:ptToHalfPoints(measured.fontSize!),bold:measured.bold,italics:measured.italic}} : {}),
             spacing: { before: 0, after: 0 },
             alignment: separate?AlignmentType.LEFT:footerRight!==undefined?AlignmentType.RIGHT:footer.alignment,
             ...(footerIndent!==undefined||footerRight!==undefined?{indent:{...(footerIndent!==undefined?{left:Math.round(footerIndent*20)}:{}),...(footerRight!==undefined?{right:Math.round(footerRight*20)}:{})}}:{}),
