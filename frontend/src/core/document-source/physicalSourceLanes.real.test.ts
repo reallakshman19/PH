@@ -158,3 +158,42 @@ it('uses physical point font sizes consistently for prose and table cells on sca
   expect(xml).toContain('Measured body');expect(xml).toContain('12.5');
  }finally{await doc.destroy();}
 });
+
+it('keeps real PDF source typography and table appearance independent of subsequent live edits before ZIP serialization',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+ p.drawText('Measured body text',{x:60,y:720,size:11,font});
+ for(const y of [550,580,610])p.drawLine({start:{x:60,y},end:{x:360,y},thickness:.5});
+ for(const x of [60,180,360])p.drawLine({start:{x,y:550},end:{x,y:610},thickness:.5});
+ for(const [x,y,text] of [[68,590,'Item'],[188,590,'Reading'],[68,560,'Pipe'],[188,560,'-12.5']] as const)p.drawText(text,{x,y,size:10,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  const input=result([page]),before=JSON.stringify(input);
+  const payload=createOcrProjectPayload({documentFingerprint:input.documentFingerprint,result:input});
+  const saved=payload.result!.pages[0];
+  const liveTable=page.blocks.find(b=>b.type==='table')!,savedTable=saved.blocks.find(b=>b.id===liveTable.id)!;
+  const cell=liveTable.rows!.flatMap(r=>r.cells).find(c=>c.text==='-12.5')!;
+  const captured=savedTable.rows!.flatMap(r=>r.cells).find(c=>c.id===cell.id)!;
+  const body=page.blocks.find(b=>b.text==='Measured body text')!,savedBody=saved.blocks.find(b=>b.id===body.id)!;
+  expect(cell.sourceStyle).toBeDefined();expect(cell.sourceStyle!.sourceInsets).toBeDefined();expect(cell.sourceStyle!.borders).toBeDefined();
+  // Five critical falsifiers on real extracted source records.
+  expect(captured.sourceStyle).not.toBe(cell.sourceStyle);
+  expect(captured.sourceStyle!.sourceInsets).not.toBe(cell.sourceStyle!.sourceInsets);
+  expect(captured.sourceStyle!.borders).not.toBe(cell.sourceStyle!.borders);
+  if(cell.runs?.length){expect(captured.runs).not.toBe(cell.runs);expect(captured.runs![0]).not.toBe(cell.runs[0]);}
+  expect(savedBody.nativeTextRuns).not.toBe(body.nativeTextRuns);
+  expect(savedBody.nativeTextRuns![0]).not.toBe(body.nativeTextRuns![0]);
+  const snapshot=JSON.stringify(payload.result);
+  expect(JSON.stringify(input)).toBe(before);
+  cell.sourceStyle!.sourceInsets!.left=999;cell.sourceStyle!.bold=!cell.sourceStyle!.bold;
+  const side=Object.values(cell.sourceStyle!.borders!).find(Boolean);if(side)side.width=99;
+  if(cell.runs?.length)cell.runs[0].text='Edited live cell';
+  body.nativeTextRuns![0].fontSizePt=30;body.rect.x=999;
+  // General falsifiers: actual archive capture remains stable, and re-open
+  // retains the exact captured result rather than the subsequent live edit.
+  expect(JSON.stringify(payload.result)).toBe(snapshot);
+  const zip=new JSZip();await writeOcrProjectPayloadToZip(zip,payload);
+  const reopened=await readOcrProjectPayloadFromZip(await JSZip.loadAsync(await zip.generateAsync({type:'uint8array'})));
+  expect(JSON.stringify(reopened!.result)).toBe(snapshot);
+ }finally{await doc.destroy();}
+});

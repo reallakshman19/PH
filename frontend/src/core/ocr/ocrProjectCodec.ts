@@ -439,6 +439,7 @@ export function normalizeOcrDocumentResultFingerprint(
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
         nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
+        ...(page.sourceImageRegions?{sourceImageRegions:page.sourceImageRegions.map(region=>({...region}))}:{}),
         unlocatedText: Array.isArray(page.unlocatedText) ? page.unlocatedText.filter((text) => typeof text === 'string') : undefined,
         words: page.words?.map((word) => ({
         ...word,
@@ -456,6 +457,9 @@ export function normalizeOcrDocumentResultFingerprint(
           const tableBlock = block as OcrTableBlock;
           return {
             ...tableBlock,
+            rect:{...tableBlock.rect},
+            ...(tableBlock.nativeTextRuns?{nativeTextRuns:tableBlock.nativeTextRuns.map(run=>({...run}))}:{}),
+            ...(tableBlock.readingWarnings?{readingWarnings:[...tableBlock.readingWarnings]}:{}),
             bbox: tableBlock.bbox ? { ...tableBlock.bbox } : undefined,
             lineIds: tableBlock.lineIds ? [...tableBlock.lineIds] : undefined,
             wordIds: tableBlock.wordIds ? [...tableBlock.wordIds] : undefined,
@@ -466,6 +470,10 @@ export function normalizeOcrDocumentResultFingerprint(
                 bbox: { ...cell.bbox },
                 ...(cell.wordIds?{wordIds:[...cell.wordIds]}:{}),
                 ...(cell.sourceRunIds?{sourceRunIds:[...cell.sourceRunIds]}:{}),
+                // A captured save must not share mutable styling or rich text
+                // with a live Table Review/Writer edit while ZIP packing yields.
+                ...(cell.sourceStyle?{sourceStyle:structuredClone(cell.sourceStyle)}:{}),
+                ...(cell.runs?{runs:cell.runs.map(run=>({...run}))}:{}),
               })),
             })),
           } as OcrTableBlock;
@@ -474,6 +482,8 @@ export function normalizeOcrDocumentResultFingerprint(
         const standardBlock = block as OcrBlock;
         return {
           ...standardBlock,
+          rect:{...standardBlock.rect},
+          ...(standardBlock.nativeTextRuns?{nativeTextRuns:standardBlock.nativeTextRuns.map(run=>({...run}))}:{}),
           bbox: standardBlock.bbox ? { ...standardBlock.bbox } : undefined,
           lineIds: standardBlock.lineIds ? [...standardBlock.lineIds] : undefined,
           wordIds: standardBlock.wordIds ? [...standardBlock.wordIds] : undefined,
