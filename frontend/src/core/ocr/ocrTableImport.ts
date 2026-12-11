@@ -150,7 +150,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
     if(p.cs===1){sums[p.col]+=p.item.box.width;counts[p.col]++;}
     if(p.rs===1)rowHeights[p.item.r]=Math.max(rowHeights[p.item.r],p.item.box.height);
   }
-  if(block.source==='native-pdf'&&block.id.startsWith('native-borderless-')&&geometric&&!unresolved.length&&placed.length===physical.length&&placed.every(p=>p.rs===1&&p.item.box)){
+  if((block.source==='native-pdf'?block.id.startsWith('native-borderless-'):block.rowGeometry==='ink-bands')&&geometric&&!unresolved.length&&placed.length===physical.length&&placed.every(p=>p.rs===1&&p.item.box)){
     const bands:PdfRect[][]=Array.from({length:nr},()=>[]);for(const p of placed)bands[p.item.r].push(p.item.box!);
     measuredBorderlessRowPitch(bands,rowHeights);
   }
@@ -190,9 +190,11 @@ export function importOcrTable(block:OcrTableBlock, options:{
         if(b.r0!==r||b.c0!==c)return {id:unique(undefined,'covered-'+r+'-'+c),text:'',mergedInto:{rowIndex:b.r0-offset,columnIndex:b.c0}};
         const source=assigned.get(owner),id=unique(source?.id,'ocr-cell-'+r+'-'+c);
         if(source)sources.set(id,source);
+        const style=source?.sourceStyle??(source&&source.confidence<.7&&(source.text.trim()||source.sourceVisibility==='suppressed')?{backgroundColor:'#FEF3C7'}:undefined);
+        const ink=block.source!=='native-pdf'&&block.rowGeometry==='ink-bands'&&geometric&&!unresolved.length&&source?.wordIds?.length&&source.text.trim()&&Number.isFinite(source.inferredInkLeft)&&source.inferredInkLeft!>=0&&source.inferredInkLeft!<widths[c]&&b.c0===b.c1&&b.r0===b.r1;
         return {id,text:result.table.cells[owner].text,...(source?.runs?{runs:runsFor(result.table.cells[owner].text,source.runs)}:{}),rowSpan:b.r1>b.r0?b.r1-b.r0+1:undefined,
           colSpan:b.c1>b.c0?b.c1-b.c0+1:undefined,
-          style:source?.sourceStyle??(source&&source.confidence<.7&&(source.text.trim()||source.sourceVisibility==='suppressed')?{backgroundColor:'#FEF3C7'}:undefined)};
+          style:ink?{...style,sourceAlignment:'left' as const,sourceInsets:{left:source!.inferredInkLeft!,right:0,top:0,bottom:0}}:style};
       })};
     }),
     defaultCellStyle:{...defaultCellStyle,...((block.id.startsWith('paired-rows-')||block.source==='native-pdf'&&block.id.startsWith('native-borderless-'))?{borders:Object.fromEntries(['top','right','bottom','left'].map(side=>[side,{style:'none' as const,width:0}]))}:{} )},headerCellStyle:header?{...headerCellStyle}:undefined,

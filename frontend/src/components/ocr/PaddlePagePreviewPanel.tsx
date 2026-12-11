@@ -63,7 +63,7 @@ export function PaddlePagePreviewPanel({
 
   React.useLayoutEffect(() => abortActive, [source, abortActive]);
 
-  const runPreview = async (crop?:PdfRect) => {
+  const runPreview = async (crop?:PdfRect,selectedWordCrop=false) => {
     if (source.disabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -78,7 +78,7 @@ export function PaddlePagePreviewPanel({
       controller.signal.throwIfAborted();
       if (!bytes?.byteLength) throw new Error('The original PDF bytes are unavailable.');
       const selected=crop??source.input.region;
-      const result = await runPaddlePagePreview({ ...source.input, ...(selected?{region:selected,...(cropDpi!==300?{cropDpi}:{})}:{}), pdfBytes: bytes, signal: controller.signal, ...(selected&&wordReview?{onCropRaster:(raster:Uint8Array)=>{
+      const result = await runPaddlePagePreview({ ...source.input, ...(selected?{region:selected,...(cropDpi!==300?{cropDpi}:{})}:{}), pdfBytes: bytes, signal: controller.signal, ...(selectedWordCrop&&selected&&wordReview?{selectedWordCrop:true}:{}), ...(selected&&wordReview?{onCropRaster:(raster:Uint8Array)=>{
         if(active.current!==controller||controller.signal.aborted||isSourceCurrent?.()===false)return;
         const url=sourceCropImage(raster);if(url)setCropImage({source:source.key,url});
       }}:{}) });
@@ -141,6 +141,7 @@ export function PaddlePagePreviewPanel({
         >
           Compare {targetLabel} with PaddleOCR
         </Button>
+        {wordReview&&region&&<Button type="button" size="sm" variant="secondary" disabled={disabled||preview?.kind==='running'} onClick={()=>void runPreview(undefined,true)}>Read complete word crop</Button>}
         {preview?.kind === 'running' && (
           <Button type="button" size="sm" variant="secondary" onClick={() => {
             abortActive();
@@ -161,7 +162,7 @@ export function PaddlePagePreviewPanel({
       {result?.status === 'no-text-detected' && <p role="status">PaddleOCR detected no text {noTextLocation}.</p>}
       {result && (
         <p className="text-slate-600 dark:text-slate-400">
-          {retryCrop?'Selected source line crop':result.inputScope === 'image-regions' ? 'Scanned image regions only' : 'Original pixels'}
+          {result.selectedWordCrop?'Complete selected crop (user-provided geometry; detector bypassed)':retryCrop?'Selected source line crop':result.inputScope === 'image-regions' ? 'Scanned image regions only' : 'Original pixels'}
           {' · '}{result.rasterWidth} × {result.rasterHeight} px · Review only
         </p>
       )}

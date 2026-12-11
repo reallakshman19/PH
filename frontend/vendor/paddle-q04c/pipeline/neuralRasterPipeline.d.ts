@@ -20,6 +20,8 @@ export interface NeuralPipelineConfig {
     recognizer: RecognizerConfig;
     limits: PipelineLimits;
     illumination?: IlluminationPolicy;
+    /** Explicit source-owned single word crop: use its supplied geometry, not detector geometry. */
+    selectedWordCrop?: boolean;
 }
 export type RasterDecoder = RasterPipelineModules<NeuralRasterEvidence>['decode'];
 /** Browser worker image decoder. The caller must enforce encoded size before decode; dimensions checked again after decode. */

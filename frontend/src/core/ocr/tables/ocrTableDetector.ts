@@ -421,7 +421,9 @@ function buildTableBlock(input: {
         height: Math.round((rowCandidate.yMax - rowCandidate.yMin) * 10) / 10,
       };
 
+      const inkLeft=cellWords.length&&cellWords.every(w=>w.bbox.x>=col.xMin&&w.bbox.x+w.bbox.width<=col.xMax)&&Math.max(...cellWords.map(w=>w.bbox.y))<Math.min(...cellWords.map(w=>w.bbox.y+w.bbox.height))?Math.max(0,Math.min(...cellWords.map(w=>w.bbox.x))-cellBbox.x):undefined;
       cells.push({
+        ...(inkLeft!==undefined?{inferredInkLeft:inkLeft}:{}),
         id: `ocr-cell-${pageIndex}-${tableIndex}-${rIndex + 1}-${cIndex + 1}`,
         text,
         confidence: cellConfidence,
@@ -453,6 +455,7 @@ function buildTableBlock(input: {
     id: `ocr-table-${pageIndex}-${tableIndex + 1}`,
     pageIndex,
     type: 'table',
+    rowGeometry:'ink-bands',
     bbox: tableBbox,
     rect: tableBbox,
     confidence: tableConfidence,

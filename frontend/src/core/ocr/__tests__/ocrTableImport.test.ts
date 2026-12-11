@@ -116,3 +116,15 @@ it('CF: inferred borderless pitch retains sparse blank cells without false warni
  expect(result.rows[0].cells[1].style?.backgroundColor).toBe('#FEF3C7');
  expect(importOcrTable({...source,id:'ordinary'}).data.rows.map(r=>r.height)).toEqual([10,10,10]);
 });
+
+it('CF: inferred raster row bands retain physical pitch and word-owned horizontal clearance',()=>{
+ const source:OcrTableBlock={id:'raster-table',type:'table',rowGeometry:'ink-bands',rect:{x:0,y:20,width:100,height:90},rows:[20,60,100].map((y,i)=>({id:'r'+i,cells:[cell('a'+i,'TAG'+i,0,y,50,10,{wordIds:['wa'+i],inferredInkLeft:3}),cell('b'+i,i===1?'':'−12.50',50,y,50,10,{wordIds:i===1?[]:['wb'+i],inferredInkLeft:17})]}))};
+ const data=importOcrTable(source).data;
+ expect(data.rows.map(r=>r.height)).toEqual([40,40,10]);expect(data.rows[0].cells[1].style?.sourceInsets?.left).toBe(17);expect(data.rows[0].cells[1].text).toBe('−12.50');expect(data.rows[1].cells[1].style?.sourceInsets).toBeUndefined();
+ const ruled=importOcrTable({...source,source:'native-pdf'}).data;
+ expect(ruled.rows.map(r=>r.height)).toEqual([10,10,10]);expect(ruled.rows[0].cells[1].style?.sourceInsets).toBeUndefined();
+});
+it('GF: absent word ownership or invalid ink clearance never creates positioned text',()=>{
+ const source:OcrTableBlock={id:'raster',type:'table',rowGeometry:'ink-bands',rect:{x:0,y:0,width:100,height:40},rows:[{id:'r',cells:[cell('a','A',0,0,50,10,{inferredInkLeft:10}),cell('b','B',50,0,50,10,{wordIds:['b'],inferredInkLeft:60})]}]};
+ expect(importOcrTable(source).data.rows[0].cells.every(c=>!c.style?.sourceInsets)).toBe(true);
+});

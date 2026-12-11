@@ -168,6 +168,8 @@ export interface OcrTableBlock extends OcrBaseBlock {
   type: 'table';
   rows: OcrTableRow[];
   readingWarnings?: string[];
+  /** Inferred row bounds are text-ink bands, not measured ruling edges. */
+  rowGeometry?:'ink-bands';
 }
 
 export interface OcrTableRow {
@@ -183,6 +185,8 @@ export interface OcrTableCell {
   wordIds?:string[];
   /** Render reconciliation removed the stored reading, not the physical cell. */
   sourceVisibility?:'suppressed'|'raster-recovered';
+  /** Display-space leading clearance of a measured single-line OCR cell. */
+  inferredInkLeft?:number;
   /** Source appearance from measured native paint, not a guessed header style. */
   sourceStyle?: import('../writer-v2/types').WriterTableCellStyle;
   /** Source text with measured script formatting; concatenated runs equal text. */
