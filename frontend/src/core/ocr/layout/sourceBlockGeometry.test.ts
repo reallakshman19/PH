@@ -18,3 +18,26 @@ describe('shared source layout measurements',()=>{
   expect(createSourceBlockGeometryMeasurer({...page,viewportTransform:undefined})(a,rect)).toBe(rect);
  });
 });
+
+describe('native baseline custody',()=>{
+ const block:OcrAnyBlock={...a,source:'native-pdf'};
+ const observed:OcrPageResult={...page,blocks:[block,b],lines:[
+  {...page.lines![0],source:'native-pdf',blockId:'a',bbox:{x:30,y:512,width:80,height:10},nativeBaseline:{origin:[30,512],axis:[1,0]}},
+  {...page.lines![1],source:'native-pdf',blockId:'a',bbox:{x:30,y:500,width:90,height:8},nativeBaseline:{origin:[30,500],axis:[1,0]}}
+ ]};
+ const rect={x:30,y:78,width:120,height:22};
+ const measure=(p:OcrPageResult)=>measureSourceBlockGeometry(p,block,rect);
+ it('CF1: different ink heights do not alter measured baseline pitch',()=>expect(measure(observed).linePitch).toBe(12));
+ it('CF2: rejects a foreign block owner',()=>expect(measure({...observed,lines:[observed.lines![0],{...observed.lines![1],blockId:'foreign'}]}).linePitch).toBeUndefined());
+ it('CF3: rejects foreign physical page',()=>expect(measure({...observed,lines:[observed.lines![0],{...observed.lines![1],pageIndex:1}]}).linePitch).toBeUndefined());
+ it('CF4: partial or invalid native evidence does not assert a baseline pitch',()=>{
+  expect(measure({...observed,lines:[observed.lines![0],{...observed.lines![1],nativeBaseline:undefined}]}).linePitch).toBeUndefined();
+  expect(measure({...observed,lines:[observed.lines![0],{...observed.lines![1],nativeBaseline:{origin:[30,NaN],axis:[1,0]}}]}).linePitch).toBeUndefined();
+ });
+ it('CF5: reversed baseline order does not invent positive pitch',()=>expect(measure({...observed,lines:[{...observed.lines![0],nativeBaseline:{origin:[30,490],axis:[1,0]}},observed.lines![1]]}).linePitch).toBeUndefined());
+ it('GF1: legacy geometry retains original envelope pitch',()=>expect(measure({...observed,lines:observed.lines!.map(l=>({...l,nativeBaseline:undefined}))}).linePitch).toBe(14));
+ it('GF2: source records remain unchanged and nonhorizontal projections do not assert baseline pitch',()=>{
+  const before=JSON.stringify(observed);measure(observed);expect(JSON.stringify(observed)).toBe(before);
+  expect(measure({...observed,viewportTransform:[0,1,1,0,0,0]}).linePitch).toBeUndefined();
+ });
+});
