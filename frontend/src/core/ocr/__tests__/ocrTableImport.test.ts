@@ -27,6 +27,12 @@ describe('shared OCR table import',()=>{
   expect(data.rows[2].cells[2].text).toBe('D');
   expect(getWriterTableFlowGroups(data)).toEqual([{start:0,end:1},{start:1,end:3}]);
  });
+ it('recovers a covered row minimum from measured rowspan without inventing uniform row height',()=>{
+  const source=complex();source.rows[2].cells=[];source.rows[1].cells[0].bbox.height=52;
+  const result=importOcrTable(source).data;
+  expect(result.rows[1].height).toBe(20);expect(result.rows[2].height).toBe(32);
+  expect(result.rows[2].cells[0].mergedInto).toEqual({rowIndex:1,columnIndex:0});
+ });
  it('retains the same topology through optional review, edits and conversion',()=>{
   const source=complex();
   const model=createOcrTableReviewModel(source);

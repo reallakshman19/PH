@@ -1,3 +1,4 @@
+import { inferEngineeringScripts } from './engineeringScriptGeometry';
 import { engineeringLiteralReview } from './engineeringLiteralReview';
 import { hasVerifiedImageSupplement } from '../ocrImageSupplementEvidence';
 import type { PdfRect } from '../../writer-v2/types';
@@ -110,6 +111,7 @@ export interface TesseractTextNode {
   text?: string;
   confidence?: number;
   bbox?: TesseractBbox;
+  symbols?: TesseractTextNode[];
   words?: TesseractTextNode[];
   lines?: TesseractTextNode[];
   paragraphs?: TesseractTextNode[];
@@ -788,6 +790,7 @@ function tesseractNodeToOcrWord(input: {
   blockId?: string;
 }): OcrWord {
   const text = sanitizeOcrText(input.node.text ?? '');
+  const engineeringScriptAlternative=input.page.pixelToPdfTransform?inferEngineeringScripts(text,input.node.symbols):undefined;
   const bbox = tesseractBboxToPdfRect(
     input.node.bbox,
     input.page,
@@ -799,6 +802,7 @@ function tesseractNodeToOcrWord(input: {
     pageIndex: input.page.pageIndex,
     text,
     normalizedText: normalizeOcrText(text),
+    ...(engineeringScriptAlternative?{engineeringScriptAlternative}:{}),
     confidence: normalizeTesseractConfidence(input.node.confidence),
     bbox,
     lineId: input.lineId,

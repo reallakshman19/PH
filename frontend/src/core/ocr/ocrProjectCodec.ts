@@ -441,6 +441,7 @@ export function normalizeOcrDocumentResultFingerprint(
         words: page.words?.map((word) => ({
         ...word,
         bbox: { ...word.bbox },
+        ...(word.engineeringScriptAlternative?{engineeringScriptAlternative:{...word.engineeringScriptAlternative,raised:[...word.engineeringScriptAlternative.raised],lowered:[...word.engineeringScriptAlternative.lowered]}}:{}),
       })),
       lines: page.lines?.map((line) => ({
         ...line,

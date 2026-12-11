@@ -1,3 +1,4 @@
+import { recoverMeasuredRowHeights } from './ocrTableRowHeights';
 import { corroboratedColumnEdges, nearestColumnEdge } from './ocrTableColumnConsensus';
 import { projectRectWithAffineTransform } from './ocrViewportGeometry';
 import type { PdfRect, WriterTableData, WriterTableCellStyle } from '../writer-v2/types';
@@ -148,6 +149,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
     if(p.cs===1){sums[p.col]+=p.item.box.width;counts[p.col]++;}
     if(p.rs===1)rowHeights[p.item.r]=Math.max(rowHeights[p.item.r],p.item.box.height);
   }
+  recoverMeasuredRowHeights(rowHeights,placed.flatMap(p=>p.rs>1&&p.item.box?[{row:p.item.r,span:p.rs,height:p.item.box.height}]:[]));
   const widths=Array.from({length:nc},(_,c)=>geometric?edges[c+1]-edges[c]:counts[c]?sums[c]/counts[c]:options.fallbackColumnWidth??120);
   const heights=Array.from({length:nr},(_,r)=>rowHeights[r]||24);
   const cells:IndexedCell[]=placed.map(p=>({row:p.item.r,column:p.col,rowSpan:p.rs,colSpan:p.cs,

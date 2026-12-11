@@ -109,6 +109,8 @@ export interface OcrWord {
   pageIndex: number;
   text: string;
   normalizedText: string;
+  /** Measured raster script hypothesis; raw reading remains authoritative until correction. */
+  engineeringScriptAlternative?:import('./engines/engineeringScriptGeometry').EngineeringScriptAlternative;
   confidence: number;
   bbox: PdfRect;
   lineId?: string;

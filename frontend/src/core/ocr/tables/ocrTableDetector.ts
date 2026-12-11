@@ -72,13 +72,13 @@ export function detectOcrTables(input: DetectOcrTablesInput): OcrTableBlock[] {
   // 1. Group words into horizontal row bands based on vertical overlap
   const paired = minColumns <= 2 ? recoverPairedRowTables({words,pageIndex,coordinateOrigin,minRows,minGutterWidth}) : [];
   const pairedIds=new Set(paired.flatMap(table=>table.wordIds??[]));
-  const rows = clusterWordsIntoRows(words.filter(word=>!pairedIds.has(word.id)), coordinateOrigin);
+  const rows = clusterWordsIntoRows(words.filter(word=>word.pageIndex===pageIndex&&!pairedIds.has(word.id)), coordinateOrigin);
   if (rows.length < minRows) {
     return paired;
   }
 
   // 2. Identify potential table clusters among consecutive rows
-  const tableClusters = findTableClusters(rows, minRows);
+  const tableClusters = findTableClusters(rows, minRows,minGutterWidth);
   if (tableClusters.length === 0) {
     return paired;
   }
@@ -304,7 +304,7 @@ function clusterWordsIntoRows(
 /**
  * Finds groups of consecutive rows that have multiple words.
  */
-function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[][] {
+function findTableClusters(rows: RowCandidate[], minRows: number,minGutterWidth:number): RowCandidate[][] {
   const clusters: RowCandidate[][] = [];
   let currentCluster: RowCandidate[] = [];
 
@@ -312,8 +312,12 @@ function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[
     const row = rows[i];
     // Rows in a table cluster should generally have at least 2 words, or be flanked by multi-word rows
     const isMultiWordRow = row.words.length >= 2;
+    const before=rows[i-1],after=rows[i+1];
+    // A sparse data row can be bounded by two corroborating full rows. A
+    // heading, footer or off-lane note cannot be claimed by this evidence.
+    const sparse=row.words.length===1&&currentCluster.length>0&&before&&after&&before.words.length>=2&&after.words.length>=2&&isSparseWitness(row,before,after,minGutterWidth);
 
-    if (isMultiWordRow) {
+    if (isMultiWordRow||sparse) {
       const prev=currentCluster.at(-1),earlier=currentCluster.at(-2),next=rows[i+1];
       if(prev&&earlier&&next&&next.words.length>=2){
         const pitch=(a:RowCandidate,b:RowCandidate)=>Math.abs((a.yMin+a.yMax-b.yMin-b.yMax)/2);
@@ -339,6 +343,17 @@ function findTableClusters(rows: RowCandidate[], minRows: number): RowCandidate[
   }
 
   return clusters;
+}
+
+function isSparseWitness(row:RowCandidate,before:RowCandidate,after:RowCandidate,gutter:number):boolean{
+ const center=(r:RowCandidate)=>(r.yMin+r.yMax)/2;
+ const a=Math.abs(center(row)-center(before)),b=Math.abs(center(after)-center(row)),h=Math.max(row.height,before.height,after.height);
+ if(!a||!b||Math.max(a,b)>3.2*h||Math.min(a,b)<.65*Math.max(a,b))return false;
+ const lanes=detectColumnBoundaries([before,after],gutter);
+ if(lanes.length<2)return false;
+ const owns=(w:OcrWord,col:ColumnBoundary)=>w.bbox.x>=col.xMin&&w.bbox.x+w.bbox.width<=col.xMax;
+ const witnesses=lanes.filter(col=>before.words.some(w=>owns(w,col))&&after.words.some(w=>owns(w,col)));
+ return witnesses.length>=2&&witnesses.filter(col=>owns(row.words[0],col)).length===1;
 }
 
 /**
@@ -441,7 +456,7 @@ function buildTableBlock(input: {
     bbox: tableBbox,
     rect: tableBbox,
     confidence: tableConfidence,
-    wordIds: clusterRows.flatMap(({ words }) => words.map(({ id }) => id)),
+    wordIds: tableRows.flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??[])),
     rows: tableRows,
     text: tableRows.map((r) => r.cells.map((c) => c.text).join('\t')).join('\n'),
   };

@@ -80,6 +80,7 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
     );
   }
 
+  const script=word.engineeringScriptAlternative?.originalText===word.text?word.engineeringScriptAlternative:undefined;
   const canSave = Boolean(
     effectiveDocumentFingerprint &&
     correctedText.trim() &&
@@ -98,6 +99,7 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
         id: existingCorrection?.id ?? `ocr-correction-${word.id}-${Date.now()}`,
         documentFingerprint: effectiveDocumentFingerprint,
         pageIndex: word.pageIndex,
+        pageId:word.pageId,
         targetId: word.id,
         targetType: 'word',
         originalText: existingCorrection?.originalText ?? word.text,
@@ -173,6 +175,11 @@ export const OcrCorrectionPanel: React.FC<OcrCorrectionPanelProps> = ({
           data-testid="ocr-correction-input"
         />
       </label>
+
+      {script&&<div className="mt-2 rounded border border-slate-200 p-2 text-xs dark:border-slate-700">
+        <p>Measured character positions suggest a raised or lowered digit. Verify the original source; the reading has not changed.</p>
+        <Button type="button" size="sm" variant="ghost" onClick={()=>setCorrectedText(script.text)}>Review {script.text}</Button>
+      </div>}
 
       {existingCorrection ? (
         <p
