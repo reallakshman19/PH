@@ -84,7 +84,7 @@ describe('ocrTableDetector', () => {
       makeWord('PUMP', 200, 100, 30, 12),
       makeWord('25', 260, 100, 15, 12),
       makeWord('KW', 280, 100, 20, 12),
-    ];
+    ].map(word=>({...word,pageIndex:1}));
 
     const tables = detectOcrTables({
       words,
@@ -104,6 +104,11 @@ describe('ocrTableDetector', () => {
     expect(table.rows[1].cells[2].text).toBe('10 BAR');
     expect(table.rows[2].cells[1].text).toBe('CENTRIFUGAL PUMP');
     expect(table.rows[2].cells[2].text).toBe('25 KW');
+    // The detector must not launder physical page-zero readings into page one.
+    const foreign=words.map(word=>({...word,pageIndex:0}));
+    expect(detectOcrTables({words:foreign,pageWidth:500,pageHeight:700,pageIndex:1,coordinateOrigin:'top-left'})).toEqual([]);
+    const mixed=detectOcrTables({words:[...words,...foreign.map(word=>({...word,id:'foreign-'+word.id,text:'WRONG'}))],pageWidth:500,pageHeight:700,pageIndex:1,coordinateOrigin:'top-left'});
+    expect(mixed).toHaveLength(1);expect(mixed[0].rows).toEqual(table.rows);
   });
 
   it('handles empty cells gracefully in sparse tables', () => {
