@@ -70,9 +70,9 @@ export async function buildWriterDocxDocument(
       // Word can suppress paragraph spacing at the beginning of a page.
       // Explicit measured clearance retains the physical source top gap.
       const gap=block.sourceLeadingClearance;
-      const measured=!!input.sourcePageSetups&&Number.isFinite(gap)&&gap!>0;
+      const measured=!!input.sourcePageSetups&&!!block.typography&&Number.isFinite(gap)&&gap!>0;
       if(measured)children.push(clearance(gap!));
-      const content=measured?{...block,typography:{...block.typography,before:0}}:block;
+      const content=measured&&block.typography?{...block,typography:{...block.typography,before:0}}:block;
       children.push(content.type==='paragraph'?renderParagraphBlock(content):renderHeadingBlock(content));
       continue;
     }
