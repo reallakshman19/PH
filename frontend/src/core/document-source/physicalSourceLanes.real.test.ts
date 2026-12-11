@@ -10,6 +10,7 @@ import {measureSourceBlockGeometry} from '../ocr/layout/sourceBlockGeometry';
 import {projectRectWithAffineTransform} from '../ocr/ocrViewportGeometry';
 import {createOcrProjectPayload,readOcrProjectPayloadFromZip,writeOcrProjectPayloadToZip} from '../ocr/ocrProjectCodec';
 import {transformOcrPageResult} from '../ocr/ocrPageAnchor';
+import {sourceDocxPageSetup} from '../ocr/export/ocrDocxPageSetup';
 import type {OcrDocumentResult,OcrPageResult} from '../ocr/types';
 const signal=()=>new AbortController().signal;
 const proxy=async(pdf:PDFDocument)=>getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise;
@@ -107,6 +108,30 @@ it('retains actual PDF.js line baselines through existing OCR ZIP and PageGraph 
   const rotated=transformOcrPageResult(saved,saved.pageId,0,90,612,792);
   expect(rotated.lines!.map(l=>l.nativeBaseline)).toEqual(saved.lines!.map(l=>l.nativeBaseline));
   expect(rotated.lines![0].nativeBaseline!.origin).not.toBe(saved.lines![0].nativeBaseline!.origin);
+  expect(JSON.stringify(page)).toBe(before);
+ }finally{await doc.destroy();}
+});
+
+it('keeps measured viewport dimensions consistent with a real rotated and cropped PDF',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+ p.drawText('Physical source',{x:100,y:650,size:12,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  const word=page.words![0],before=JSON.stringify(page);
+  const rotated=transformOcrPageResult(page,page.pageId,0,90,612,792);
+  expect(rotated.viewportTransform).toEqual([0,1,1,0,0,0]);
+  expect([rotated.width,rotated.height]).toEqual([792,612]);
+  expect(rotated.words![0].bbox).toEqual(word.bbox);
+  expect(sourceDocxPageSetup(rotated)).toMatchObject({width:792,height:612});
+  const restored=transformOcrPageResult(rotated,rotated.pageId,0,270,792,612);
+  expect(restored.viewportTransform).toEqual(page.viewportTransform);
+  expect([restored.width,restored.height]).toEqual([612,792]);
+  const crop={pageIndex:0,previous:{x:0,y:0,width:612,height:792},next:{x:20,y:30,width:570,height:730},shift:{x:-20,y:-32},userUnit:1,rotation:0 as const,displayWidth:570,displayHeight:730};
+  const cropped=transformOcrPageResult(page,page.pageId,0,0,0,0,crop);
+  expect(cropped.viewportTransform).toEqual([1,0,0,-1,-20,760]);
+  expect(sourceDocxPageSetup(cropped)).toMatchObject({width:570,height:730});
+  expect(cropped.words![0].bbox).toEqual(word.bbox);
   expect(JSON.stringify(page)).toBe(before);
  }finally{await doc.destroy();}
 });
