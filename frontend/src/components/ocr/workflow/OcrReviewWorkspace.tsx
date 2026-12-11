@@ -228,7 +228,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
             confidenceSummary={currentConfidenceSummary}
             lowConfidenceCount={currentLowConfidenceWords.length}
           />
-          <NativeReadingReviewPanel result={currentResult} onInspect={target=>{
+          <NativeReadingReviewPanel result={currentResult} pdfBytes={useOcrStore.getState().sourceFingerprintMismatch?null:pdfBytes} onInspect={target=>{
             const matching=documentTables.filter(table=>table.block.pageIndex===target.pageIndex&&table.block.id===target.ref.blockId&&(!target.pageId||table.block.pageId===target.pageId));
             if(target.ref.cellId&&matching.length===1)setTableChoice({document:documentFingerprint,key:matching[0].key});
             useOcrStore.getState().focusOcrTarget({documentFingerprint,pageId:target.pageId,pageIndex:target.pageIndex,bbox:target.ref.ownerRect,targetId:target.ref.cellId??target.ref.blockId,source:'search',label:'Source visibility review'});

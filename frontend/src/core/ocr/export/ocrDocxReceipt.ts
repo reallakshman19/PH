@@ -8,7 +8,7 @@ import type {OcrDocxSourceOptions} from './ocrDocxSourceImages';
 export interface OcrDocxExportIdentity {runId:string;startedAt:string;durationMs:number;buildSha:string|null}
 export async function createOcrDocxReceipt({result,source,output,partial,identity}:{
  result:OcrDocumentResult;source:OcrDocxSourceOptions;partial:boolean;identity?:OcrDocxExportIdentity;
- output:{bytes:Uint8Array;sourcePageCount:number;fatal:boolean;warnings:string[];diagnostics:readonly {level:string}[]};
+ output:{bytes:Uint8Array;sourcePageCount:number;fatal:boolean;warnings:string[];diagnostics:readonly {level:string}[];blockResult?:{blocks:readonly {type:string;pageIndex?:number}[]}};
 }){
  const [outputSha256,loadedSourceSha256]=await Promise.all([
   computeFileHash(output.bytes),
@@ -33,6 +33,12 @@ export async function createOcrDocxReceipt({result,source,output,partial,identit
     rasterRecoveredCellCount:cells.filter(c=>c.sourceVisibility==='raster-recovered').length,
     storedReferenceCount:page.nativeStoredReadingReferences?.length??0,visibleWordCount:page.words?.length??0};
   }),
+  projection:output.blockResult?{
+   blockCount:output.blockResult.blocks.length,
+   tableCount:output.blockResult.blocks.filter(block=>block.type==='table').length,
+   imageCount:output.blockResult.blocks.filter(block=>block.type==='image').length,
+   logicalPageBreakCount:output.blockResult.blocks.filter(block=>block.type==='pageBreak').length,
+  }:null,
   warningCount:output.warnings.length,diagnosticCounts:{info:output.diagnostics.filter(d=>d.level==='info').length,
    warning:output.diagnostics.filter(d=>d.level==='warning').length,error:output.diagnostics.filter(d=>d.level==='error').length},
  };

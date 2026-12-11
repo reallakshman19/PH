@@ -75,7 +75,15 @@ export function inferRunningFurniture(pages:readonly OcrPageResult[]){
  const addRecord=(e:Entry,isNumber:boolean)=>{
   const record=output.get(e.page)??{ids:new Set<string>(),duplicateIds:new Set<string>(),setup:{}};
   if(isNumber){if(record.setup.footerPageNumbers)return;record.setup.footerPageNumbers=true;addFooter(record,e,true);}
-  else if(e.role==='header'){if(record.setup.runningHeader)return;record.setup.runningHeader=e.block.text;record.setup.runningHeaderAlignment=alignment(e);record.setup.runningHeaderRule=false;}
+  else if(e.role==='header'){if(record.setup.runningHeader)return;record.setup.runningHeader=e.block.text;record.setup.runningHeaderAlignment=alignment(e);record.setup.runningHeaderRule=false;
+   const size=e.block.nativeFontSizePt??(e.bottom-e.top)*e.page.height!;
+   const runs=e.block.nativeTextRuns??[];
+   record.setup.sourceDocxHeader={top:e.top*e.page.height!,bottom:e.bottom*e.page.height!,left:e.left*e.page.width!,right:e.right*e.page.width!,
+    ...(Number.isFinite(size)&&size>=1&&size<=144?{fontSize:size}:{}),
+    ...(runs.length&&runs.every(r=>r.fontFamily===runs[0].fontFamily)&&runs[0].fontFamily?{fontFamily:runs[0].fontFamily}:{}),
+    ...(runs.length&&runs.every(r=>r.bold===runs[0].bold)&&runs[0].bold!==undefined?{bold:runs[0].bold}:{}),
+    ...(runs.length&&runs.every(r=>r.italic===runs[0].italic)&&runs[0].italic!==undefined?{italic:runs[0].italic}:{})};
+  }
   else {if(record.setup.runningFooter)return;record.setup.runningFooter=e.block.text;record.setup.runningFooterAlignment=alignment(e);addFooter(record,e,false);}
   record.ids.add(e.block.id);
   for(const duplicate of duplicateOwners.get(e)??[]){record.ids.add(duplicate.block.id);record.duplicateIds.add(duplicate.block.id);}

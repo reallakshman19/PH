@@ -23,6 +23,8 @@ export interface WriterDocxExporterInput {
   documentMeta?: WriterDocumentMetaV2 | null;
   /** Explicit physical page scope for a reconstructed source document. */
   sourcePageCount?:number;
+  /** Source flow only: attach a logical boundary to the next editable text. */
+  sourceFlowBoundaries?:boolean;
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
   sourceRects?:ReadonlyMap<string,SourceBlockRect>;
   sourceEquations?: ReadonlyMap<string,string>;
@@ -67,6 +69,7 @@ export async function exportWriterDocx(
     title: input.title,
     pageSetup: input.documentMeta?.pageSetup,
     sourcePageSetups: input.sourcePageSetups,
+    sourceFlowBoundaries:input.sourceFlowBoundaries,
     signal: input.signal,
   });
 

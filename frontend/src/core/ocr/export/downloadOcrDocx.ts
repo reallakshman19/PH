@@ -12,7 +12,9 @@ export function chooseOcrWordOption(option:keyof WordOptions,checked:boolean){
  useOcrWordOptions.setState(current=>({...current,[option]:checked,...(checked&&(option==='preserveSourcePageGeometry'||option==='reflowContinuedTables')?{[option==='preserveSourcePageGeometry'?'reflowContinuedTables':'preserveSourcePageGeometry']:false}:{})}));
 }
 export async function downloadOcrDocx(input:{result:OcrDocumentResult;title?:string|null;partial:boolean;source?:OcrDocxSourceOptions;signal:AbortSignal;isCurrent?:()=>boolean}):Promise<string|undefined>{
- const {result,title,partial,source,signal,isCurrent}=input;
+ const {result,title,partial,signal,isCurrent}=input;
+ // Capture the chosen options once so the receipt describes the exact export.
+ const source=input.source?{...input.source}:undefined;
  const current=()=>!signal.aborted&&(isCurrent?.()??true);
  if(!current())return;
  const {exportOcrDocumentDocx}=await import('./exportOcrDocumentDocx');
@@ -31,7 +33,7 @@ export async function downloadOcrDocx(input:{result:OcrDocumentResult;title?:str
     buildSha:typeof import.meta.env.VITE_DOCPLANE_BUILD_SHA==='string'?import.meta.env.VITE_DOCPLANE_BUILD_SHA:null}});
    if(current()){
     downloadBlob(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),name+(partial||output.fatal?'-partial':'')+'.docx-receipt.json');
-    receiptNotice=' Export receipt downloaded.';
+    receiptNotice=' Export receipt downloaded (run '+runId+').';
    }
   }catch{receiptNotice=' Word downloaded; export receipt unavailable.';}
  }

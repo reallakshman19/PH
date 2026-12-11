@@ -40,6 +40,7 @@ export interface BuildWriterDocxDocumentInput {
   title?: string;
   pageSetup?: WriterPageSetupV2;
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
+  sourceFlowBoundaries?:boolean;
   signal?: AbortSignal;
 }
 
@@ -64,7 +65,8 @@ export async function buildWriterDocxDocument(
   const clearance=(points:number)=>new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(points)),lineRule:LineRuleType.EXACT},keepNext:true});
   const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
   throwIfAborted(input.signal,'build Word sections');
-  for (const block of input.blocks) {
+  let nextTextPageBreak=false;
+  for (const [blockIndex,block] of input.blocks.entries()) {
     throwIfAborted(input.signal,'build Word content');
     if (block.type === 'paragraph'||block.type==='heading') {
       // Word can suppress paragraph spacing at the beginning of a page.
@@ -73,7 +75,8 @@ export async function buildWriterDocxDocument(
       const measured=!!input.sourcePageSetups&&!!block.typography&&Number.isFinite(gap)&&gap!>0;
       if(measured)children.push(clearance(gap!));
       const content=measured&&block.typography?{...block,typography:{...block.typography,before:0}}:block;
-      children.push(content.type==='paragraph'?renderParagraphBlock(content):renderHeadingBlock(content));
+      children.push(content.type==='paragraph'?renderParagraphBlock(content,undefined,nextTextPageBreak):renderHeadingBlock(content,nextTextPageBreak));
+      nextTextPageBreak=false;
       continue;
     }
 
@@ -105,6 +108,10 @@ export async function buildWriterDocxDocument(
       const next=setupAt(block.toPageIndex);
       if(input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&sectionLayoutKey(next)!==sectionLayoutKey(setup)){
         flush();setup=next;
+      }else if(input.sourceFlowBoundaries&&!input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&
+        (input.blocks[blockIndex+1]?.type==='paragraph'||input.blocks[blockIndex+1]?.type==='heading')&&
+        input.blocks[blockIndex-1]?.type!=='pageBreak'&&children.length){
+        nextTextPageBreak=true;
       }else children.push(renderPageBreakBlock());
     }
   }
@@ -209,6 +216,7 @@ export async function buildWriterDocxDocument(
     sections: sections.map(({children,setup},sectionIndex)=>{
       const headerAppearance=writerHeaderAppearance(setup);
       const runningHeader=normalizeWriterRunningHeader(setup?.runningHeader);
+      const sourceHeader=setup?.sourceDocxHeader;
       const footer=writerFooterAppearance(setup);
       const measured=setup?.sourceDocxFooter;
       const separate=!!(measured&&footer.text&&footer.pageNumbers&&measured.textLeft!==undefined&&measured.numberRight!==undefined&&measured.numberRight>measured.textLeft);
@@ -220,12 +228,14 @@ export async function buildWriterDocxDocument(
         ...(runningHeader ? {
           headers: { default: new Header({ children: [new Paragraph({
             spacing: { before: 0, after: 0 },
-            alignment: headerAppearance.alignment,
+            alignment: sourceHeader?AlignmentType.LEFT:headerAppearance.alignment,
+            ...(sourceHeader&&setup?{indent:{left:Math.round((sourceHeader.left-setup.marginLeft)*20)}}:{}),
             ...(headerAppearance.rule ? {
               border: { bottom: { style: BorderStyle.SINGLE, size: 6, space: 3, color: headerAppearance.ruleColor.slice(1) } },
             } : {}),
             children: [new TextRun({
-              text: runningHeader, font: 'Arial', size: ptToHalfPoints(WRITER_HEADER_FONT_SIZE),
+              text: runningHeader, font: sourceHeader?.fontFamily??'Arial', size: ptToHalfPoints(sourceHeader?.fontSize??WRITER_HEADER_FONT_SIZE),
+              ...(sourceHeader?.bold!==undefined?{bold:sourceHeader.bold}:{}),...(sourceHeader?.italic!==undefined?{italic:sourceHeader.italic}:{}),
               color: WRITER_HEADER_RULE_COLOR.slice(1),
             })],
           })] }) },
@@ -263,7 +273,7 @@ export async function buildWriterDocxDocument(
 /** Word inherits header/footer from preceding sections unless explicitly
  * replaced. The layout key includes all represented section-level semantics. */
 function sectionLayoutKey(setup:WriterPageSetupV2|undefined){
-  return JSON.stringify([createDocxPageProperties(setup),normalizeWriterRunningHeader(setup?.runningHeader),writerHeaderAppearance(setup),writerFooterAppearance(setup),setup?.sourceDocxFooter]);
+  return JSON.stringify([createDocxPageProperties(setup),normalizeWriterRunningHeader(setup?.runningHeader),writerHeaderAppearance(setup),writerFooterAppearance(setup),setup?.sourceDocxFooter,setup?.sourceDocxHeader]);
 }
 function createDocxPageProperties(pageSetup: WriterPageSetupV2 | undefined) {
   if (!pageSetup) {
@@ -288,7 +298,7 @@ function createDocxPageProperties(pageSetup: WriterPageSetupV2 | undefined) {
       right: ptToTwip(pageSetup.marginRight),
       bottom: ptToTwip(Math.max(pageSetup.marginBottom, footer.text || footer.pageNumbers ? WRITER_FOOTER_MIN_BOTTOM_MARGIN : 0)),
       left: ptToTwip(pageSetup.marginLeft),
-      ...(pageSetup.runningHeader ? { header: ptToTwip(WRITER_HEADER_TOP) } : {}),
+      ...(pageSetup.runningHeader ? { header: ptToTwip(pageSetup.sourceDocxHeader?.top??WRITER_HEADER_TOP) } : {}),
       ...(footer.text || footer.pageNumbers ? { footer: ptToTwip(pageSetup.sourceDocxFooter?Math.max(0,pageSetup.height-pageSetup.sourceDocxFooter.bottom):WRITER_FOOTER_BOTTOM) } : {}),
     },
   };

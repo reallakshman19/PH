@@ -103,3 +103,15 @@ export function reflowSourceParagraph<T extends OcrBaseBlock&{type?:OcrBlockType
  const runs=compactNativeTextRuns(block.nativeTextRuns.map(run=>({...run,text:run.text.split('').map(c=>{const n=index++;return joins.has(n)?' ':c;}).join('')})));
  return {...block,text:runs.map(run=>run.text).join(''),nativeTextRuns:runs};
 }
+
+/** Export-only replacement of the measured leader span. Prefix and terminal
+ * integer retain their original per-run typography and literal characters. */
+export function projectNativeLeaderRuns(original:string,runs:readonly NativeOcrTextRun[]|undefined,prefixLength:number,suffixStart:number,suffixLength:number){
+ if(!runs?.length||runs.map(run=>run.text).join('')!==original||prefixLength<=0||suffixStart<=prefixLength||suffixLength<=0||suffixStart+suffixLength>original.length)return;
+ const slice=(a:number,b:number)=>{let offset=0;return runs.flatMap(run=>{
+  const start=Math.max(0,a-offset),end=Math.min(run.text.length,b-offset);offset+=run.text.length;
+  return end>start?[{...run,text:run.text.slice(start,end)}]:[];
+ });};
+ const prefix=slice(0,prefixLength),suffix=slice(suffixStart,suffixStart+suffixLength);
+ return compactNativeTextRuns([...prefix,{...prefix.at(-1),text:'\t'},...suffix]);
+}
