@@ -1,5 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {createSourceBlockGeometryMeasurer,measureSourceBlockGeometry} from './sourceBlockGeometry';
+import {cloneNativeLineBaseline} from '../ocrViewportGeometry';
 import type {OcrPageResult,OcrAnyBlock} from '../types';
 const a:OcrAnyBlock={id:'a',type:'paragraph',rect:{x:30,y:500,width:120,height:20},lineIds:['a1','a2'],text:'First\nSecond'};
 const b:OcrAnyBlock={id:'b',type:'paragraph',rect:{x:230,y:500,width:120,height:20},text:'Other column'};
@@ -39,5 +40,27 @@ describe('native baseline custody',()=>{
  it('GF2: source records remain unchanged and nonhorizontal projections do not assert baseline pitch',()=>{
   const before=JSON.stringify(observed);measure(observed);expect(JSON.stringify(observed)).toBe(before);
   expect(measure({...observed,viewportTransform:[0,1,1,0,0,0]}).linePitch).toBeUndefined();
+ });
+});
+
+describe('baseline custody across existing projections',()=>{
+ it('detaches nested measurement arrays and rejects malformed evidence',()=>{
+  const input={origin:[12,34],axis:[1,0]};
+  const out=cloneNativeLineBaseline(input)!;
+  out.origin[0]=0;out.axis[0]=0;
+  expect(input).toEqual({origin:[12,34],axis:[1,0]});
+  for(const value of [null,{origin:[1],axis:[1,0]},{origin:[1,2],axis:[0,0]},{origin:[Infinity,2],axis:[1,0]}])
+   expect(cloneNativeLineBaseline(value)).toBeUndefined();
+ });
+ it('declines ambiguous line claims and legacy geometry instead of borrowing baselines',()=>{
+  const block:OcrAnyBlock={...a,source:'native-pdf'};
+  const lines=page.lines!.map((l,i)=>({...l,source:'native-pdf' as const,blockId:'a',nativeBaseline:{origin:[30,512-i*12] as [number,number],axis:[1,0] as [number,number]}}));
+  const observed={...page,blocks:[block,b],lines};
+  const rect={x:30,y:80,width:120,height:20};
+  const pitch=(p:OcrPageResult)=>measureSourceBlockGeometry(p,block,rect).linePitch;
+  expect(pitch(observed)).toBe(12);
+  expect(pitch({...observed,lines:[...lines,lines[0]]})).toBeUndefined();
+  expect(pitch({...observed,blocks:[block,{...b,lineIds:['a1']}]})).toBeUndefined();
+  expect(pitch({...observed,geometryProvenance:undefined})).toBeUndefined();
  });
 });
