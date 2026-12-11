@@ -95,7 +95,7 @@ export async function buildWriterDocxDocument(
       if(block.sourceWidth!==undefined&&Number.isFinite(block.sourceBefore)&&block.sourceBefore!>0){
         children.push(clearance(block.sourceBefore!));
       }
-      children.push(renderTableBlock(block));
+      children.push(renderTableBlock(block,input.sourceFlowBoundaries===true&&!input.sourcePageSetups));
       continue;
     }
 

@@ -70,7 +70,7 @@ test('native source uses both commands and both modes with actual paired receipt
  await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.',{timeout:90000});
  const layout=page.getByLabel('Preserve source page sizes'),receipt=page.getByLabel('Download export receipt (JSON)');
  await receipt.check();
- const ids=new Set<string>();
+ const ids=new Set<string>();let projectionDigest:string|undefined,revisionId:string|undefined;
  for(const physical of [false,true]){
   await layout.setChecked(physical);
   for(const entry of ['ocr-download','file-convert'] as const){
@@ -88,6 +88,8 @@ test('native source uses both commands and both modes with actual paired receipt
     expect(result.loadedSourceSha256.replace(/^sha256:/,'')).toBe(sha(bytes));
     expect(result.outputSha256.replace(/^sha256:/,'')).toBe(sha(docx));
     expect(result.readingProjectionSha256).toBeTruthy();expect(result.revisionId).toBeTruthy();expect(result.exportRunId).toBeTruthy();
+    if(process.env.GITHUB_SHA)expect(result.buildSha).toBe(process.env.GITHUB_SHA);
+    if(projectionDigest){expect(result.readingProjectionSha256).toBe(projectionDigest);expect(result.revisionId).toBe(revisionId);}else{projectionDigest=result.readingProjectionSha256;revisionId=result.revisionId;}
     expect(ids.has(result.exportRunId)).toBe(false);ids.add(result.exportRunId);
     expect(xml).toContain('SOURCE CONTROL 1');expect(xml).toContain('SOURCE CONTROL 2');
     if(physical)expect(xml).toContain('w:w="12000" w:h="14400"');
@@ -97,4 +99,54 @@ test('native source uses both commands and both modes with actual paired receipt
   }
  }
  expect(ids.size).toBe(4);
+});
+
+test('native Table Review saves, re-edits, reopens and reverts its source correction',async({page,browser})=>{
+ test.setTimeout(180000);
+ const doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica),sheet=doc.addPage([600,720]);
+ const xs=[60,230,420],ys=[360,420,480,540,600];
+ for(const x of xs)sheet.drawLine({start:{x,y:360},end:{x,y:600},thickness:1});
+ for(const y of ys)sheet.drawLine({start:{x:60,y},end:{x:420,y},thickness:1});
+ const matrix=[['TAG','READING'],['SAMPLE A','-9.77'],['SAMPLE B','12.50'],['SAMPLE C','']];
+ for(const [row,values] of matrix.entries())for(const [col,value] of values.entries())if(value)sheet.drawText(value,{font,x:xs[col]+12,y:560-60*row,size:16});
+ const bytes=Buffer.from(await doc.save());
+ await stubNativeFilePickers(page);await page.goto('./');
+ const chooser=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Browse Files',exact:true}).click();
+ await(await chooser).setFiles({name:'review-native.pdf',mimeType:'application/pdf',buffer:bytes});
+ await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+ await page.getByRole('button',{name:'OCR',exact:true}).click();
+ await page.getByTestId('run-ocr-button').click();await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.',{timeout:90000});
+ const panel=page.getByTestId('ocr-table-review-panel'),cells=panel.getByTestId('ocr-table-cell-input');
+ await expect(panel).toBeVisible();await expect.poll(()=>cells.evaluateAll(els=>els.map(el=>(el as HTMLTextAreaElement).value))).toContain('-9.77');
+ const index=await cells.evaluateAll(els=>els.findIndex(el=>(el as HTMLTextAreaElement).value==='-9.77'));
+ const input=cells.nth(index);
+ await input.fill('-9.70');await panel.getByRole('button',{name:'Save corrections',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('1 source correction(s) saved.');
+ await input.fill('-9.71');await panel.getByRole('button',{name:'Save corrections',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('1 source correction(s) saved.');
+ await input.fill('-9.99');await panel.getByRole('button',{name:'Discard unsaved edits',exact:true}).click();await expect(input).toHaveValue('-9.71');
+ const save=async(p:import('@playwright/test').Page)=>{
+  await p.getByRole('tab',{name:'Write',exact:true}).click();
+  const [d]=await Promise.all([p.waitForEvent('download'),p.getByRole('button',{name:'Save Project',exact:true}).click()]);
+  return readFile(await d.path());
+ };
+ const archive=await save(page),zip=await JSZip.loadAsync(archive);
+ const corrections=JSON.parse(await zip.file('ocr/corrections.json')!.async('string'));
+ expect(corrections).toHaveLength(1);expect(corrections[0]).toMatchObject({originalText:'-9.77',correctedText:'-9.71',targetType:'tableCell'});
+ expect(await zip.file('original.pdf')!.async('nodebuffer')).toEqual(bytes);
+ const context=await browser.newContext();
+ try{
+  const fresh=await context.newPage();await stubNativeFilePickers(fresh);await fresh.goto('./');
+  await fresh.getByRole('tab',{name:'Write',exact:true}).click();
+  await fresh.getByLabel('Import editable Writer project or PDF').setInputFiles({name:'review-native.pdfhub.zip',mimeType:'application/zip',buffer:archive});
+  await expect(fresh.locator('[data-page="1"] canvas').first()).toBeVisible({timeout:30000});
+  await fresh.getByRole('button',{name:'OCR',exact:true}).click();
+  const reopened=fresh.getByTestId('ocr-table-review-panel'),reopenedCell=reopened.getByTestId('ocr-table-cell-input').nth(index);
+  await expect(reopenedCell).toHaveValue('-9.71');
+  await reopened.getByRole('button',{name:'Revert saved table corrections',exact:true}).click();
+  await expect(reopenedCell).toHaveValue('-9.77');
+  const reverted=await JSZip.loadAsync(await save(fresh));
+  expect(JSON.parse(await reverted.file('ocr/corrections.json')!.async('string'))).toEqual([]);
+  expect(await reverted.file('original.pdf')!.async('nodebuffer')).toEqual(bytes);
+ }finally{await context.close();}
 });
