@@ -1,3 +1,5 @@
+import {recoverStraightRulePass} from './recoverStraightRulePass';
+import {rasterRuledTables,type RasterRuleEvidence} from '../tables/rasterRuledTables';
 import {hasSeparatedRecognitionLanes,preservesRecognitionEvidence} from './recognitionPassGeometry';
 import { inferEngineeringScripts } from './engineeringScriptGeometry';
 import { engineeringLiteralReview } from './engineeringLiteralReview';
@@ -100,6 +102,7 @@ export interface TesseractWorkerLike {
 }
 
 export interface TesseractRecognizeData {
+  rasterRuleEvidence?:RasterRuleEvidence;
   text?: string;
   confidence?: number;
   words?: TesseractTextNode[];
@@ -388,6 +391,7 @@ export function tesseractDataToOcrPageResult(input: {
   const blocks = structureRecognizedOcrPage({
     pageIndex: input.page.pageIndex, width: input.page.width, height: input.page.height,
     words, lines,
+    ruledTables:input.detectTables===false?undefined:rasterRuledTables(input.page,words,input.data.rasterRuleEvidence),
     blocks: input.page.region ? rawBlocks.filter((block) => block.text?.trim()) : rawBlocks,
     detectTables: input.detectTables ?? true, minTableRows: input.minTableRows,
     viewportTransform: input.page.pixelToPdfTransform ? viewportTransform : undefined,
@@ -617,6 +621,11 @@ export function createDefaultTesseractRecognizer(input: {
           }
         }
 
+        // User-selectable table-heavy multi-pass profile: a corroborated printed
+        // grid warrants rule-only raster recovery even when initial OCR confidence is high.
+        if(isMultiPassActive&&profileId==='table-heavy'&&!isRegionCrop&&!userPreferredPsm){
+          data=await recoverStraightRulePass({page,data,worker,signal,preserveSpaces:shouldPreserveSpaces,collectWords:collectTesseractWords,confidence:recognitionConfidencePercent});
+        }
         if (domainLexicon === 'engineering' || (domainLexicon === undefined && profileId === 'engineering-drawing')) {
           data = applyEngineeringDictionaryToTesseractData(data);
         }

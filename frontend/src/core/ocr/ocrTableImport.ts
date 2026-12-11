@@ -191,7 +191,7 @@ export function importOcrTable(block:OcrTableBlock, options:{
         const source=assigned.get(owner),id=unique(source?.id,'ocr-cell-'+r+'-'+c);
         if(source)sources.set(id,source);
         const style=source?.sourceStyle??(source&&source.confidence<.7&&(source.text.trim()||source.sourceVisibility==='suppressed')?{backgroundColor:'#FEF3C7'}:undefined);
-        const ink=block.source!=='native-pdf'&&block.rowGeometry==='ink-bands'&&geometric&&!unresolved.length&&source?.wordIds?.length&&source.text.trim()&&Number.isFinite(source.inferredInkLeft)&&source.inferredInkLeft!>=0&&source.inferredInkLeft!<widths[c]&&b.c0===b.c1&&b.r0===b.r1;
+        const ink=block.source!=='native-pdf'&&(block.rowGeometry==='ink-bands'||block.source==='ocr-straight-rules')&&geometric&&!unresolved.length&&source?.wordIds?.length&&source.text.trim()&&Number.isFinite(source.inferredInkLeft)&&source.inferredInkLeft!>=0&&source.inferredInkLeft!<widths[c]&&b.c0===b.c1&&b.r0===b.r1;
         return {id,text:result.table.cells[owner].text,...(source?.runs?{runs:runsFor(result.table.cells[owner].text,source.runs)}:{}),rowSpan:b.r1>b.r0?b.r1-b.r0+1:undefined,
           colSpan:b.c1>b.c0?b.c1-b.c0+1:undefined,
           style:ink?{...style,sourceAlignment:'left' as const,sourceInsets:{left:source!.inferredInkLeft!,right:0,top:0,bottom:0}}:style};

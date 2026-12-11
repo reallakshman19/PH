@@ -112,8 +112,8 @@ export function ruledTableFromGeometry(input:{
     if(b.r0!==r||b.c0!==c)return [];
     const measured=measuredByCell.get(id);
     const rich=measured?.length&&measured.length===sourceRunsByCell.get(id)?.length?composeMeasuredCell(measured):undefined;
-    return [{id:stableId+':r'+r+':c'+c,text:rich?.text??result.table.cells[id].text,...(rich?{runs:rich.runs}:{}),confidence:confidenceByCell.get(id)??1,
-      ...(input.source==='native-pdf'?{sourceRunIds:sourceRunsByCell.get(id)??[]}:{}),
+    return [{id:stableId+':r'+r+':c'+c,text:rich?.text??result.table.cells[id].text,...(rich?{runs:rich.runs}:{}),confidence:confidenceByCell.get(id)??(raster?0:1),
+      ...(input.source==='native-pdf'?{sourceRunIds:sourceRunsByCell.get(id)??[]}:{wordIds:sourceRunsByCell.get(id)??[]}),
       rowSpan:b.r1-b.r0+1,colSpan:b.c1-b.c0+1,
       bbox:{x:x[c],y:y[r],width:x[b.c1+1]-x[c],height:y[b.r1+1]-y[r]}}];
   })}));

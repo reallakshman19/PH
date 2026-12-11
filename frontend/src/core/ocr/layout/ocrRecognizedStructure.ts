@@ -1,4 +1,4 @@
-import type { OcrAffineTransform, OcrAnyBlock, OcrLine, OcrWord } from '../types';
+import type { OcrAffineTransform, OcrAnyBlock, OcrLine, OcrWord,OcrTableBlock } from '../types';
 import { detectOcrTables } from '../tables/ocrTableDetector';
 import { unionBoundingBoxes } from '../search/ocrSearchIndexEngine';
 import { detectOcrEquationCandidates } from './ocrEquationCandidates';
@@ -11,14 +11,18 @@ export function structureRecognizedOcrPage(input: {
   lines: OcrLine[];
   blocks?: OcrAnyBlock[];
   detectTables: boolean;
+  ruledTables?:OcrTableBlock[];
   minTableRows?: number;
   coordinateOrigin?: 'top-left' | 'bottom-left';
   viewportTransform?: OcrAffineTransform;
 }): OcrAnyBlock[] {
-  const tables = input.detectTables ? detectOcrTables({
-    words: input.words, lines: input.lines, pageWidth: input.width, pageHeight: input.height,
+  const ruled=input.detectTables?input.ruledTables??[]:[];
+  const ruledIds=new Set(ruled.flatMap(t=>t.wordIds??[]));
+  const inferred = input.detectTables ? detectOcrTables({
+    words: input.words.filter(w=>!ruledIds.has(w.id)), lines: input.lines, pageWidth: input.width, pageHeight: input.height,
     pageIndex: input.pageIndex, coordinateOrigin: input.coordinateOrigin, minRows: input.minTableRows, viewportTransform:input.viewportTransform,
   }) : [];
+  const tables=[...ruled,...inferred];
   const tableWordIds = new Set(tables.flatMap(({ wordIds }) => wordIds ?? []));
   const equations = detectOcrEquationCandidates({
     pageIndex: input.pageIndex, words: input.words, lines: input.lines, tableWordIds,
