@@ -2,19 +2,20 @@ import { collectTableReviewCorrections,mergeTableReviewCorrections,collectTableC
 import {currentTableReviewOwner,resolveCurrentTableReviewOwner,confirmedTableCorrectionIds} from '@/core/ocr/currentTableReviewOwner';
 import { recomputeOcrDerivedState,useOcrStore } from '@/core/ocr/ocrStore';
 import { useSessionStore } from '@/core/session/store';
+import {tableReviewSourceIssue} from '@/core/ocr/tableReviewSourceIdentity';
 import type { OcrTableBlock } from '@/core/ocr/types';
 import type { OcrTableReviewModel } from '@/core/ocr/ocrTableReviewModel';
 
 export interface TableReviewActionResult {saved:number;notice:string;table?:OcrTableBlock}
 export function readCurrentOcrTableReview(documentFingerprint:string,block:OcrTableBlock){
  const state=useOcrStore.getState(),session=useSessionStore.getState();
- if(!state.result||state.result.documentFingerprint!==documentFingerprint||state.sourceFingerprintMismatch||(session.documentKey&&session.documentKey!==documentFingerprint)||(state.result.coverage?.revisionId&&state.result.coverage.revisionId!==session.activeRevisionId))return undefined;
+ if(tableReviewSourceIssue({documentFingerprint,sourceFingerprintMismatch:state.sourceFingerprintMismatch,result:state.result,session}))return undefined;
  return resolveCurrentTableReviewOwner(state.correctedResult,block);
 }
 export function saveOcrTableReviewCorrections(documentFingerprint:string,block:OcrTableBlock,model:OcrTableReviewModel):TableReviewActionResult{
- const state=useOcrStore.getState(),session=useSessionStore.getState(),key=session.documentKey;
- if(!state.result||state.result.documentFingerprint!==documentFingerprint||state.sourceFingerprintMismatch||(key&&key!==documentFingerprint)||(state.result.coverage?.revisionId&&state.result.coverage.revisionId!==session.activeRevisionId))
-  return {saved:0,notice:'Source changed. Insert the edited table separately or reopen its source review.'};
+ const state=useOcrStore.getState(),session=useSessionStore.getState();
+ const issue=tableReviewSourceIssue({documentFingerprint,sourceFingerprintMismatch:state.sourceFingerprintMismatch,result:state.result,session});
+ if(issue||!state.result)return {saved:0,notice:(issue??'Source review unavailable.')+' Local edits remain available for insertion.'};
  const current=currentTableReviewOwner(state.correctedResult,block);
  if(!current)return {saved:0,notice:'Table readings changed. Reopen the source review; unsaved edits remain available for insertion.'};
  const now=new Date().toISOString();
@@ -29,8 +30,9 @@ export function saveOcrTableReviewCorrections(documentFingerprint:string,block:O
 }
 
 export function revertOcrTableReviewCorrections(documentFingerprint:string,block:OcrTableBlock):TableReviewActionResult{
- const state=useOcrStore.getState(),session=useSessionStore.getState(),key=session.documentKey;
- if(!state.result||state.result.documentFingerprint!==documentFingerprint||state.sourceFingerprintMismatch||(key&&key!==documentFingerprint)||(state.result.coverage?.revisionId&&state.result.coverage.revisionId!==session.activeRevisionId))return {saved:0,notice:'Source changed. Reopen its source review.'};
+ const state=useOcrStore.getState(),session=useSessionStore.getState();
+ const issue=tableReviewSourceIssue({documentFingerprint,sourceFingerprintMismatch:state.sourceFingerprintMismatch,result:state.result,session});
+ if(issue||!state.result)return {saved:0,notice:issue??'Source review unavailable.'};
  const current=currentTableReviewOwner(state.correctedResult,block);
  if(!current)return {saved:0,notice:'Table readings changed. Reopen the source review before reverting.'};
  const ids=new Set(collectTableCorrectionReverts(state.result,current,state.corrections));
