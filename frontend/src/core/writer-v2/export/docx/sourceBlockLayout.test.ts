@@ -81,3 +81,26 @@ it('CF: source layout serializes independent measured insets while auto-flow ret
  expect(autoXml).toMatch(/<w:top [^>]*w:w="40"/);expect(autoXml).not.toMatch(/<w:top [^>]*w:w="160"/);
  expect(fixedXml).toContain('Measured source line');expect(table.rows[0].cells[0].style?.padding).toBe(2);
 });
+
+it('CF: continuation page clearance is a real line, not suppressible paragraph-before spacing',async()=>{
+ const next={...para('next'),pageIndex:1};
+ const blocks:PortableExportBlock[]=[para('first'),{type:'pageBreak',fromPageIndex:0,toPageIndex:1},next];
+ const fixed=applySourceBlockLayout(blocks,map([['first',{x:100,y:100,width:100,height:10}],['next',{x:100,y:114,width:100,height:10}]]),[setup,setup]);
+ expect(fixed[0]).not.toHaveProperty('sourceLeadingClearance');expect(fixed[2]).toMatchObject({sourceLeadingClearance:114-setup.marginTop});
+ const doc=await buildWriterDocxDocument({blocks:fixed,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup,setup]});
+ const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+ const tail=xml.slice(xml.indexOf('w:type="page"'));const gap=(114-setup.marginTop)*20;
+ expect(tail).toContain('w:line="'+gap+'"');expect(tail).toContain('w:lineRule="exact"');expect(tail).toContain('w:before="0"');
+ expect((next as PortableParagraphBlock).typography).toBeUndefined();
+});
+it('GF: an ordinary paragraph after a Writer page break retains its existing spacing',async()=>{
+ const ordinary={...para('ordinary'),pageIndex:1,typography:{before:42}} as PortableParagraphBlock;
+ const doc=await buildWriterDocxDocument({blocks:[para('first'),{type:'pageBreak',fromPageIndex:0,toPageIndex:1},ordinary],assets:createWriterDocxAssetResolver([])});
+ const xml=await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');expect(xml).toContain('w:before="840"');expect(xml).not.toContain('w:line="840"');
+});
+it('CF: source-only measured alignment preserves native text origin without changing flow alignment',async()=>{
+ const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:40,cells:[{width:100,style:{padding:2,sourceInsets:{left:25,right:0,top:0,bottom:0},sourceAlignment:'left'},children:[{...para('cell'),alignment:'right'}]}]}]};
+ const fixed=applySourceBlockLayout([table],map([['table',{x:100,y:100,width:100,height:40}]]),[setup]);
+ const render=async(blocks:PortableExportBlock[])=>{const result=await buildWriterDocxDocument({blocks,assets:createWriterDocxAssetResolver([]),sourcePageSetups:[setup]});return(await JSZip.loadAsync(result.bytes)).file('word/document.xml')!.async('string');};
+ const physical=await render(fixed),flow=await render([table]);expect(physical).toContain('w:val="left"');expect(physical).toMatch(/<w:left [^>]*w:w="500"/);expect(flow).toContain('w:val="right"');expect(flow).toMatch(/<w:left [^>]*w:w="40"/);
+});

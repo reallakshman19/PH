@@ -40,6 +40,8 @@ export interface PortableParagraphBlock extends PortableBlockSource {
   sourceRightIndent?: number;
   /** Source-derived spacing must expand to fit Word glyphs. */
   sourceLineMinimum?:boolean;
+  /** Measured gap after a physical page break, not ordinary paragraph spacing. */
+  sourceLeadingClearance?:number;
   direction?: 'rtl'|'ltr';
   typography?: WriterParagraphTypography;
   alignment?: PortableTextAlignment;
@@ -51,6 +53,8 @@ export interface PortableHeadingBlock extends PortableBlockSource {
   type: 'heading';
   sourceRightIndent?: number;
   sourceLineMinimum?:boolean;
+  /** Measured gap after a physical page break, not ordinary paragraph spacing. */
+  sourceLeadingClearance?:number;
   typography?: WriterParagraphTypography;
   tag: PortableHeadingTag;
   direction?: 'rtl'|'ltr';
@@ -109,6 +113,8 @@ export interface PortableTableCellStyle {
   padding?: number;
   /** Independently measured source text inset, used by physical-layout export. */
   sourceInsets?:Partial<Record<'top'|'bottom'|'left'|'right',number>>;
+  /** Physical-layout alignment can differ from inferred editable flow alignment. */
+  sourceAlignment?:'left'|'center'|'right';
 
   borders?: {
     top?: PortableTableBorder;

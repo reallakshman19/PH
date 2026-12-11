@@ -244,6 +244,8 @@ export interface WriterTableCellStyle {
   padding?: number;
   /** Independently measured source text inset, used by physical-layout export. */
   sourceInsets?:Partial<Record<'top'|'bottom'|'left'|'right',number>>;
+  /** Physical-layout alignment can differ from inferred editable flow alignment. */
+  sourceAlignment?:'left'|'center'|'right';
 
   borders?: {
     top?: WriterTableBorder;

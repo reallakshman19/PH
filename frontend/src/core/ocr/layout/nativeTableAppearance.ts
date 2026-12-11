@@ -100,7 +100,12 @@ export function applyNativeTableAppearance(table:OcrTableBlock,scene:SourceScene
     else if(left<=evidence&&remaining>left+evidence)style.alignment='left';
     else if(remaining<=evidence&&left>remaining+evidence)style.alignment='right';
     style.padding=Math.max(0,Math.min(left,remaining,evidence*.15));
-    if(style.alignment==='left'){insets.left=Math.max(0,left);insets.right=0;}
+    // In inferred borderless grids the gutter midpoint is not a painted
+    // cell edge. Preserve the measured single-line origin independently
+    // of a semantic alignment guess, including short numeric readings.
+    const oneLine=Math.max(...rects.map(r=>r.y))<Math.min(...rects.map(bottom));
+    if(table.id.startsWith('native-borderless-')&&oneLine){style.sourceAlignment='left';insets.left=Math.max(0,left);insets.right=0;}
+    else if(style.alignment==='left'){insets.left=Math.max(0,left);insets.right=0;}
     else if(style.alignment==='right'){insets.left=0;insets.right=Math.max(0,remaining);}
     else if(style.alignment==='center'){insets.left=0;insets.right=0;}
    }

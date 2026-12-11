@@ -17,6 +17,8 @@ export interface PaddlePagePreviewInput {
   region?: PdfRect;
   /** Explicit user choice for review of a selected physical crop. */
   cropDpi?: number;
+  /** Optional local visual review of the same pixels passed to recognition. */
+  onCropRaster?:(bytes:Uint8Array)=>void;
   signal: AbortSignal;
 }
 
@@ -59,6 +61,7 @@ export async function runPaddlePagePreview({
   pdfBytes,
   region,
   cropDpi,
+  onCropRaster,
   signal,
 }: PaddlePagePreviewInput): Promise<PaddlePagePreviewResult> {
   signal.throwIfAborted();
@@ -95,6 +98,7 @@ export async function runPaddlePagePreview({
       : 'This page could not be prepared for PaddleOCR.');
   }
 
+  if(region&&onCropRaster){signal.throwIfAborted();onCropRaster(page.imageBytes);}
   const useCompactDetector = Boolean(region)
     || needsCompactPaddlePageDetector({ width: page.rasterWidth, height: page.rasterHeight });
   const review = await recognizeForReview(

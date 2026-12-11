@@ -6,6 +6,7 @@ import { reviewedReadingCorrection } from '@/core/ocr/paddle-page-preview/review
 import type { OcrLineReadingPair } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
 import { reviewLineCrop } from '@/core/ocr/paddle-page-preview/reviewLineCrop';
 import { compareOcrLineReadings } from '@/core/ocr/paddle-page-preview/compareOcrLineReadings';
+import {sourceCropImage} from '@/core/ocr/paddle-page-preview/sourceCropImage';
 import { wordCropAlternative } from '@/core/ocr/paddle-page-preview/wordCropReview';
 import type { OcrPageResult,OcrWord } from '@/core/ocr/types';
 import type { PdfRect } from '@/core/writer-v2/types';
@@ -49,6 +50,7 @@ export function PaddlePagePreviewPanel({
   }), [documentFingerprint, pageIndex, pdfBytes, loadPdfBytes, region, disabled]);
   const [state, setState] = React.useState<PreviewState | null>(null);
   const [cropDpi,setCropDpi]=React.useState(300);
+  const [cropImage,setCropImage]=React.useState<{source:symbol;url:string}|null>(null);
   const [correctionNotice,setCorrectionNotice]=React.useState<{source:symbol;text:string}|null>(null);
   const active = React.useRef<AbortController | null>(null);
   const preview = state?.source === source.key ? state : null;
@@ -65,6 +67,7 @@ export function PaddlePagePreviewPanel({
     if (source.disabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
+    setCropImage(null);
     setState({ source: source.key, kind: 'running' });
 
     try {
@@ -75,7 +78,10 @@ export function PaddlePagePreviewPanel({
       controller.signal.throwIfAborted();
       if (!bytes?.byteLength) throw new Error('The original PDF bytes are unavailable.');
       const selected=crop??source.input.region;
-      const result = await runPaddlePagePreview({ ...source.input, ...(selected?{region:selected,...(cropDpi!==300?{cropDpi}:{})}:{}), pdfBytes: bytes, signal: controller.signal });
+      const result = await runPaddlePagePreview({ ...source.input, ...(selected?{region:selected,...(cropDpi!==300?{cropDpi}:{})}:{}), pdfBytes: bytes, signal: controller.signal, ...(selected&&wordReview?{onCropRaster:(raster:Uint8Array)=>{
+        if(active.current!==controller||controller.signal.aborted||isSourceCurrent?.()===false)return;
+        const url=sourceCropImage(raster);if(url)setCropImage({source:source.key,url});
+      }}:{}) });
       if (active.current !== controller || controller.signal.aborted) return;
       if (isSourceCurrent?.() === false) throw new Error('The source PDF changed before the comparison finished.');
       if (result.pageIndex !== source.input.pageIndex) {
@@ -144,6 +150,10 @@ export function PaddlePagePreviewPanel({
           </Button>
         )}
       </div>
+      {cropImage?.source===source.key&&<figure className="rounded border border-slate-200 p-2 dark:border-slate-700">
+        <img src={cropImage.url} alt="Rendered original source word crop" className="max-w-full max-h-48 object-contain bg-white"/>
+        <figcaption>Original source pixels used for this recognition attempt. Verify signs and symbols here even if recognition fails.</figcaption>
+      </figure>}
       {preview?.kind === 'running' && <p role="status">Reading {targetLabel} with PaddleOCR…</p>}
       {preview?.kind === 'canceled' && <p role="status">PaddleOCR preview canceled.</p>}
       {preview?.kind === 'error' && <p role="alert">PaddleOCR preview failed. {preview.message}</p>}

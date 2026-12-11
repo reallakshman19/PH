@@ -61,17 +61,19 @@ export async function buildWriterDocxDocument(
   };
   let setup=setupAt(0);
   const sections:{children:DocxDocumentChild[];setup:WriterPageSetupV2|undefined}[]=[];
+  const clearance=(points:number)=>new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(points)),lineRule:LineRuleType.EXACT},keepNext:true});
   const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
   throwIfAborted(input.signal,'build Word sections');
   for (const block of input.blocks) {
     throwIfAborted(input.signal,'build Word content');
-    if (block.type === 'paragraph') {
-      children.push(renderParagraphBlock(block));
-      continue;
-    }
-
-    if (block.type === 'heading') {
-      children.push(renderHeadingBlock(block));
+    if (block.type === 'paragraph'||block.type==='heading') {
+      // Word can suppress paragraph spacing at the beginning of a page.
+      // Explicit measured clearance retains the physical source top gap.
+      const gap=block.sourceLeadingClearance;
+      const measured=!!input.sourcePageSetups&&Number.isFinite(gap)&&gap!>0;
+      if(measured)children.push(clearance(gap!));
+      const content=measured?{...block,typography:{...block.typography,before:0}}:block;
+      children.push(content.type==='paragraph'?renderParagraphBlock(content):renderHeadingBlock(content));
       continue;
     }
 
@@ -84,7 +86,7 @@ export async function buildWriterDocxDocument(
       // Word flow tables have no native spacing-before property. Retain
       // measured clearance as an empty line, not an extra data row.
       if(block.sourceWidth!==undefined&&Number.isFinite(block.sourceBefore)&&block.sourceBefore!>0){
-        children.push(new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(block.sourceBefore!)),lineRule:LineRuleType.EXACT},keepNext:true}));
+        children.push(clearance(block.sourceBefore!));
       }
       children.push(renderTableBlock(block));
       continue;

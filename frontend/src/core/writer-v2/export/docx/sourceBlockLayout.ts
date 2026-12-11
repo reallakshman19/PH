@@ -8,13 +8,14 @@ export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:n
 export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,SourceBlockRect>,setups:readonly (WriterPageSetupV2|undefined)[]):PortableExportBlock[]{
  let previous:{page:number;bottom:number;extraLeading:number}|undefined;
  const seen=new Set<string>();
+ let pendingSourcePage:number|undefined;
  const bodyRects=new Map<number,PdfRect[]>();
  for(const block of blocks){
   if(block.type==='image'||block.type==='pageBreak'||!block.elementId||block.pageIndex===undefined)continue;
   const r=rects.get(block.elementId);if(r){const list=bodyRects.get(block.pageIndex)??[];list.push(r);bodyRects.set(block.pageIndex,list);}
  }
  return blocks.map(block=>{
-  if(block.type==='pageBreak'){previous=undefined;return block;}
+  if(block.type==='pageBreak'){previous=undefined;pendingSourcePage=block.toPageIndex;return block;}
   if(!block.elementId||block.pageIndex===undefined||seen.has(block.elementId))return block;
   const r=rects.get(block.elementId),s=setups[block.pageIndex];if(!r||!s||r.width<=0||r.height<=0)return block;
   seen.add(block.elementId);
@@ -26,6 +27,8 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   if(block.type==='image'&&!block.caption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height||r.x+r.width<=b.x||r.x>=b.x+b.width)){
    return {...block,sourceAnchor:{x:r.x,y:r.y},sourceIndent:undefined,sourceBefore:undefined};
   }
+  const pageLeading=pendingSourcePage===block.pageIndex;
+  pendingSourcePage=undefined;
   const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom-previous.extraLeading):Math.max(0,r.y-s.marginTop);
   const advances=previous?.page!==block.pageIndex||r.y+r.height>=previous.bottom;
   if(advances)previous={page:block.pageIndex,bottom:r.y+r.height,extraLeading:0};
@@ -46,7 +49,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    // for it once in the next gap, rather than progressively adding it.
    if(advances&&previous&&linePoints&&r.lineCount&&r.lineInkHeight)previous.extraLeading=Math.max(0,linePoints*r.lineCount-r.height);
    const hanging=r.hangingBodyX!==undefined&&r.hangingBodyX>r.x&&r.hangingBodyX<r.x+width?r.hangingBodyX-r.x:undefined;
-   return {...block,sourceRightIndent:reserve>0?available-width:undefined,sourceLineMinimum:linePoints!==undefined&&(r.linePitch!==undefined||singlePitch!==undefined)?true:block.sourceLineMinimum,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left:left+(hanging??0),right:Math.max(0,available-width),before:gap,after:0,linePoints,...(hanging!==undefined?{firstLine:-hanging,tabStops:[{position:left+hanging,alignment:'left' as const,leader:'none' as const}]}:{})}};
+   return {...block,...(pageLeading&&gap>0?{sourceLeadingClearance:gap}:{}),sourceRightIndent:reserve>0?available-width:undefined,sourceLineMinimum:linePoints!==undefined&&(r.linePitch!==undefined||singlePitch!==undefined)?true:block.sourceLineMinimum,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left:left+(hanging??0),right:Math.max(0,available-width),before:gap,after:0,linePoints,...(hanging!==undefined?{firstLine:-hanging,tabStops:[{position:left+hanging,alignment:'left' as const,leader:'none' as const}]}:{})}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
