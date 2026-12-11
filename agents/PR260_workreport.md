@@ -5,15 +5,15 @@
 | Mission | Preserve canonical source reading ownership; improve physical and semantic Word reconstruction |
 | Source | Owner R11 governing assignment, 2026-12-11 |
 | PR | #260 DRAFT OPEN; no merge authorized |
-| Branch | fix/r11-source-custody-docx |
+| Branch | expert/r11-bc-reconstruction (expert lane; PR260 coordinator branch unchanged) |
 | Base | 4f84e30f5767f931a8be1f7a5ff607d27499c76c |
-| Current HEAD | Production b4402beb827570334b860fd469077dad3710ca03; report-only head follows |
+| Current HEAD | Expert production/test head 17e39be678c582b3793218b73bb59ab52e449aac; report-only head follows |
 | Stage | Stage 2 consolidated implementation; scoped evidence available |
-| Last completed | Actual current-head nonprivate browser correction save/reopen/revert and paired conversions passed; expert onboarding prepared |
-| Engineering status | Nonprivate persistence and conversion passed; owner UI, geometry and scanned cell accuracy remain |
-| Exact next action | Coordinator A23/A24 verify owner UI and remaining CI; expert B23/B24/C12 on separate branch after acknowledgement; finite closure |
+| Last completed | B23 native baseline custody scoped implementation and local seven falsifiers |
+| Engineering status | B23 partial IMPLEMENTED; scoped measured pitch validated; complete candidate browser, persistence and DOCX fidelity not established |
+| Exact next action | Reconcile optional baseline through existing project codec / native extraction, then actual app export; coordinator A23/A24 remains separate |
 ### Handover in 60 seconds
-PR260 draft unmerged; exact production b4402beb. Current actual browser shard3 job150009917314 SUCCESS 108 passed, including previously failing explicit revert after reopen, 4 nonprivate receipt combos and3 File modes. Owner UI still0/4 exports,0/3 persistence,0/8 reliable p4 pairs. Four of six workflows pass, Frontend/WP05 still running. Owner requested expert escalation. Candidate-aware expert onboarding prepared https://docs.google.com/document/d/1HADGco94SMEL7J3E0jW2Qhdmd0jLFDc_3vB9o4GZ6eA/edit; not dispatched. Proposed expert B23/B24/C12 separate branch, coordinator A23/A24 and integration, independent cold reviewer separate. Two final five-task batches; no target relaxation, no endless optimization. Owner native replay16/16,803 anchors3.216/12.664pt, raster known-grid106/136, rule65/crop90 rejected. No new geometry gain or owner actual UI claim; no merge.
+Expert branch from e16deca5; no merge. Native baseline retained on OCR line, existing source geometry consumes it with identity and orientation checks. Four code/test files +21/-2 production and +23 test lines. Exact geometry blob locally transpiled and seven scoped counterexamples pass; no full repo build or Vitest. Independent real source line-pair adapter: 198 positive-pitch pairs, 189 both accepted, 3 newly accepted, 1 newly declined, 5 neither; 2 materially improved among paired, max pitch error 3.470→0pt (not rendered DOCX positioning). Page4 excluded. No fresh app DOCX, OCR change, codec roundtrip or independent acceptance. Highest risk: actual PDF.js grouping and persisted line evidence availability. Next: verify existing codec/source extraction, then native spacing and table/Writer transfer; use old DOCX only as historical baseline. Coordinator remains A23/A24 owner.
 ## 1. Mission and engineering intent
 Source PDF remains canonical and unmodified. Distinguish visible content, suppressed native references, visible OCR alternatives and explicit review; no hidden/redacted text in default export, no invented readings, no document-specific literals or runtime gates. Reuse native PDF, OCR, Table Pro, Writer V2 and existing exporter. R11-A source custody first; R11-B physical layout; R11-C semantic structure. Raw owner documents, source readings and screenshots remain in restricted storage.
 ## 2. Mission status
@@ -23,7 +23,7 @@ Source PDF remains canonical and unmodified. Distinguish visible content, suppre
 | Owner artifact baseline | P0 | DONE | 1 | actual XML, independent renderer |
 | Page 4 loss at native/raster boundary | P0 | VALIDATED | 1 | 16→0 associations at four scales |
 | R11-A custody / review / persistence / actual exports | P0 | IN_PROGRESS | 2 | Current exact code nonprivate native persistence incl revert,4 receipt pairs,3 modes passed; owner UI pending |
-| R11-B measured physical layout | P0 | IN_PROGRESS | 2 | prior16/16,803 anchors3.216/12.664pt unchanged |
+| R11-B measured physical layout | P0 | IN_PROGRESS | 2 | scoped native baseline fix; no new full-render score |
 | R11-C editable semantic fidelity | P0 | IN_PROGRESS | 2 | Independent known-grid106/136; rule65/crop90, both rejected for wholesale substitution; 8/8 blanks |
 ## 3. Engineering Item Register
 | ID | Type | Priority | Status | Summary | Current PR? |
@@ -36,6 +36,8 @@ Source PDF remains canonical and unmodified. Distinguish visible content, suppre
 | RISK-003 | Risk | P1 | IMPLEMENTED | Inherited toolbar ref lint corrected; OCR CI lint passes; full frontend CI running | yes |
 | DEC-001 | Decision | P0 | ACCEPTED | Keep source custody independent of visible projection; avoid another engine | yes |
 | QST-001 | Question | P0 | INVESTIGATING | Full UI and actual OCR export entry point trace pending | yes |
+| ISS-022 | Defect | P1 | IMPLEMENTED | Native baseline dropped between native prose and existing geometry measurer; scoped 7/7 pass | yes |
+| RISK-004 | Risk | P1 | INVESTIGATING | Project codec/actual grouping and full browser effects not yet executed | yes |
 ## 4. Validation / falsifiers
 Baseline only: actual native reading 16/16, loss at each of 4 real raster scales, latest actual OOXML 0/16, 8/8 earlier exact matrices, 19-page independent render. Original source and output hashes matched. No production package yet completed; its 3 critical / 2 general falsifiers remain due. Browser blocked by environment; local real Skia/Node compatibility adapter used for deployed native kernel, no mocks.
 ## 5. Next consolidated production tasks (five, reconciled)
@@ -195,3 +197,5 @@ Owner requested expert production assistance because repeated optimization cycle
 
 ## Stage 2 — Expert B23 baseline custody (2026-12-11)
 Expert lane base e16deca5f18d886efa52be9281df5ac3767e70eb; separate expert/r11-bc-reconstruction branch, no coordinator changes or merge. Module claim recorded on PR260 conversation comment 7623172163. ISS-022 INVESTIGATING: nativeProseLayout computes physical baseline but drops it from OcrLine; sourceBlockGeometry uses top of run envelopes to estimate pitch. Independent owner source inspection (not app extraction) found 19 adjacent line pairs with >0.1pt discrepancy across p1/3/7/15; max 3.477pt. Old 19-page DOCX historical; existing page setup, TOC, image, font and table functions already exist, do not rewrite. Reuse existing native line and geometry contracts; verify exact source identity, preserve legacy/rotated/unmeasured behavior, no new engine. Coordinator owns A23/A24. Next: preserve optional measured baseline and use in existing geometry measurer, scoped falsifiers, then actual browser comparison. No private text or files in repo.
+
+**Expert checkpoint:** 17e39be678c582b3793218b73bb59ab52e449aac. Geometry blob 8920e18e34d53787368637d9144fa06501656fc0 exact Git SHA verified locally. TypeScript transpilation plus Node execution with actual dependency function implementations: CF1 mixed ink heights 14→12pt; CF2 foreign owner; CF3 foreign page; CF4 partial/nonfinite evidence; CF5 reversed order; GF1 legacy pitch; GF2 immutable input and rotated view: all PASS scoped. Repository tests authored but not run. Real independent geometry adapter used PyMuPDF extracted lines (not PDF.js) and excluded page4: 198 positive-pitch pairs; both accepted189, old-only1, new-only3, neither5; 2 common pairs improve >0.1pt; max common pitch error3.470367→0pt. No new output fidelity or scanned accuracy claim. Full clone unavailable in local container (GitHub DNS); Chromium available, full app not built. No code rewrite, no new runtime gate, no merge. Next: existing codec and full native pipeline, then E02/E03/E04/E05. Private source readings not committed.
