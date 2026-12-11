@@ -132,3 +132,41 @@ describe('measured native whitespace advance',()=>{
   expect(xml).toContain('w:sz w:val="20"');expect(xml).toContain('>A</w:t>');expect(xml).toContain('>B</w:t>');
  });
 });
+
+describe('physical empty-cell paragraph mark custody',()=>{
+ const empty=(style={fontFamily:'Arial',fontSize:9.75,bold:false,italic:true}):PortableParagraphBlock=>({...para('empty'),children:[{text:'',style}]});
+ const xmlFor=async(paragraphs:PortableParagraphBlock[],physical=true,sourceFlow=false)=>{
+  const block:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[150],...(physical?{sourceWidth:150}:{}),rows:paragraphs.map(p=>({minHeight:13,cells:[{width:150,style:{padding:0,sourceInsets:{top:0,bottom:0,left:0,right:0}},children:[p]}]}))};
+  const before=JSON.stringify(block);
+  const doc=await buildWriterDocxDocument({blocks:[block],assets:createWriterDocxAssetResolver([]),...(physical?{sourcePageSetups:[setup]}:{}),sourceFlowBoundaries:sourceFlow});
+  expect(JSON.stringify(block)).toBe(before);
+  return (await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string');
+ };
+ const marks=(xml:string)=>xml.match(/<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*?<w:rPr>[\s\S]*?<\/w:rPr><\/w:pPr>/g)??[];
+ it('CF1: serialize existing empty run font and half-point size on the paragraph mark',async()=>{
+  const xml=await xmlFor([empty()]);expect(marks(xml)).toHaveLength(1);
+  expect(marks(xml)[0]).toContain('w:ascii="Arial"');expect(marks(xml)[0]).toContain('w:sz w:val="20"');
+ });
+ it('CF2: retain explicit false weight and italic without inventing a reading',async()=>{
+  const xml=await xmlFor([empty()]);expect(marks(xml)[0]).toMatch(/<w:b w:val="(?:false|0)"\/>/);
+  expect(marks(xml)[0]).toContain('<w:i/>');expect(xml).not.toMatch(/<w:t[^>]*>[^<]+<\/w:t>/);
+ });
+ it('CF3: ordinary text and a space are not treated as empty paragraphs',async()=>{
+  expect(marks(await xmlFor([para('ordinary'),{...empty(),children:[{text:' ',style:{fontFamily:'Arial',fontSize:10}}]}]))).toHaveLength(0);
+ });
+ it('CF4: unknown, invalid or ambiguous typography and equations do not invent mark style',async()=>{
+  const invalid=[{...empty(),children:[{text:'',style:{fontSize:10}}]},{...empty(),children:[{text:'',style:{fontFamily:'Arial'}}]},{...empty(),children:[{text:'',style:{fontFamily:'Arial',fontSize:0}}]},{...empty(),children:[...empty().children,...empty().children]},{...empty(),equationText:'x=1'}];
+  expect(marks(await xmlFor(invalid))).toHaveLength(0);
+ });
+ it('CF5: physical rows retain growing minima, edited text stays editable',async()=>{
+  const edited={...empty(),children:[{text:'New reading\nSecond line\nThird line',style:{fontFamily:'Arial',fontSize:10}}]};
+  const xml=await xmlFor([empty(),edited]);expect(xml.match(/w:hRule="atLeast"/g)).toHaveLength(2);expect(xml.match(/<w:br\/>/g)).toHaveLength(2);expect(marks(xml)).toHaveLength(1);
+ });
+ it('GF1: authored table and natural flow remain unchanged',async()=>{
+  expect(marks(await xmlFor([empty()],false))).toHaveLength(0);expect(marks(await xmlFor([empty()],false,true))).toHaveLength(0);
+ });
+ it('GF2: ordinary body blank paragraph is not given a physical-cell mark',async()=>{
+  const doc=await buildWriterDocxDocument({blocks:[empty()],assets:createWriterDocxAssetResolver([])});
+  expect(marks(await(await JSZip.loadAsync(doc.bytes)).file('word/document.xml')!.async('string'))).toHaveLength(0);
+ });
+});
