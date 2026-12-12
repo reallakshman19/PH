@@ -155,7 +155,7 @@ test('locally imported exact face is used for physical Word measurement and rele
   await page.getByRole('button',{name:'Close settings'}).click();
   await page.getByRole('button',{name:'OCR',exact:true}).click();await page.getByTestId('run-ocr-button').click();
   await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.',{timeout:180000});
-  await page.getByLabel('Preserve source page sizes').check();
+  await page.getByRole('radio',{name:'Source layout',exact:true}).check();
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByTestId('ocr-export-docx-btn').click()]);
   const {default:JSZip}=await import('jszip');
   const zip=await JSZip.loadAsync(await readFile((await download.path())!)),xml=await zip.file('word/document.xml')!.async('string');

@@ -1,4 +1,5 @@
 import {requestPdfToWord} from '@/core/ocr/pdfToWordRequest';
+import {useOcrWordOptions,chooseWordLayout} from '@/core/ocr/export/downloadOcrDocx';
 import {useIsMobile} from '@/hooks/useIsMobile';
 import { cleanupNativeAssets } from '@/core/document/cleanupNativeAssets';
 import { requestRecoveryImport } from '@/core/document/recoveryImportRequest';
@@ -376,6 +377,7 @@ export const ToolbarFile: React.FC = () => {
         </Button>
       </Tooltip>
 
+      <FileWordLayoutChoice disabled={!workingBytes||!documentKey}/>
       <Tooltip content="Convert PDF to Word — all pages, editable DOCX">
         <Button variant="ghost" size="sm" aria-label="Convert PDF to Word" data-testid="convert-pdf-to-word" className="h-8 shrink-0 gap-1.5" disabled={!workingBytes||!documentKey} onClick={()=>{
           if(!requestPdfToWord(isMobile))addToast({type:'info',title:'Convert PDF to Word',message:'Open a PDF with pages to convert.'});
@@ -500,3 +502,16 @@ export const ToolbarFile: React.FC = () => {
     </>
   );
 };
+
+/** File and OCR use the same preference; the compact File control does
+ * not start conversion or create another OCR request. */
+function FileWordLayoutChoice({disabled}:{disabled:boolean}){
+ const physical=useOcrWordOptions(s=>s.preserveSourcePageGeometry);
+ return <select aria-label="File Word layout" title="Word document layout" data-testid="file-word-layout"
+  className="h-8 shrink-0 rounded border border-current/20 bg-transparent px-1 text-xs"
+  disabled={disabled} value={physical?'source-layout':'natural-flow'}
+  onChange={e=>chooseWordLayout(e.target.value==='source-layout'?'source-layout':'natural-flow')}>
+  <option value="source-layout">Source layout</option>
+  <option value="natural-flow">Natural flow</option>
+ </select>;
+}

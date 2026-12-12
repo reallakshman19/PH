@@ -7,9 +7,20 @@ import {createOcrDocxReceipt} from './ocrDocxReceipt';
 type WordOptions={preserveSourcePageGeometry:boolean;reflowContinuedTables:boolean;deduplicateImageText:boolean;continuationCaptionsOutsideTable:boolean;downloadReceipt:boolean};
 /** Same user-configurable options for both existing Download DOCX and the
  * File command. The initial choices are the existing export UI choices. */
-export const useOcrWordOptions=create<WordOptions>(()=>({preserveSourcePageGeometry:false,reflowContinuedTables:false,deduplicateImageText:false,continuationCaptionsOutsideTable:false,downloadReceipt:false}));
+export const WORD_LAYOUT_STORAGE_KEY='docplane.word-layout';
+export type WordLayout='source-layout'|'natural-flow';
+function savedSourceLayout():boolean{
+ try{return typeof localStorage!=='undefined'&&localStorage.getItem(WORD_LAYOUT_STORAGE_KEY)==='source-layout';}catch{return false;}
+}
+export const useOcrWordOptions=create<WordOptions>(()=>({preserveSourcePageGeometry:savedSourceLayout(),reflowContinuedTables:false,deduplicateImageText:false,continuationCaptionsOutsideTable:false,downloadReceipt:false}));
 export function chooseOcrWordOption(option:keyof WordOptions,checked:boolean){
  useOcrWordOptions.setState(current=>({...current,[option]:checked,...(checked&&(option==='preserveSourcePageGeometry'||option==='reflowContinuedTables')?{[option==='preserveSourcePageGeometry'?'reflowContinuedTables':'preserveSourcePageGeometry']:false}:{})}));
+ if(option==='preserveSourcePageGeometry'||option==='reflowContinuedTables'){
+  try{if(typeof localStorage!=='undefined')localStorage.setItem(WORD_LAYOUT_STORAGE_KEY,useOcrWordOptions.getState().preserveSourcePageGeometry?'source-layout':'natural-flow');}catch{/* A storage failure must not prevent conversion. */}
+ }
+}
+export function chooseWordLayout(layout:WordLayout){
+ chooseOcrWordOption('preserveSourcePageGeometry',layout==='source-layout');
 }
 export async function downloadOcrDocx(input:{result:OcrDocumentResult;title?:string|null;partial:boolean;source?:OcrDocxSourceOptions;signal:AbortSignal;isCurrent?:()=>boolean}):Promise<string|undefined>{
  const {result,title,partial,signal,isCurrent}=input;
