@@ -232,7 +232,7 @@ describe('source cell text width matches actual Word margins',()=>{
 });
 
 describe('measured table overflow consumes only existing source whitespace',()=>{
- const cell=(pitch=12,top=2,bottom=1,text='Reading')=>({width:100,style:{sourceInsets:{top,bottom}},children:[{...para('cell'),typography:{linePoints:pitch},children:[{text,style:{fontFamily:'Arial',fontSize:10}}]}]});
+ const cell=(pitch=12,top=2,bottom=1,text='Reading')=>({width:100,style:{sourceInsets:{top,bottom}},children:[{...para('cell'),typography:{before:undefined,after:undefined,left:undefined,right:undefined,firstLine:undefined,line:undefined,linePoints:pitch,tabInterval:undefined,tabStops:undefined},children:[{text,style:{fontFamily:'Arial',fontSize:10}}]}]});
  const table=(rows:PortableTableBlock['rows']):PortableTableBlock=>({type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows});
  it('CF1 charges only positive measured row excess',()=>expect(estimateSourceTableOverflow(table([{minHeight:10,cells:[cell()]},{minHeight:20,cells:[cell()]}]))).toBe(5));
  it('CF2 competing columns are max, not summed; successive rows accumulate',()=>expect(estimateSourceTableOverflow(table([{minHeight:10,cells:[cell(),cell(14)]},{minHeight:12,cells:[cell()]}]))).toBe(10));
