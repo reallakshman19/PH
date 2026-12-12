@@ -103,6 +103,8 @@ export interface OcrDiagnostic {
 }
 
 export interface OcrWord {
+  /** Positioned raster observations; original literal survives correction. */
+  rasterEvidence?:import('./engines/rasterSymbolEvidence').RasterWordEvidence;
   source?: 'native-pdf';
   id: string;
   pageId?: PageId;
@@ -118,6 +120,8 @@ export interface OcrWord {
 }
 
 export interface OcrLine {
+  /** Estimated OCR baseline, deliberately separate from native glyph baseline. */
+  rasterBaseline?:import('./engines/rasterSymbolEvidence').RasterLineBaseline;
   source?: 'native-pdf';
   /** Measured PDF user-space baseline and writing axis; not an ink-box edge. */
   nativeBaseline?: {origin:[number,number];axis:[number,number]};

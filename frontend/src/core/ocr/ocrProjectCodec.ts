@@ -2,6 +2,7 @@ import { decodeChartDraft } from '../chart/chartCodec';
 import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOutputPolicy';
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
+import {cloneRasterWordEvidence,cloneRasterLineBaseline} from './engines/rasterSymbolEvidence';
 import { cloneOcrAffineTransform, cloneNativeLineBaseline } from './ocrViewportGeometry';
 import {cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
 import type { OcrCorrection } from './ocrCorrections';
@@ -444,12 +445,14 @@ export function normalizeOcrDocumentResultFingerprint(
         words: page.words?.map((word) => ({
         ...word,
         bbox: { ...word.bbox },
+        rasterEvidence:page.geometryProvenance==='pdf-user-space-v2'&&word.source!=='native-pdf'?cloneRasterWordEvidence(word.rasterEvidence):undefined,
         ...(word.engineeringScriptAlternative?{engineeringScriptAlternative:{...word.engineeringScriptAlternative,raised:[...word.engineeringScriptAlternative.raised],lowered:[...word.engineeringScriptAlternative.lowered]}}:{}),
       })),
       lines: page.lines?.map((line) => ({
         ...line,
         bbox: { ...line.bbox },
         wordIds: [...line.wordIds],
+        rasterBaseline:page.geometryProvenance==='pdf-user-space-v2'&&line.source!=='native-pdf'?cloneRasterLineBaseline(line.rasterBaseline):undefined,
         nativeBaseline: page.geometryProvenance==='pdf-user-space-v2'&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
       })),
       blocks: page.blocks.map((block) => {

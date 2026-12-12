@@ -1,6 +1,7 @@
 import {recoverStraightRulePass} from './recoverStraightRulePass';
 import {rasterRuledTables,type RasterRuleEvidence} from '../tables/rasterRuledTables';
 import {hasSeparatedRecognitionLanes,preservesRecognitionEvidence} from './recognitionPassGeometry';
+import {captureRasterWordEvidence,captureRasterLineBaseline} from './rasterSymbolEvidence';
 import { inferEngineeringScripts } from './engineeringScriptGeometry';
 import { engineeringLiteralReview } from './engineeringLiteralReview';
 import { hasVerifiedImageSupplement } from '../ocrImageSupplementEvidence';
@@ -117,6 +118,7 @@ export interface TesseractTextNode {
   confidence?: number;
   bbox?: TesseractBbox;
   symbols?: TesseractTextNode[];
+  baseline?: TesseractBbox;
   words?: TesseractTextNode[];
   lines?: TesseractTextNode[];
   paragraphs?: TesseractTextNode[];
@@ -807,6 +809,7 @@ function tesseractNodeToOcrWord(input: {
 }): OcrWord {
   const text = sanitizeOcrText(input.node.text ?? '');
   const engineeringScriptAlternative=input.page.pixelToPdfTransform?inferEngineeringScripts(text,input.node.symbols):undefined;
+  const rasterEvidence=captureRasterWordEvidence(input.node.text??'',input.node.symbols,input.page.pixelToPdfTransform);
   const bbox = tesseractBboxToPdfRect(
     input.node.bbox,
     input.page,
@@ -819,6 +822,7 @@ function tesseractNodeToOcrWord(input: {
     text,
     normalizedText: normalizeOcrText(text),
     ...(engineeringScriptAlternative?{engineeringScriptAlternative}:{}),
+    ...(rasterEvidence?{rasterEvidence}:{}),
     confidence: normalizeTesseractConfidence(input.node.confidence),
     bbox,
     lineId: input.lineId,
@@ -836,6 +840,7 @@ function tesseractNodeToOcrLine(input: {
   const id = `tess-line-${input.page.pageIndex}-${input.index + 1}`;
   const text = sanitizeOcrText(input.node.text ?? '');
   const lineWords = input.words.filter((word) => word.lineId === id);
+  const rasterBaseline=captureRasterLineBaseline(input.node.baseline,input.page.pixelToPdfTransform);
   const bbox = tesseractBboxToPdfRect(
     input.node.bbox,
     input.page,
@@ -852,6 +857,7 @@ function tesseractNodeToOcrLine(input: {
     confidence: normalizeTesseractConfidence(input.node.confidence),
     bbox,
     wordIds: lineWords.map((word) => word.id),
+    ...(rasterBaseline?{rasterBaseline}:{}),
     blockId: input.blockId,
   };
 }
