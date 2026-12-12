@@ -5,7 +5,8 @@ import { createOcrRegion } from '../../ocrRegionModel';
 import type { OcrWord } from '../../types';
 import { detectRuledTableGrid } from '../../verified-table/verifiedTableGeometry';
 import { sampleVerifiedTableGray } from '../../verified-table/verifiedTableSampling';
-import { findStraightRuleLines } from '../ocrStraightRuleGeometry';
+import { findStraightRuleLines,straightRuleAxes,isBoundedStraightRuleGrid,hasStraightRuleEvidence } from '../ocrStraightRuleGeometry';
+import { partitionRuledComponents } from '../../../../../packages/table-pro/src/ruledComponents.js';
 
 const width=4754,height=420;
 const x=[24,214,610,915,1248,1540,1830,2194,2574,2924,3334,3734,4114,4434,4728];
@@ -68,4 +69,40 @@ describe('wide straight ruled table recovery',()=>{
     expect(draft(pixels,[outside,...words])).toBeUndefined();
     expect(draft(new Uint8Array(width*height).fill(255),words)).toBeUndefined();
   });
+});
+
+describe('short physical ruled frames on full-page rasters',()=>{
+ function fixture(kind:'short'|'tall'|'dual'|'no-vertical'|'missing-edge'|'disconnected'|'two-horizontal',scale=1,stroke=2){
+  const width=1000*scale,height=1500*scale,pixels=new Uint8Array(width*height).fill(255);
+  const h=(y:number,x0:number,x1:number)=>{for(let row=y*scale;row<y*scale+stroke*scale;row++)pixels.fill(0,row*width+x0*scale,row*width+x1*scale+stroke*scale);};
+  const v=(x:number,y0:number,y1:number)=>{for(let y=y0*scale;y<=y1*scale;y++)pixels.fill(0,y*width+x*scale,y*width+x*scale+stroke*scale);};
+  const grid=(y:number,dy:number)=>{
+   for(const yy of kind==='two-horizontal'?[y,y+dy]:[y,y+dy/4,y+dy/2,y+dy])h(yy,200,800);
+   if(kind!=='no-vertical')for(const x of kind==='missing-edge'?[200,500]:[200,500,800])v(x,kind==='disconnected'?y+20:y,kind==='disconnected'?y+35:y+dy);
+  };
+  grid(400,kind==='tall'?320:120);if(kind==='dual')grid(1000,320);
+  return {width,height,pixels};
+ }
+ function grids(input:ReturnType<typeof fixture>){
+  return partitionRuledComponents(findStraightRuleLines(input),1.6).filter(component=>{
+   const {x,y}=straightRuleAxes(component.lines,1.6);
+   return isBoundedStraightRuleGrid(component.lines,1.6)&&hasStraightRuleEvidence(component.lines,x,y,component.region,1.6);
+  });
+ }
+ it('CF1 recovers a short full frame that is below the whole-page vertical threshold',()=>expect(grids(fixture('short'))).toHaveLength(1));
+ it('CF2 preserves the measured geometry at a different raster scale',()=>{
+  const a=grids(fixture('short'))[0].region,b=grids(fixture('short',2))[0].region;
+  for(const key of ['x','y','width','height'] as const)expect(Math.abs(a[key]-b[key]/2)).toBeLessThanOrEqual(2);
+ });
+ it('CF3 does not invent vertical boundaries from horizontal lines',()=>expect(grids(fixture('no-vertical'))).toHaveLength(0));
+ it('CF4 rejects a missing outer edge and disconnected inner rules',()=>{
+  expect(grids(fixture('missing-edge'))).toHaveLength(0);expect(grids(fixture('disconnected'))).toHaveLength(0);
+ });
+ it('CF5 rejects two unrelated horizontal rules',()=>expect(grids(fixture('two-horizontal'))).toHaveLength(0));
+ it('GF1 preserves a tall frame and recovers a separate short frame with the same x bounds',()=>{
+  expect(grids(fixture('tall'))).toHaveLength(1);expect(grids(fixture('dual'))).toHaveLength(2);
+ });
+ it('GF2 thin printed rules and source pixel immutability',()=>{
+  const f=fixture('short',1,1),before=f.pixels.slice();expect(grids(f)).toHaveLength(1);expect(f.pixels).toEqual(before);
+ });
 });

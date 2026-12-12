@@ -1,5 +1,6 @@
 import { detectRasterLines, type RasterInput, type SourceLine } from '../../../../packages/table-pro/src/reconstruction.js';
 import type { PdfRect } from '../types';
+import { partitionRuledComponents } from '../../../../packages/table-pro/src/ruledComponents.js';
 
 export const MAX_STRAIGHT_RULE_PIXELS = 8_000_000;
 
@@ -7,7 +8,7 @@ interface PixelRuleBand { horizontal:boolean; acrossStart:number; acrossEnd:numb
 
 // Keep native resolution for thin rules on wide crops. Adjacent scans of one
 // solid printed stroke are one axis, not a series of fake rows/columns.
-export function findStraightRuleBands(raster: RasterInput): PixelRuleBand[] {
+function basicRuleBands(raster: RasterInput): PixelRuleBand[] {
   if (raster.width * raster.height > MAX_STRAIGHT_RULE_PIXELS) return [];
   const lines=detectRasterLines({...raster,bounds:undefined});
   const bands:PixelRuleBand[]=[];
@@ -33,6 +34,55 @@ export function findStraightRuleBands(raster: RasterInput): PixelRuleBand[] {
   }
   // Broad solid fills do not establish a narrow rule.
   return bands.filter(b=>b.acrossEnd-b.acrossStart+1<=Math.max(8,Math.min(raster.width,raster.height)*.016));
+}
+
+/** A short printed frame can be below the whole-page vertical scan's
+ * minimum length, even when its horizontal rules are clearly observed.
+ * Reuse the same detector on only corroborated local frames; require the
+ * existing full-frame evidence, and keep the original raster unchanged. */
+export function findStraightRuleBands(raster:RasterInput):PixelRuleBand[]{
+ const bands=basicRuleBands(raster);
+ if(!bands.length||bands.length>6000)return bands;
+ const {width,height}=raster,channels=raster.channels??1;
+ const minimum=Math.max(12,Math.ceil(height*.12)),groups=new Map<string,PixelRuleBand[]>();
+ const tol=1.6,full={x:0,y:0,width,height};
+ const established=partitionRuledComponents(straightRuleLines(bands,width,height,full),tol).filter(component=>{
+  const {x,y}=straightRuleAxes(component.lines,tol);
+  return isBoundedStraightRuleGrid(component.lines,tol)&&hasStraightRuleEvidence(component.lines,x,y,component.region,tol);
+ });
+ for(const b of bands)if(b.horizontal&&!established.some(({region:r})=>b.alongStart>=r.x-tol&&b.alongEnd<=r.x+r.width+tol&&b.acrossStart>=r.y-tol&&b.acrossEnd<=r.y+r.height+tol)){
+  const key=b.alongStart+':'+b.alongEnd,group=groups.get(key)??[];group.push(b);groups.set(key,group);
+ }
+ const added:PixelRuleBand[]=[],frames:PixelRuleBand[][]=[];let budget=width*height;
+ for(const list of groups.values()){
+  let group:PixelRuleBand[]=[];
+  for(const b of list.sort((a,b)=>a.acrossStart-b.acrossStart)){
+   if(group.length&&b.acrossStart-group.at(-1)!.acrossEnd>=minimum){frames.push(group);group=[];}
+   group.push(b);
+  }
+  if(group.length)frames.push(group);
+ }
+ for(const group of frames){
+  if(group.length<3)continue;
+  const top=Math.min(...group.map(b=>b.acrossStart)),bottom=Math.max(...group.map(b=>b.acrossEnd))+1;
+  if(bottom-top>=minimum||bottom-top<12)continue;
+  const pad=Math.max(...group.map(b=>b.acrossEnd-b.acrossStart+1));
+  const x0=Math.max(0,group[0].alongStart-pad),x1=Math.min(width,group[0].alongEnd+pad);
+  const y0=Math.max(0,top-pad),y1=Math.min(height,bottom+pad),w=x1-x0,h=y1-y0;
+  // At most one additional page's worth of local pixels.
+  if(w<2||h<2||w*h>budget)continue;
+  budget-=w*h;
+  const pixels=new Uint8ClampedArray(w*h*channels);
+  for(let y=0;y<h;y++)for(let x=0;x<w*channels;x++)pixels[y*w*channels+x]=raster.pixels[((y+y0)*width+x0)*channels+x];
+  const local=basicRuleBands({...raster,width:w,height:h,pixels,bounds:undefined});
+  const vertical=local.filter(b=>!b.horizontal).map(b=>({...b,acrossStart:b.acrossStart+x0,acrossEnd:b.acrossEnd+x0,alongStart:b.alongStart+y0,alongEnd:b.alongEnd+y0}));
+  const horizontal=bands.filter(b=>b.horizontal&&b.acrossStart>=top&&b.acrossEnd<bottom&&b.alongStart>=x0&&b.alongEnd<=x1);
+  const rect={x:group[0].alongStart,y:top,width:group[0].alongEnd-group[0].alongStart,height:bottom-top};
+  const lines=straightRuleLines([...horizontal,...vertical],width,height,full),{x,y}=straightRuleAxes(lines,tol);
+  if(!isBoundedStraightRuleGrid(lines,tol)||!hasStraightRuleEvidence(lines,x,y,rect,tol))continue;
+  for(const b of vertical)if(![...bands,...added].some(a=>!a.horizontal&&a.acrossStart<=b.acrossEnd&&a.acrossEnd>=b.acrossStart&&a.alongStart<=b.alongEnd&&a.alongEnd>=b.alongStart))added.push(b);
+ }
+ return [...bands,...added];
 }
 
 export function straightRuleLines(bands:readonly PixelRuleBand[], width:number,height:number,bounds:PdfRect):SourceLine[]{
