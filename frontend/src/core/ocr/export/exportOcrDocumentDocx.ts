@@ -114,7 +114,14 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const duplicateFurnitureCount=[...furniture.values()].reduce((count,item)=>count+item.duplicateIds.size,0);
  if(duplicateFurnitureCount)warnings.push(duplicateFurnitureCount+' coincident duplicate page-furniture reading(s) omitted from Word projection; original OCR evidence retained.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
- const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourceFlowBoundaries:!options.preserveSourcePageGeometry,sourcePageSetups,sourceRects,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,sourceContinuationCaptionsOutsideTable:options.continuationCaptionsOutsideTable,signal:options.signal});
+ // Require the associated caption to remain the actual next projected block.
+ const sourceCaptionedImages=new Set<string>();
+ for(const image of orderedImages){
+  const page=layoutOrderByIndex.get(image.pageIndex);
+  const captionId=source.captionPairs.get(image.id),next=page?.blocks[(image.docxOrder??-2)+1];
+  if(captionId&&next?.id===captionId&&elements.some(e=>e.pageIndex===ordinal.get(image.pageIndex)&&e.docxOrder===(image.docxOrder??-2)+1))sourceCaptionedImages.add(image.id);
+ }
+ const output=await exportWriterDocx({elements,sourceCaptionedImages,assets:source.assets,title,sourcePageCount:entries.length||1,sourceFlowBoundaries:!options.preserveSourcePageGeometry,sourcePageSetups,sourceRects,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,sourceContinuationCaptionsOutsideTable:options.continuationCaptionsOutsideTable,signal:options.signal});
  if(options.reflowContinuedTables){
   const candidates=conversion.sourceTableContinuations?.length??0;
   if(options.continuationCaptionsOutsideTable&&output.joinedSourceContinuations)warnings.push('Continuation captions retained as editable paragraphs before the joined grid; their original mid-table positions are not preserved.');

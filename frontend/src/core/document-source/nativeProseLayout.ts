@@ -50,10 +50,17 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   const first=group[0],id=first.word.id+':line';
   const runs:NativeOcrTextRun[]=[];let previous:Positioned|undefined;
   const marker=group.length>1&&isSourceNoteMarker(first.word.text,first.word.nativeRun.typography?.fontFamily)&&group[1].box.x-right(first.box)>.12*Math.max(first.height,group[1].height);
+  const marks=bindNativeVectorMarks(group);
+  const attached=new Set([...marks.values()].flat());
   for(const p of group){
+   if(attached.has(p))continue;
    if(previous&&(previous.word.nativeRun.trailingSpace||p.word.nativeRun.leadingSpace||
       p.box.x-right(previous.box)>.12*Math.max(previous.height,p.height)))runs.push({text:marker&&previous===first?'\t':' ',fontSizePt:previous.word.nativeRun.height*pointScale,...previous.word.nativeRun.typography});
-   runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height*pointScale,...p.word.nativeRun.typography});previous=p;
+   runs.push({text:p.word.text,fontSizePt:p.word.nativeRun.height*pointScale,...p.word.nativeRun.typography});
+   // Keep the raw measured mark as a source word, while the editable
+   // reading attaches it to its uniquely witnessed base.
+   for(const mark of marks.get(p)??[])runs.push({text:mark.word.text,fontSizePt:p.word.nativeRun.height*pointScale,...p.word.nativeRun.typography});
+   previous=p;
   }
   const text=runs.map(r=>r.text).join('');
   const bbox=group.map(p=>p.word.bbox).reduce(union);
@@ -125,5 +132,21 @@ export function joinNativeFigureCaptionLines(blocks:readonly OcrAnyBlock[],trans
   }
   result.push(block);
  }
+ return result;
+}
+
+/** A detached zero-advance vector mark can precede or follow its base in
+ * PDF paint order. A unique nearby letter origin on the same measured
+ * baseline is required; uncertain marks remain separate source readings. */
+export function bindNativeVectorMarks(group:readonly Positioned[]):Map<Positioned,Positioned[]>{
+ const result=new Map<Positioned,Positioned[]>();
+ for(const mark of group){
+  if(!mark.horizontal||mark.word.nativeRun.advance!==0||mark.word.text!=='⃗'||!Number.isFinite(mark.height)||mark.height<=0)continue;
+  const candidates=group.filter(base=>base!==mark&&base.horizontal&&base.word.nativeRun.advance>0&&/^\p{L}$/u.test(base.word.text)&&Number.isFinite(base.height)&&base.height>0&&Math.abs(base.height-mark.height)<=.15*Math.max(base.height,mark.height)&&Math.abs(base.box.x-mark.box.x)<=.15*base.height&&Math.abs(base.baseline-mark.baseline)<=.25*base.height);
+  if(candidates.length!==1)continue;
+  const base=candidates[0],owned=result.get(base)??[];owned.push(mark);result.set(base,owned);
+ }
+ // Competing marks over one base are not an unambiguous attachment.
+ for(const [base,marks] of result)if(marks.length!==1)result.delete(base);
  return result;
 }

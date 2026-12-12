@@ -24,7 +24,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   // A physically disjoint lateral or vertical image can retain its source
   // anchor. Captioned or intersecting content remains in normal flow.
   const body=bodyRects.get(block.pageIndex)??[];
-  if(block.type==='image'&&!block.caption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height||r.x+r.width<=b.x||r.x>=b.x+b.width)){
+  if(block.type==='image'&&!block.caption&&!block.keepWithSourceCaption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height||r.x+r.width<=b.x||r.x>=b.x+b.width)){
    return {...block,sourceAnchor:{x:r.x,y:r.y},sourceIndent:undefined,sourceBefore:undefined};
   }
   const pageLeading=pendingSourcePage===block.pageIndex;

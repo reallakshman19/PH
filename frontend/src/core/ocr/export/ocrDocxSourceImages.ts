@@ -42,11 +42,12 @@ function pngDataUrl(bytes:Uint8Array){
 export async function collectOcrDocxSourceImages(result:OcrDocumentResult,options:OcrDocxSourceOptions={}){
  const assets=new Map<string,WriterAssetRecordV2>(),images:WriterElementV2[]=[],warnings:string[]=[];
  const pages=result.pages.slice();
+ const captionPairs=new Map<string,string>();
  const hasRegions=pages.some(page=>page.sourceImageRegions?.length);
- if(!hasRegions)return {result,images,assets:[...assets.values()],warnings};
+ if(!hasRegions)return {result,images,assets:[...assets.values()],warnings,captionPairs};
  if(!options.pdfBytes||options.sourceFingerprintMismatch){
   warnings.push('Source image crops unavailable: the matching original PDF is not loaded. Editable text and tables retained.');
-  return {result,images,assets:[...assets.values()],warnings};
+  return {result,images,assets:[...assets.values()],warnings,captionPairs};
  }
  let document:Awaited<ReturnType<typeof loadPdfDocumentForOcrRasterizer>>|undefined;
  try{
@@ -88,21 +89,23 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
    if(markers.length){
     const blocks=sortOcrBlocksInReadingOrder([...page.blocks,...markers],{viewportTransform:page.viewportTransform,geometryProvenance:page.geometryProvenance});
     const captions=associateDocxFigureCaptions(page,blocks,new Set(byMarker.keys()));
-    const consumed=new Set([...captions.values()].map(c=>c.id));
+    // Keep the actual styled caption and its source identities.
+    const consumed=new Set<string>();
     const imageOwned=options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
     if(imageOwned.size)warnings.push('Page '+(pageIndex+1)+': '+imageOwned.size+' image-owned OCR text block(s) represented by their source image in layout mode. Editable OCR remains available in auto-flow and OCR review.');
-    for(const id of imageOwned)consumed.add(id);
+    const captionIds=new Set([...captions.values()].map(c=>c.id));
+    for(const id of imageOwned)if(!captionIds.has(id))consumed.add(id);
     const retained=blocks.filter(block=>!consumed.has(block.id));
     pages[index]={...page,blocks:retained,structureReadingOrder:true};
     for(const [order,block] of retained.entries()){
      const image=byMarker.get(block.id),caption=captions.get(block.id);
-     if(image)images.push({...image,docxOrder:order,...(caption?.text?{imageCaption:caption.text}:{})});
+     if(image){images.push({...image,docxOrder:order});if(caption?.text)captionPairs.set(image.id,caption.id);}
     }
    }
   }
  }catch(cause){
   throwIfAborted(options.signal,'export source image crops');warnings.push('Source image extraction incomplete: '+String(cause));
  }finally{await document?.destroy?.().catch(()=>undefined);}
- if(images.length)warnings.push('Included '+images.length+' rendered source image placement(s). OCR text remains editable; graphical crops may include nearby overlaid text. Original PDF image objects are not reconstructed; only unambiguous, explicitly classified figure captions are attached.');
- return {result:{...result,pages},images,assets:[...assets.values()],warnings};
+ if(images.length)warnings.push('Included '+images.length+' rendered source image placement(s). OCR text remains editable; graphical crops may include nearby overlaid text. Original PDF image objects are not reconstructed; only unambiguous, explicitly classified captions receive a keep-with-figure relationship.');
+ return {result:{...result,pages},images,assets:[...assets.values()],warnings,captionPairs};
 }

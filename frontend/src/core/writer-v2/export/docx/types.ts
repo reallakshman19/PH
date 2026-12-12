@@ -153,6 +153,8 @@ export interface PortableTableBlock extends PortableBlockSource {
 }
 
 export interface PortableImageBlock extends PortableBlockSource {
+  /** Keep the immediately following, independently styled source caption with this image. */
+  keepWithSourceCaption?:boolean;
   sourceIndent?:number;
   sourceBefore?:number;
   /** Physical page-relative position for independently placed leading images. */

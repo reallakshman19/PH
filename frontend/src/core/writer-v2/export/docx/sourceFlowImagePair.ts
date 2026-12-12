@@ -8,7 +8,7 @@ export interface SourceFlowImagePair {left:PortableImageBlock;right:PortableImag
  * placements with overlapping vertical bands and disjoint x extents share a
  * row. Keep both independent image assets and natural aspect ratios. */
 export function sourceFlowImagePair(first:PortableExportBlock,second:PortableExportBlock|undefined,rects:ReadonlyMap<string,PdfRect>|undefined,pageSetup?:WriterPageSetupV2):SourceFlowImagePair|undefined{
- if(first.type!=='image'||second?.type!=='image'||first.pageIndex===undefined||first.pageIndex!==second.pageIndex||!first.elementId||!second.elementId||first.elementId===second.elementId||first.caption||second.caption||first.sourceAnchor||second.sourceAnchor)return;
+ if(first.type!=='image'||second?.type!=='image'||first.pageIndex===undefined||first.pageIndex!==second.pageIndex||!first.elementId||!second.elementId||first.elementId===second.elementId||first.caption||second.caption||first.keepWithSourceCaption||second.keepWithSourceCaption||first.sourceAnchor||second.sourceAnchor)return;
  const a=rects?.get(first.elementId),b=rects?.get(second.elementId);
  if(!valid(a)||!valid(b)||Math.min(bottom(a),bottom(b))<=Math.max(a.y,b.y))return;
  const [left,rightBlock,l,r]=a.x<=b.x?[first,second,a,b]:[second,first,b,a];

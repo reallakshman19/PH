@@ -29,6 +29,8 @@ export interface WriterDocxExporterInput {
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
   sourceRects?:ReadonlyMap<string,SourceBlockRect>;
   sourceEquations?: ReadonlyMap<string,string>;
+  /** Export-only figure relationship; the caption retains its own styled paragraph. */
+  sourceCaptionedImages?:ReadonlySet<string>;
   sourceRepeatHeaders?:ReadonlySet<string>;
   sourceTableContinuations?:readonly SourceTableContinuation[];
   sourceContinuationCaptionsOutsideTable?:boolean;
@@ -54,6 +56,7 @@ export async function exportWriterDocx(
     input.documentMeta?.mode === 'blankDocument' ? input.documentMeta.pageCount : undefined,input.sourcePageCount,input.signal);
 
   const prepared=blockResult.blocks.map(block=>{
+    if(block.type==='image'&&block.elementId&&input.sourceCaptionedImages?.has(block.elementId))return {...block,keepWithSourceCaption:true};
     if(block.type==='table'&&block.elementId&&input.sourceRepeatHeaders?.has(block.elementId)&&block.rows.length){
       return {...block,rows:block.rows.map((row,i)=>i===0?{...row,repeatHeader:true,cantSplit:true,keepWithNext:true}:row)};
     }
