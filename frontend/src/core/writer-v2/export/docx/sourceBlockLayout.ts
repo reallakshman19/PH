@@ -19,23 +19,24 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   if(!block.elementId||block.pageIndex===undefined||seen.has(block.elementId))return block;
   const r=rects.get(block.elementId),s=setups[block.pageIndex];if(!r||!s||r.width<=0||r.height<=0)return block;
   seen.add(block.elementId);
+  const pageIndex=block.pageIndex;
   const columns=s.sourceDocxColumns,column=columns?r.sourceColumn:undefined;
-  const columnLeading=column===1&&(previous?.page!==block.pageIndex||previous.column!==1);
+  const columnLeading=column===1&&(!previous||previous.page!==pageIndex||previous.column!==1);
   if(column!==undefined){block={...block,sourceColumn:column};if(previous?.column!==column)previous=undefined;}
   const usable=column!==undefined&&columns?columns.width:s.width-s.marginLeft-s.marginRight;
   const origin=column!==undefined&&columns?(column===0?columns.left:columns.right):s.marginLeft;
   const left=Math.max(0,Math.min(usable,r.x-origin));
   // A physically disjoint lateral or vertical image can retain its source
   // anchor. Captioned or intersecting content remains in normal flow.
-  const body=bodyRects.get(block.pageIndex)??[];
+  const body=bodyRects.get(pageIndex)??[];
   if(column===undefined&&block.type==='image'&&!block.caption&&!block.keepWithSourceCaption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height||r.x+r.width<=b.x||r.x>=b.x+b.width)){
    return {...block,sourceAnchor:{x:r.x,y:r.y},sourceIndent:undefined,sourceBefore:undefined};
   }
-  const pageLeading=pendingSourcePage===block.pageIndex||columnLeading;
+  const pageLeading=pendingSourcePage===pageIndex||columnLeading;
   pendingSourcePage=undefined;
-  const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom-previous.extraLeading):Math.max(0,r.y-s.marginTop);
-  const advances=previous?.page!==block.pageIndex||r.y+r.height>=previous.bottom;
-  if(advances)previous={page:block.pageIndex,bottom:r.y+r.height,extraLeading:0,column};
+  const gap=previous&&previous.page===pageIndex?Math.max(0,r.y-previous.bottom-previous.extraLeading):Math.max(0,r.y-s.marginTop);
+  const advances=!previous||previous.page!==pageIndex||r.y+r.height>=previous.bottom;
+  if(advances)previous={page:pageIndex,bottom:r.y+r.height,extraLeading:0,column};
   if(block.type==='paragraph'||block.type==='heading'){
    const available=usable-left;
    // A reconstructed source line already has a physical width. Word rounds
