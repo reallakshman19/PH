@@ -1,6 +1,6 @@
 import type {PDFPageProxy} from 'pdfjs-dist';
 import {pdfLib} from '../../pdf/lazyPdfLib';
-import type {PDFDocument as PdfLibDocument} from 'pdf-lib';
+type PdfLibDocument = Awaited<ReturnType<Awaited<ReturnType<typeof pdfLib>>['PDFDocument']['load']>>;
 import {readExistingTextPageContentStreamsFromDocument} from '../../../adapters/pdf-text/PdfLibExistingTextContentStreams';
 import {readExistingTextScopedProgram} from '../../existing-text/existingTextPageProgram';
 import {hasCompoundVectorCandidate,projectCompoundVectorMarks} from '../../document-source/nativeCompoundVectorProjection';
