@@ -191,6 +191,52 @@ function sortByRowBaselineThenX(
  * 1. Partitions items into horizontal bands separated by spanning blocks (headers/footers/banners).
  * 2. Recursively decomposes multi-column body bands into columns and rows.
  */
+
+/** A persistent body gutter can survive a short running header/footer that
+ * crosses it. Require simultaneous, broad prose on both sides and reject
+ * a crossing body object. Complex bands stay with the existing XY-cut. */
+function edgeSeparatedColumns(items:SpatialItem[],minGutter:number,vTolerance:number,spanningRatio:number){
+ if(items.length<6)return;
+ const minX=Math.min(...items.map(i=>i.x)),maxX=Math.max(...items.map(i=>i.right)),width=maxX-minX;
+ if(!Number.isFinite(width)||width<=0)return;
+ const broad=items.filter(i=>['paragraph','heading','caption','list'].includes(i.block.type)&&i.width>=width/4&&i.width<=width*spanningRatio);
+ if(broad.length<6)return;
+ const starts=broad.map(i=>i.x).sort((a,b)=>a-b);
+ let split=0,gap=0;
+ for(let i=1;i<starts.length;i++){const d=starts[i]-starts[i-1];if(d>gap){gap=d;split=i;}}
+ if(gap<minGutter||split<3||starts.length-split<3)return;
+ const cut=starts[split]-minGutter;
+ const left=items.filter(i=>i.right<=cut);
+ const right=items.filter(i=>i.right>cut&&i.x>=cut);
+ const crossing=items.filter(i=>i.x<cut&&i.right>cut);
+ if(!crossing.length)return; // Existing XY-cut already handles unobstructed gutters.
+ const wideLeft=broad.filter(i=>i.right<=cut),wideRight=broad.filter(i=>i.right>cut&&i.x>=cut);
+ if(wideLeft.length<3||wideRight.length<3||!left.length||!right.length)return;
+ if(Math.min(...right.map(i=>i.x))-Math.max(...left.map(i=>i.right))<minGutter)return;
+ const top=Math.min(...wideLeft.map(i=>i.y),...wideRight.map(i=>i.y));
+ const bottom=Math.max(...wideLeft.map(i=>i.bottom),...wideRight.map(i=>i.bottom));
+ const overlapTop=Math.max(Math.min(...wideLeft.map(i=>i.y)),Math.min(...wideRight.map(i=>i.y)));
+ const overlapBottom=Math.min(Math.max(...wideLeft.map(i=>i.bottom)),Math.max(...wideRight.map(i=>i.bottom)));
+ if(overlapBottom-overlapTop<minGutter)return;
+ if([wideLeft,wideRight].some(group=>group.filter(i=>i.bottom>overlapTop&&i.y<overlapBottom).length<3))return;
+ if(crossing.some(i=>i.bottom>top+vTolerance&&i.y<bottom-vTolerance))return;
+ const before=crossing.filter(i=>i.bottom<=top+vTolerance),after=crossing.filter(i=>!before.includes(i));
+ if(after.some(i=>i.y<bottom-vTolerance))return;
+ const leading=[...before,...left.filter(i=>i.bottom<=top-vTolerance),...right.filter(i=>i.bottom<=top-vTolerance)];
+ const trailing=[...after,...left.filter(i=>i.y>=bottom+vTolerance),...right.filter(i=>i.y>=bottom+vTolerance)];
+ const edges=new Set([...leading,...trailing]);
+ // Preserve more complex multi-lane arrangements inside either side.
+ return [...sortByRowBaselineThenX(leading,vTolerance),...sortByRowBaselineThenX(left.filter(i=>!edges.has(i)),vTolerance),...sortByRowBaselineThenX(right.filter(i=>!edges.has(i)),vTolerance),...sortByRowBaselineThenX(trailing,vTolerance)];
+}
+
+/** Recheck the final native paragraph geometry after physical line grouping.
+ * Undefined means there is no sufficient evidence to change recorded order. */
+export function sortEdgeSeparatedPageBlocks(blocks:(OcrBlock|OcrTableBlock)[],options:ReadingOrderSortOptions={}):(OcrBlock|OcrTableBlock)[]|undefined{
+ const transform=cloneOcrAffineTransform(options.viewportTransform);
+ if(!transform&&(options.geometryProvenance==='pdf-user-space-v2'||(options.orientationDeg??0)!==0))return;
+ return edgeSeparatedColumns(blocks.map(b=>toSpatialItem(b,transform)),Math.max(4,options.minColumnGutterPt??12),Math.max(1,options.verticalTolerancePt??4),Math.max(.4,Math.min(.95,options.spanningWidthRatio??.65)))?.map(i=>i.block);
+}
+
 function sortSpatialItems(
   items: SpatialItem[],
   minGutter: number,
@@ -198,6 +244,8 @@ function sortSpatialItems(
   spanningRatio: number,
 ): SpatialItem[] {
   if (items.length <= 1) return items;
+  const persistent=edgeSeparatedColumns(items,minGutter,vTolerance,spanningRatio);
+  if(persistent)return persistent;
 
   const minX = Math.min(...items.map((i) => i.x));
   const maxX = Math.max(...items.map((i) => i.right));

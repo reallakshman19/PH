@@ -9,7 +9,9 @@ export function nativeTableRuns(items:readonly unknown[],pageIndex:number,resolv
  return items.flatMap((item,index)=>{
   if(!item||typeof item!=='object'||!('str' in item))return [];
   const v=item as PdfNativeTextItem;
-  if(!v.str?.trim()||!v.transform||v.transform.length<6||!v.transform.every(Number.isFinite)||typeof v.width!=='number'||v.width<=0)return [];
+  if(!v.str?.trim()||!v.transform||v.transform.length<6||!v.transform.every(Number.isFinite)||typeof v.width!=='number'||!Number.isFinite(v.width)||v.width<0||(v.width===0&&!/^\p{M}+$/u.test(v.str.trim())))return [];
+  // A combining glyph can have a measured origin and zero advance. Preserve
+  // that evidence without inventing a positive width or rejecting the page.
   const [a,b,c,d,x,y]=v.transform,u=Math.hypot(a,b),h=Math.hypot(c,d);
   if(!u||!h)return [];
   const bbox:PdfRect=projectRectWithAffineTransform({x:0,y:0,width:v.width,height:h},[a/u,b/u,c/h,d/h,x,y]);

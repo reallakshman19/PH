@@ -2,7 +2,7 @@ import { compactNativeTextRuns, explicitBulletItems, isSourceNoteMarker, isSourc
 import type { NativeOcrTextRun,OcrAffineTransform,OcrLine,OcrAnyBlock,OcrWord,PdfRect } from '../ocr/types';
 import type { NativeTableRun } from './nativeTableRuns';
 import { projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
-import { sortOcrBlocksInReadingOrder } from '../ocr/layout/readingOrderSorter';
+import { sortOcrBlocksInReadingOrder,sortEdgeSeparatedPageBlocks } from '../ocr/layout/readingOrderSorter';
 
 type Positioned={word:NativeTableRun;box:PdfRect;baseline:number;height:number;horizontal:boolean};
 type PhysicalLine={line:OcrLine;display:PdfRect;baseline:number;size:number;horizontal:boolean;runs:NativeOcrTextRun[];bodyStart?:number};
@@ -97,11 +97,33 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   prevLine=current;
  }
  for(const block of blocks)if(block.type==='paragraph'&&explicitBulletItems(block.text??''))block.type='list';
+ const finalBlocks=joinNativeFigureCaptionLines(sortEdgeSeparatedPageBlocks(blocks,{viewportTransform:transform,geometryProvenance:'pdf-user-space-v2'})??blocks,transform);
  const blockOwner=new Map<string,string>();
- for(const block of blocks)for(const id of block.wordIds??[])blockOwner.set(id,block.id);
+ for(const block of finalBlocks)for(const id of block.wordIds??[])blockOwner.set(id,block.id);
  const lineOwner=new Map<string,string>();
  for(const {line} of lineRecords)for(const id of line.wordIds)lineOwner.set(id,line.id);
  const lines=lineRecords.map(({line})=>({...line,blockId:blockOwner.get(line.wordIds[0])}));
  const outputWords:OcrWord[]=words.map(({id,pageIndex,text,normalizedText,confidence,bbox,source})=>({id,pageIndex,text,normalizedText,confidence,bbox,source,lineId:lineOwner.get(id),blockId:blockOwner.get(id)}));
- return {blocks,lines,words:outputWords};
+ return {blocks:finalBlocks,lines,words:outputWords};
+}
+
+/** A wrapped caption is one semantic object. Only merge an immediately
+ * following compatible single physical line; keep both source line IDs. */
+export function joinNativeFigureCaptionLines(blocks:readonly OcrAnyBlock[],transform:OcrAffineTransform):OcrAnyBlock[]{
+ const result:OcrAnyBlock[]=[];
+ for(const block of blocks){
+  const previous=result.at(-1);
+  if(previous?.type==='caption'&&/^\s*fig(?:ure)?\.?\s*\d/iu.test(previous.text??'')&&!/[.!?]\s*$/u.test(previous.text??'')&&block.type==='paragraph'&&block.lineIds?.length===1){
+   const size=previous.nativeFontSizePt,other=block.nativeFontSizePt;
+   const a=projectRectWithAffineTransform(previous.rect,transform),b=projectRectWithAffineTransform(block.rect,transform);
+   const gap=b.y-bottom(a),center=Math.abs(a.x+a.width/2-b.x-b.width/2);
+   if(size&&other&&Math.abs(size-other)<=.15*size&&gap>=0&&gap<=size&&center<=.25*size&&b.width<=a.width){
+    const rect=union(previous.rect,block.rect);
+    result[result.length-1]={...previous,rect,bbox:rect,text:(previous.text??'')+' '+(block.text??''),wordIds:[...(previous.wordIds??[]),...(block.wordIds??[])],lineIds:[...(previous.lineIds??[]),...(block.lineIds??[])],nativeTextRuns:compactNativeTextRuns([...(previous.nativeTextRuns??[]),{text:' ',fontSizePt:size},...(block.nativeTextRuns??[])])};
+    continue;
+   }
+  }
+  result.push(block);
+ }
+ return result;
 }
