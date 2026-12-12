@@ -1,5 +1,6 @@
 import type {PDFPageProxy} from 'pdfjs-dist';
-import * as pdfLib from 'pdf-lib';
+import {pdfLib} from '../../pdf/lazyPdfLib';
+import type {PDFDocument as PdfLibDocument} from 'pdf-lib';
 import {readExistingTextPageContentStreamsFromDocument} from '../../../adapters/pdf-text/PdfLibExistingTextContentStreams';
 import {readExistingTextScopedProgram} from '../../existing-text/existingTextPageProgram';
 import {hasCompoundVectorCandidate,projectCompoundVectorMarks} from '../../document-source/nativeCompoundVectorProjection';
@@ -22,7 +23,7 @@ export async function collectOcrDocxMathGroups(result:OcrDocumentResult,options:
  const replacements=new Map<number,OcrDocumentResult['pages'][number]>();
  const signal=options.signal??new AbortController().signal;
  let document:Awaited<ReturnType<typeof loadPdfDocumentForOcrRasterizer>>|undefined;
- let glyphDocument:Awaited<ReturnType<typeof pdfLib.PDFDocument.load>>|undefined;
+ let glyphDocument:PdfLibDocument|undefined;
  let repairedMarks=0;
  try{
   if(options.pdfBytes)try{document=await loadPdfDocumentForOcrRasterizer(options.pdfBytes);}catch(error){throwIfAborted(signal,'load mathematical source');warnings.push('Source fraction-rule evidence unavailable: '+String(error));}
@@ -44,8 +45,9 @@ export async function collectOcrDocxMathGroups(result:OcrDocumentResult,options:
     const proxy=await document.getPage(index+1);
     const viewport=(proxy as unknown as PDFPageProxy).getViewport({scale:1});
     if(page.viewportTransform?.every((v,i)=>Math.abs(v-viewport.transform[i])<.01)){
-     glyphDocument??=await raceWithAbort(pdfLib.PDFDocument.load(options.pdfBytes,{throwOnInvalidObject:false,updateMetadata:false}),signal,'read existing compound-mark glyphs');
-     const content=readExistingTextPageContentStreamsFromDocument(glyphDocument,index,pdfLib,signal);
+     const lib=await pdfLib();
+     glyphDocument??=await raceWithAbort(lib.PDFDocument.load(options.pdfBytes,{throwOnInvalidObject:false,updateMetadata:false}),signal,'read existing compound-mark glyphs');
+     const content=readExistingTextPageContentStreamsFromDocument(glyphDocument,index,lib,signal);
      const program=readExistingTextScopedProgram(content,undefined,true);
      if(program){const correction=projectCompoundVectorMarks(page,program.shows.flatMap(s=>s.glyphs??[]));current=correction.page;repairs=correction.repairs;repairedMarks+=repairs;}
     }
