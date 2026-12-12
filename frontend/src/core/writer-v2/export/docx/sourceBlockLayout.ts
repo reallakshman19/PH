@@ -1,7 +1,9 @@
+import {fitRasterTypography,fitRasterCell} from './fitRasterTypography';
+import type {RasterTextEvidence,RasterCellEvidence} from '../../../ocr/layout/rasterTypographyEvidence';
 import {fitSourceTableLineBoxes,fitSourceParagraphAdvances,fitSourceVerticalInsets} from './sourceTableLineBoxes';
 import type {PortableExportBlock,PortableTableBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
-export interface SourceBlockRect extends PdfRect {sourceColumn?:0|1;laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number;exactNativeLines?:boolean;repeatedMarker?:boolean;lineAdvances?:readonly {text:string;width:number}[]}
+export interface SourceBlockRect extends PdfRect {rasterText?:RasterTextEvidence;rasterCells?:Array<Array<RasterCellEvidence|undefined>>;sourceColumn?:0|1;laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number;exactNativeLines?:boolean;repeatedMarker?:boolean;lineAdvances?:readonly {text:string;width:number}[]}
 /** Keep native Word flow editable. Apply measured horizontal indentation and
  * table width; vertical gaps are only between consecutive nonoverlapping
  * measured blocks, never invented absolute positioning. */
@@ -38,6 +40,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   const advances=!previous||previous.page!==pageIndex||r.y+r.height>=previous.bottom;
   if(advances)previous={page:pageIndex,bottom:r.y+r.height,extraLeading:0,column};
   if(block.type==='paragraph'||block.type==='heading'){
+   block=fitRasterTypography(block,r.rasterText,usable-left);
    const available=usable-left;
    // A reconstructed source line already has a physical width. Word rounds
    // font sizes and may choose a metrically different installed face. Permit
@@ -61,7 +64,8 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    // Growing Word rows may consume more than the measured source grid.
    // Debit only the next existing source whitespace, never force row height.
    if(advances&&previous)previous.extraLeading=estimateSourceTableOverflow(block);
-   return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
+   return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map((row,ri)=>({...row,cells:row.cells.map((cell,ci)=>{
+   cell=fitRasterCell(cell,r.rasterCells?.[ri]?.[ci]);
    const fitted=fitSourceTableLineBoxes(cell,row.minHeight,loadedFonts);
    if(fitted!==cell||!Number.isFinite(row.minHeight)||(cell.rowSpan??1)>1||cell.children.some(c=>c.type!=='paragraph'))return fitted;
    // The old rough fallback reduced all four margins, changing line wrap

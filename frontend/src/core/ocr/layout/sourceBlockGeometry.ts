@@ -1,6 +1,7 @@
 import type {OcrPageResult,OcrAnyBlock,PdfRect} from '../types';
 import {projectRectWithAffineTransform,cloneNativeLineBaseline} from '../ocrViewportGeometry';
 import {isSourceNoteMarker} from '../nativeOcrTextRuns';
+import {createRasterTypographyEvidence} from './rasterTypographyEvidence';
 import type {SourceBlockRect} from '../../writer-v2/export/docx/sourceBlockLayout';
 /** Physical reading lanes and measured baseline pitch. A text bounding box
  * is an ink envelope, not the width of a Word paragraph. Use adjacent source
@@ -8,6 +9,7 @@ import type {SourceBlockRect} from '../../writer-v2/export/docx/sourceBlockLayou
 export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:OcrAnyBlock,rect:PdfRect)=>SourceBlockRect{
  const transform=page.viewportTransform;
  if(!transform)return (_block,rect)=>rect;
+ const rasterEvidence=createRasterTypographyEvidence(page);
  const projected=page.blocks.flatMap(block=>block.rect?[{block,rect:projectRectWithAffineTransform(block.rect,transform)}]:[]);
  const linesById=new Map((page.lines??[]).map(l=>[l.id,l]));
  const lineCounts=new Map<string,number>(),lineClaims=new Map<string,number>();
@@ -58,7 +60,7 @@ export function createSourceBlockGeometryMeasurer(page:OcrPageResult):(block:Ocr
  const lineAdvances=exactNativeLines&&block.type==='paragraph'&&bodyStart===undefined&&baselines?.every(y=>y!==undefined)
   &&baselines.every((y,i)=>i===0||y!>baselines[i-1]!)&&lines.every(r=>[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0&&Math.abs(r.x-rect.x)<=1/20)
   ?sourceLines.map(line=>({text:line.text,width:projectRectWithAffineTransform(line.bbox,transform).width})):undefined;
- return {...rect,...(lineAdvances?{lineAdvances}:{}),...(Number.isFinite(laneRight)?{laneRight}:{}),...(linePitch?{linePitch}:{}),
+ return {...rect,...rasterEvidence(block),...(lineAdvances?{lineAdvances}:{}),...(Number.isFinite(laneRight)?{laneRight}:{}),...(linePitch?{linePitch}:{}),
   ...(measuredLines?{lineCount:lines.length,lineInkHeight:Math.max(...lines.map(l=>l.height)),...(exactNativeLines?{exactNativeLines:true}:{})}:{}),...(bodyStart!==undefined?{hangingBodyX:bodyStart,...(repeatedMarker?{repeatedMarker:true}:{})}:{})};
 }
 }
