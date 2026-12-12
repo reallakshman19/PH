@@ -5,12 +5,18 @@ import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
 import {throwIfAborted} from '../../cancellation/operationCancellation';
 import {MAX_STRAIGHT_RULE_PIXELS} from '../tables/ocrStraightRuleGeometry';
 import {explicitFigureCaption,findRasterFigureEvidence} from './rasterFigureEvidence';
+import {projectScanAnalysisPage} from '../preprocessing/scanAnalysisGeometry';
+import {cloneScanBoundaryCorrection,createScanSourceGeometry} from '../preprocessing/scanSourceGeometry';
 
-/** Acquire figure footprints from the original scan, not the corrected
- * image's coordinate plane. Keep all OCR words and reusable source crops. */
+/** Acquire graphic evidence on the same raster/coordinate plane as OCR.
+ * Publish immutable physical-source crop bounds and optional rectified
+ * layout bounds together. The original PDF remains the crop authority. */
 export async function acquireRasterFigures(page:OcrPageResult,source:OcrEnginePageInput,signal?:AbortSignal):Promise<OcrPageResult>{
  if(page.pageType!=='scanned'||page.geometryProvenance!=='pdf-user-space-v2'||source.region||page.sourceImageRegions?.length||!source.pixelToPdfTransform||!source.imageBytes.length||typeof createImageBitmap==='undefined'||typeof OffscreenCanvas==='undefined')return page;
- const anchors=page.blocks.filter(b=>b.type==='paragraph'&&explicitFigureCaption(b.text??'')&&b.lineIds?.length&&b.lineIds.length<=3&&b.wordIds?.length);
+ const correction=cloneScanBoundaryCorrection(page.scanBoundaryCorrection);
+ const analysis=correction?projectScanAnalysisPage(page):page;
+ if(source.scanBoundaryCorrection&&(!correction||analysis===page))return page;
+ const anchors=analysis.blocks.filter(b=>b.type==='paragraph'&&explicitFigureCaption(b.text??'')&&b.lineIds?.length&&b.lineIds.length<=3&&b.wordIds?.length);
  if(!anchors.length)return page;
  const transform=source.pixelToPdfTransform,inverse=invertAffineMatrix([...transform]);
  if(!inverse)return page;
@@ -28,12 +34,14 @@ export async function acquireRasterFigures(page:OcrPageResult,source:OcrEnginePa
   ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.drawImage(bitmap,0,0,width,height);
   const rgba=ctx.getImageData(0,0,width,height).data,gray=new Uint8Array(width*height);
   for(let i=0;i<gray.length;i++)gray[i]=Math.round(.299*rgba[4*i]+.587*rgba[4*i+1]+.114*rgba[4*i+2]);
-  const lines=(page.lines??[]).filter(l=>l.pageIndex===source.pageIndex&&l.source!=='native-pdf').map(l=>({id:l.id,text:l.text,owner:l.blockId,box:project(l.bbox)}));
-  const found=findRasterFigureEvidence({gray,width,height,lines,captions:anchors.map(b=>({id:b.id,box:project(b.rect),lineIds:b.lineIds!})),excluded:page.blocks.filter(b=>b.type==='table'&&b.source==='ocr-straight-rules').map(b=>project(b.rect))});
+  const lines=(analysis.lines??[]).filter(l=>l.pageIndex===source.pageIndex&&l.source!=='native-pdf').map(l=>({id:l.id,text:l.text,owner:l.blockId,box:project(l.bbox)}));
+  const found=findRasterFigureEvidence({gray,width,height,lines,captions:anchors.map(b=>({id:b.id,box:project(b.rect),lineIds:b.lineIds!})),excluded:analysis.blocks.filter(b=>b.type==='table'&&b.source==='ocr-straight-rules').map(b=>project(b.rect))});
   throwIfAborted(signal,'publish source figure regions');
   if(!found.length)return page;
   const ids=new Set(found.map(f=>f.captionId));
-  return {...page,sourceImageRegions:found.map(f=>restore(f.box)),blocks:page.blocks.map(b=>ids.has(b.id)?{...b,type:'caption' as const}:b)};
+  const regions=found.map(f=>restore(f.box));
+  const physical=correction?regions.map(createScanSourceGeometry(correction).rect):regions;
+  return {...page,sourceImageRegions:physical,...(correction?{scanAnalysisImageRegions:regions}:{}),blocks:page.blocks.map(b=>ids.has(b.id)?{...b,type:'caption' as const}:b)};
  }catch(error){throwIfAborted(signal,'inspect source figure regions');return {...page,warnings:[...(page.warnings??[]),'Source figure analysis incomplete; original editable OCR retained: '+String(error)]};}
  finally{bitmap?.close();if(canvas)canvas.width=canvas.height=0;}
 }

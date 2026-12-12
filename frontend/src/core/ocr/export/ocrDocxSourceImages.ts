@@ -11,6 +11,7 @@ import { computeMarkdownZipCropScale,isPngByteHeader } from './ocrMarkdownZipExp
 import { sortOcrBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { throwIfAborted } from '../../cancellation/operationCancellation';
+import {projectScanAnalysisPage} from '../preprocessing/scanAnalysisGeometry';
 
 export interface OcrDocxSourceOptions {
  pdfBytes?:Uint8Array|null;
@@ -79,7 +80,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
        dataUrl:pngDataUrl(crop.imageBytes),width:crop.rasterWidth,height:crop.rasterHeight,createdAt:result.createdAt,updatedAt:result.createdAt});
      const id='source-image-'+(page.pageId??pageIndex)+':'+ordinal;
      const display=page.viewportTransform?projectRectWithAffineTransform(rect,page.viewportTransform):rect;
-     markers.push({id,type:'figure',rect,bbox:rect,source:page.pageType==='scanned'?'ocr-raster-figure':'native-image-placement'});
+     markers.push({id,type:'figure',rect,bbox:rect,source:page.pageType==='scanned'?'ocr-raster-figure':'native-image-placement',...(page.scanAnalysisImageRegions?.[ordinal]?{scanAnalysisBox:{...page.scanAnalysisImageRegions[ordinal]}}:{})});
      successfulOrdinals.add(ordinal);
      byMarker.set(id,{id,documentFingerprint:result.documentFingerprint,pageIndex,...(page.pageId?{pageId:page.pageId}:{}),
        type:'imageBox',imageAssetId:assetId,rect:{...rect,width:display.width,height:display.height},
@@ -87,8 +88,13 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
     }catch(cause){throwIfAborted(options.signal,'export source image placement');warnings.push('Page '+(pageIndex+1)+', image '+(ordinal+1)+': '+String(cause));}
    }
    if(markers.length){
-    const blocks=sortOcrBlocksInReadingOrder([...page.blocks,...markers],{viewportTransform:page.viewportTransform,geometryProvenance:page.geometryProvenance});
-    const captions=associateDocxFigureCaptions(page,blocks,new Set(byMarker.keys()));
+    const original=[...page.blocks,...markers];
+    const layout=projectScanAnalysisPage({...page,blocks:original});
+    const ordered=sortOcrBlocksInReadingOrder(layout.blocks,{viewportTransform:layout.viewportTransform,geometryProvenance:layout.geometryProvenance});
+    const captions=associateDocxFigureCaptions(layout,ordered,new Set(byMarker.keys()));
+    // Use corrected ordering while returning original physical rectangles.
+    const physical=new Map(original.map(b=>[b.id,b]));
+    const blocks=ordered.map(b=>physical.get(b.id)??b);
     // Keep the actual styled caption and its source identities.
     const consumed=new Set<string>();
     const imageOwned=options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();

@@ -443,6 +443,7 @@ export function normalizeOcrDocumentResultFingerprint(
         scanBoundaryCorrection:page.geometryProvenance==='pdf-user-space-v2'?cloneScanBoundaryCorrection(page.scanBoundaryCorrection):undefined,
         nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
         ...(page.sourceImageRegions?{sourceImageRegions:page.sourceImageRegions.map(region=>({...region}))}:{}),
+        ...(page.scanAnalysisImageRegions?{scanAnalysisImageRegions:page.scanAnalysisImageRegions.map(region=>({...region}))}:{}),
         unlocatedText: Array.isArray(page.unlocatedText) ? page.unlocatedText.filter((text) => typeof text === 'string') : undefined,
         words: page.words?.map((word) => ({
         ...word,

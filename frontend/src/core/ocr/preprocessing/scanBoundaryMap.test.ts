@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {cloneScanBoundaryMap,scanToSource,sourceToScan,sourceScanEnvelope,type ScanBoundaryMap} from './scanBoundaryMap';
-import {restoreScanGeometry,cloneScanBoundaryCorrection} from './scanSourceGeometry';
+import {restoreScanGeometry,cloneScanBoundaryCorrection,createScanSourceGeometry} from './scanSourceGeometry';
+import {projectScanAnalysisPage} from './scanAnalysisGeometry';
 import {currentRasterSymbols,captureRasterWordEvidence} from '../engines/rasterSymbolEvidence';
 import type {OcrPageResult} from '../types';
 const map:ScanBoundaryMap={kind:'boundary-strips-v1',
@@ -20,4 +21,20 @@ describe('reversible page boundary correction',()=>{
  it('CF5 map applies once, no second deformation of restored source boxes',()=>{const p:OcrPageResult={status:'success',pageNumber:1,blocks:[]};const r=restoreScanGeometry(p,correction);expect(restoreScanGeometry(r,correction)).toBe(r);});
  it('GF1 original records and archive map remain immutable',()=>{const before=JSON.stringify(correction),c=cloneScanBoundaryCorrection(correction)!;c.map.vertical.pop();expect(JSON.stringify(correction)).toBe(before);});
  it('GF2 uncorrected recognition retains established object identity',()=>{const p:OcrPageResult={status:'success',pageNumber:1,blocks:[]};expect(restoreScanGeometry(p)).toBe(p);});
+});
+
+describe('shared corrected raster figure layout and physical custody',()=>{
+ const crop={x:260,y:310,width:120,height:75},body={x:260,y:282,width:120,height:18};
+ const fixture=():OcrPageResult=>{
+  const page:OcrPageResult={status:'success',pageType:'scanned',geometryProvenance:'pdf-user-space-v2',viewportTransform:correction.pixelToPdf,pageIndex:0,pageNumber:1,width:500,height:700,blocks:[{id:'body',type:'caption',text:'Figure 1. Source reading',rect:body},{id:'source-image-0:0',type:'figure',source:'ocr-raster-figure',rect:crop}]};
+  const restored=restoreScanGeometry(page,correction);
+  return {...restored,sourceImageRegions:[createScanSourceGeometry(correction).rect(crop)],scanAnalysisImageRegions:[{...crop}]};
+ };
+ it('CF1 figure and caption use the same corrected plane',()=>{const p=fixture(),r=projectScanAnalysisPage(p);expect(r).not.toBe(p);expect(r.blocks[0].rect).toEqual(body);expect(r.blocks[1].rect).toEqual(crop);expect(r.sourceImageRegions).toEqual([crop]);});
+ it('CF2 physical crop remains the original inverse mapped envelope',()=>{const p=fixture();expect(p.sourceImageRegions![0]).toEqual(p.blocks[1].rect);expect(p.sourceImageRegions![0]).not.toEqual(crop);});
+ it('CF3 stale physical footprint never reuses the old layout geometry',()=>{const p=fixture();p.sourceImageRegions![0].x+=3;expect(projectScanAnalysisPage(p)).toBe(p);});
+ it('CF4 mismatched region index cannot be projected',()=>{const p=fixture();p.scanAnalysisImageRegions=[];expect(projectScanAnalysisPage(p)).toBe(p);});
+ it('CF5 changed physical caption geometry retains original coordinates',()=>{const p=fixture();p.blocks[0].rect.x+=2;expect(projectScanAnalysisPage(p)).toBe(p);});
+ it('GF1 projection preserves all source records and does not alias crop bounds',()=>{const p=fixture(),before=JSON.stringify(p),r=projectScanAnalysisPage(p);r.sourceImageRegions![0].x++;expect(JSON.stringify(p)).toBe(before);});
+ it('GF2 native and mixed pages remain unchanged',()=>{for(const kind of ['bornDigital','mixed'] as const){const p={...fixture(),pageType:kind};expect(projectScanAnalysisPage(p)).toBe(p);}});
 });

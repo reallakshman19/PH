@@ -283,7 +283,7 @@ export function createTesseractJsEngine(
                 minTableRows: input.profile.id === 'clean-scan' ? 3 : undefined,
                 reviewEngineeringLiterals: input.profile.id==='table-heavy'||input.profile.domainLexicon==='engineering'||(input.profile.domainLexicon===undefined&&input.profile.id==='engineering-drawing'),
               });
-            pages.push(await acquireRasterFigures(recognizedPage,sourcePage,input.abortSignal));
+            pages.push(await acquireRasterFigures(recognizedPage,page,input.abortSignal));
           } catch (error) {
             if (isOperationCancelledError(error)) throw error;
             pages.push(createFailedTesseractPageResult({

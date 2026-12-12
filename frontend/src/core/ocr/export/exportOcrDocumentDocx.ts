@@ -31,7 +31,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const visual=await collectOcrDocxSourceImages(canonical,options);
  // Image custody is resolved in original coordinates before selecting the
  // corrected analysis plane for text/table layout.
- const analysisPages=visual.result.pages.map(p=>visual.images.some(i=>i.pageIndex===(p.pageIndex??p.pageNumber-1))?p:projectScanAnalysisPage(p));
+ const analysisPages=visual.result.pages.map(projectScanAnalysisPage);
  const correctedCount=analysisPages.filter((p,i)=>p!==visual.result.pages[i]).length;
  const grouped=await collectOcrDocxMathGroups({...visual.result,pages:analysisPages},options);
  const source={...visual,result:grouped.result,warnings:[...visual.warnings,...grouped.warnings]};
@@ -123,7 +123,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   if(!page?.viewportTransform||element.id.startsWith('source-')&&element.type!=='imageBox')return [];
   const sourcePage=orderedLayoutPages.get(entry.sourcePageIndex);
   const sourceBlock=sourcePage?.blocks[element.docxOrder??-1];
-  const measured=element.type==='imageBox'?page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]:sourceBlock?.rect;
+  const measured=element.type==='imageBox'?(sourceBlock?.id===element.id?sourceBlock.rect:page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]):sourceBlock?.rect;
   if(!measured)return [];
   const projected=projectRectWithAffineTransform(measured,page.viewportTransform);
   const rect=sourceBlock&&sourcePage&&element.type!=='imageBox'?(geometryMeasurers?.get(entry.sourcePageIndex)?.(sourceBlock,projected)??projected):projected;

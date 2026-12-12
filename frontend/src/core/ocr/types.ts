@@ -232,6 +232,9 @@ export interface OcrPageResult {
   nativeStoredReadingReferences?: import('./nativeStoredReadingRefs').NativeStoredReadingReference[];
   /** Verified PDF-user-space painted image footprints, not decoded asset IDs. Distinct placements are retained. */
   sourceImageRegions?: PdfRect[];
+  /** Rectified image footprints, indexed by physical sourceImageRegions.
+   * Source geometry is revalidated before Word layout uses this projection. */
+  scanAnalysisImageRegions?: PdfRect[];
   /** Bounding boxes are in fixed unrotated source PDF user space. */
   geometryProvenance?: 'pdf-user-space-v2';
   /** Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]` mapping PDF user space to top-origin display space. */
