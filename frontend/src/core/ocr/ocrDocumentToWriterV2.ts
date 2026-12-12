@@ -45,6 +45,8 @@ export interface OcrWriterConversionOptions {
   sourceProjectionNamespace?:string;
   /** Export-only measured semantic projection; never changes stored OCR. */
   sourceLeaderEntries?:ReadonlyMap<number,ReadonlyMap<string,SourceLeaderEntry>>;
+  /** Measured spatial math groups are export-only, keyed by current physical page and block. */
+  sourceMathGroups?:ReadonlyMap<number,ReadonlyMap<string,SourceMathProjection>>;
 }
 
 export interface OcrDocumentToWriterConversionResult {
@@ -207,7 +209,8 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
           else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
         }
-        const math=mathProjector?.(block);
+        const groupedMath=options.sourceMathGroups?.get(pageIndex)?.get(sourceBlock.id);
+        const math=groupedMath?.text===plainText?groupedMath:mathProjector?.(block);
         if(math)sourceMathProjections.set(baseId,math);
         const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading',leader?.tabPosition);
         elements.push({

@@ -1,7 +1,14 @@
 import type {OcrAnyBlock,OcrPageResult,OcrWord,NativeOcrTextRun} from '../ocr/types';
 import {projectRectWithAffineTransform} from '../ocr/ocrViewportGeometry';
 
-export type SourceMathAtom={type:'text';text:string}|{type:'sub'|'super';base:string;script:string};
+export type SourceMathAtom={type:'text';text:string}|{type:'sub'|'super';base:string;script:string}|{type:'fraction';numerator:SourceMathAtom[];denominator:SourceMathAtom[]};
+/** The slash represents the separately witnessed painted fraction rule in
+ * the editable linear fallback, not an additional source text run. */
+export function sourceMathLiteral(a:SourceMathAtom):string{
+ if(a.type==='text')return a.text;
+ if(a.type==='fraction')return a.numerator.map(sourceMathLiteral).join('')+'/'+a.denominator.map(sourceMathLiteral).join('');
+ return a.base+a.script;
+}
 export interface SourceMathSpan {start:number;end:number;atoms:SourceMathAtom[]}
 export interface SourceMathProjection {text:string;spans:SourceMathSpan[]}
 const relation=/[=≈≠≤≥∝]/u;

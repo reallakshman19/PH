@@ -5,6 +5,7 @@ import { createSourceBlockGeometryMeasurer } from '../layout/sourceBlockGeometry
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
+import {collectOcrDocxMathGroups} from './ocrDocxMathGroups';
 import {projectSourceColumns} from './sourceColumnProjection';
 import {sourceLeaderProjection} from './sourceLeaderProjection';
 import {projectSourceCellInk} from './sourceCellInkProjection';
@@ -25,7 +26,9 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const indexed=indexOcrSourcePages(result.pages);
  // Explicit physical indexes survive a filtered/reordered legacy result.
  const canonical={...result,pages:[...indexed.byIndex].map(([pageIndex,page])=>({...page,pageIndex}))};
- const source=await collectOcrDocxSourceImages(canonical,options);
+ const visual=await collectOcrDocxSourceImages(canonical,options);
+ const grouped=await collectOcrDocxMathGroups(visual.result,options);
+ const source={...visual,result:grouped.result,warnings:[...visual.warnings,...grouped.warnings]};
  throwIfAborted(options.signal,'project Word source');
  const entries=buildPhysicalExportEntries(canonical);
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
@@ -44,7 +47,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  });
  const sourceLeaderEntries=new Map(layoutPages.map(page=>[page.pageIndex??page.pageNumber-1,
   sourceLeaderProjection(page,options.preserveSourcePageGeometry?sourceDocxPageSetup(page):undefined)]));
- const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export',sourceLeaderEntries},options.signal);
+ const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export',sourceLeaderEntries,sourceMathGroups:grouped.groups},options.signal);
  const elements=[...conversion.elements,...orderedImages].flatMap(element=>{
   const pageIndex=ordinal.get(element.pageIndex);
   return pageIndex===undefined?[]:[{...element,pageIndex}];
