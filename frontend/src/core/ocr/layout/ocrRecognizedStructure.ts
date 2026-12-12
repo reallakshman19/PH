@@ -18,14 +18,20 @@ export function structureRecognizedOcrPage(input: {
 }): OcrAnyBlock[] {
   const ruled=input.detectTables?input.ruledTables??[]:[];
   const ruledIds=new Set(ruled.flatMap(t=>t.wordIds??[]));
+  // Unassigned words within a measured ruled frame remain ordinary OCR
+  // readings, not a second overlapping inferred table or equation.
+  const residualInFrame=new Set(input.words.filter(w=>w.pageIndex===input.pageIndex&&!ruledIds.has(w.id)&&ruled.some(t=>{
+    const b=t.bbox??t.rect,x=w.bbox.x+w.bbox.width/2,y=w.bbox.y+w.bbox.height/2;
+    return x>=b.x&&x<=b.x+b.width&&y>=b.y&&y<=b.y+b.height;
+  })).map(w=>w.id));
   const inferred = input.detectTables ? detectOcrTables({
-    words: input.words.filter(w=>!ruledIds.has(w.id)), lines: input.lines, pageWidth: input.width, pageHeight: input.height,
+    words: input.words.filter(w=>!ruledIds.has(w.id)&&!residualInFrame.has(w.id)), lines: input.lines, pageWidth: input.width, pageHeight: input.height,
     pageIndex: input.pageIndex, coordinateOrigin: input.coordinateOrigin, minRows: input.minTableRows, viewportTransform:input.viewportTransform,
   }) : [];
   const tables=[...ruled,...inferred];
   const tableWordIds = new Set(tables.flatMap(({ wordIds }) => wordIds ?? []));
   const equations = detectOcrEquationCandidates({
-    pageIndex: input.pageIndex, words: input.words, lines: input.lines, tableWordIds,
+    pageIndex: input.pageIndex, words: input.words, lines: input.lines, tableWordIds:new Set([...tableWordIds,...residualInFrame]),
     orientation: input.coordinateOrigin,
     viewportTransform: input.viewportTransform,
   });

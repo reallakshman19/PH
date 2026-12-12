@@ -19,13 +19,37 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
  const tables:OcrTableBlock[]=[];
  for(const {region,lines} of evidence.components){
   if(!valid(region))continue;
-  const local=items.filter(({box})=>centerInside(region,box));
-  if(local.length<4||local.some(({word,box})=>counts.get(word.id)!==1||!contains(region,box,evidence.tolerance)))continue;
-  const table=ruledTableFromGeometry({region,lines,words:local.map(i=>i.word),pageIndex:page.pageIndex,source:'ocr-straight-rules',transform:inv,tolerance:evidence.tolerance});
+  const nearby=items.filter(({box})=>centerInside(region,box));
+  if(nearby.some(({word})=>counts.get(word.id)!==1))continue;
+  let local=nearby.filter(({box})=>contains(region,box,evidence.tolerance));
+  if(local.length<4)continue;
+  const reconstruct=(selected:typeof local)=>ruledTableFromGeometry({region,lines,words:selected.map(i=>i.word),pageIndex:page.pageIndex,source:'ocr-straight-rules',transform:inv,tolerance:evidence.tolerance});
+  let table=reconstruct(local);
   if(!table)continue;
   const byPixelId=new Map(local.map(i=>[i.word.id,i.box]));
-  const cells=table.rows.flatMap(row=>row.cells),ids=cells.flatMap(cell=>cell.wordIds??[]);
-  if(ids.length!==local.length||new Set(ids).size!==local.length||cells.some(cell=>(cell.wordIds??[]).some(id=>{const b=byPixelId.get(id);return !b||!contains(cell.bbox,b,evidence.tolerance);})))continue;
+  const ownership=(candidate:OcrTableBlock,selected:typeof local)=>{
+   const ids=candidate.rows.flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??[]));
+   const expected=new Set(selected.map(i=>i.word.id));
+   if(ids.length!==expected.size||new Set(ids).size!==expected.size||ids.some(id=>!expected.has(id)))return;
+   return new Map(candidate.rows.flatMap(row=>row.cells.flatMap(cell=>(cell.wordIds??[]).map(id=>[id,cell] as const))));
+  };
+  const first=ownership(table,local);
+  if(!first)continue;
+  const crossing=new Set([...first].filter(([id,cell])=>!contains(cell.bbox,byPixelId.get(id)!,evidence.tolerance)).map(([id])=>id));
+  if(crossing.size){
+   // One unresolved OCR word must not discard a measured physical grid.
+   // Only unambiguous owners are rebuilt. The original words remain in
+   // page recognition/prose; never crop, split or rewrite their literals.
+   const retained=local.filter(i=>!crossing.has(i.word.id));
+   const recovered=reconstruct(retained);
+   if(!recovered)continue;
+   const shape=(v:OcrTableBlock)=>JSON.stringify(v.rows.map(row=>row.cells.map(c=>[c.id,c.bbox,c.rowSpan,c.colSpan])));
+   const second=ownership(recovered,retained);
+   if(!second||shape(recovered)!==shape(table)||[...second].some(([id,cell])=>cell.id!==first.get(id)?.id||!contains(cell.bbox,byPixelId.get(id)!,evidence.tolerance)))continue;
+   table=recovered;local=retained;
+  }
+  const unresolved=nearby.length-local.length;
+  const cells=table.rows.flatMap(row=>row.cells);
   const restore=(r:PdfRect)=>projectRectWithAffineTransform(r,t);
   const byId=new Map(local.map(({word})=>[word.id,word]));
   const rows=table.rows.map(row=>({...row,cells:row.cells.map(cell=>{
@@ -40,7 +64,7 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
   })}));
   const rect=restore(table.rect);
   const unread=cells.filter(cell=>!cell.text.trim()).length;
-  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[])]});
+  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[]),...(unresolved?[unresolved+' recognized word(s) cross a printed boundary; retained outside cell ownership for review. Inspect source grid and readings.']:[])]});
  }
  const claims=new Map<string,number>();for(const table of tables)for(const id of table.wordIds??[])claims.set(id,(claims.get(id)??0)+1);
  return tables.filter(table=>(table.wordIds??[]).every(id=>claims.get(id)===1));
