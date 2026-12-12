@@ -202,7 +202,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
         if (!includeText) return;
 
         const plainText = block.type === 'equation'
-          ? (block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'?(block.latex??block.text??''):(block.text??''))
+          ? (block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'?(block.latex??block.text??''):(block.text?.trim()?block.text:(block.latex??'')))
           : (block.text ?? '');
 
         if (!plainText.trim()) return;
