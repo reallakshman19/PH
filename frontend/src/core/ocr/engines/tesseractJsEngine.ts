@@ -31,6 +31,7 @@ import type {
 import {
   determineFallbackPsm,
   determinePrimaryPsm,
+  resolveRegionSegmentation,
   selectBestRecognitionPass,
   shouldTriggerMultiPass,
   TESSERACT_PSM,
@@ -256,6 +257,7 @@ export function createTesseractJsEngine(
               page,
               profileId: input.profile.id,
               multiPass: input.profile.multiPass,
+              userPreferredPsm:resolveRegionSegmentation(input.profile.regionSegmentation,Boolean(sourcePage.region)),
               domainLexicon: input.profile.domainLexicon,
               preserveInterwordSpaces: input.profile.preserveInterwordSpaces,
               signal: input.abortSignal,
