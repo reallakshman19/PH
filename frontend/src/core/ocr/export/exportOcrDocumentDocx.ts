@@ -7,6 +7,7 @@ import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import {projectScanAnalysisPage} from './scanAnalysisProjection';
 import {collectOcrDocxMathGroups} from './ocrDocxMathGroups';
+import {projectCaptionedMixedColumns} from './captionedMixedColumns';
 import {projectSourceColumns} from './sourceColumnProjection';
 import {projectRasterSourceColumns,orderRasterRegions} from './rasterColumnProjection';
 import {reconcileRasterProse} from '../layout/rasterRegionModel';
@@ -45,7 +46,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const columnPlans=options.preserveSourcePageGeometry?projectSourceColumns(source.result.pages):new Map();
  if(options.preserveSourcePageGeometry)for(const page of source.result.pages){
   if(columnPlans.has(page))continue;
-  const plan=projectRasterSourceColumns(page,furniture.get(page));
+  const plan=projectCaptionedMixedColumns(page)??projectRasterSourceColumns(page,furniture.get(page));
   if(plan)columnPlans.set(page,plan);
  }
  for(const [page,plan] of columnPlans)furniture.set(page,plan);
