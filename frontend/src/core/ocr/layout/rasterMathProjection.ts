@@ -31,8 +31,8 @@ export function createRasterMathProjector(page:OcrPageResult){
   // A multi-letter engineering identifier followed by a value is not
   // automatically a mathematical equation. Require a variable or explicit
   // mathematical glyph, and another variable/operator on the right.
-  if(!/^\s*\p{L}\s*$/u.test(parts[0])&&!/[\p{Script=Greek}∑\u20d7]/u.test(expression)&&!/[+−*/·]/u.test(parts[0]))return;
-  if(!/[\p{L}+−*/·]/u.test(parts.slice(1).join(''))&&!/[\p{Script=Greek}∑\u20d7]/u.test(expression))return;
+  if(!/^\s*\p{L}\s*$/u.test(parts[0])&&!/(?:\p{Script=Greek}|∑|\u20d7)/u.test(expression)&&!/[+−*/·]/u.test(parts[0]))return;
+  if(!/[\p{L}+−*/·]/u.test(parts.slice(1).join(''))&&!/(?:\p{Script=Greek}|∑|\u20d7)/u.test(expression))return;
   let depth=0;for(const ch of expression){if(ch==='(')depth++;if(ch===')'&&--depth<0)return;}if(depth!==0)return;
   // Preserve source whitespace and symbols exactly. Existing measured
   // within-word script hypotheses supply real base/script pairs.
