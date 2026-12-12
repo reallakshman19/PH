@@ -48,6 +48,7 @@ describe('explicit physical catalog faces without extra PDF.js metadata',()=>{
  for(const style of ['Regular','Bold','Italic','BoldItalic'] as const)it('preserves the actual IBM Plex Sans '+style+' face through native PDF extraction',async()=>{
   const bytes=new Uint8Array(readFileSync(resolve(process.cwd(),'src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-'+style+'.ttf')));
   const kit=await loadArchivalFontkit(),outline=kit.create(bytes),pdf=await PDFDocument.create();pdf.registerFontkit(kit);
+  if(!outline.postscriptName)throw Error('Physical fixture must declare its PostScript face');
   const font=await pdf.embedFont(bytes,{subset:true,customName:outline.postscriptName});
   pdf.addPage([400,500]).drawText('Physical catalog face',{x:40,y:400,font,size:12});
   const proxy=await getDocument({data:(await pdf.save()).slice(),fontExtraProperties:false,useSystemFonts:true}).promise;
