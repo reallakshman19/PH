@@ -1,3 +1,5 @@
+import {collectRasterCellInk} from './collectRasterCellInk';
+import type {CellInkEvidence} from './cellInk';
 import {connectedRuleFrames,reconcileConnectedRuleFrames} from './connectedRuleFrames';
 import {boundedRuleAnalysisSize} from './boundedRuleAnalysisSize';
 import { partitionRuledComponents,type RuledComponent } from '../../../../packages/table-pro/src/ruledComponents.js';
@@ -6,7 +8,7 @@ import type { PdfRect } from '../types';
 import { findStraightRuleBands, hasStraightRuleEvidence, isBoundedStraightRuleGrid, straightRuleAxes, straightRuleLines, MAX_STRAIGHT_RULE_PIXELS } from './ocrStraightRuleGeometry';
 
 interface Request { bytes: Uint8Array; bounds: PdfRect; wholePage?:boolean }
-export type StraightRuleResult = { lines: SourceLine[]; tolerance: number; cleanedImage?: Uint8Array<ArrayBuffer>; components?:RuledComponent[] };
+export type StraightRuleResult = { lines: SourceLine[]; tolerance: number; cleanedImage?: Uint8Array<ArrayBuffer>; components?:RuledComponent[]; cellInk?:CellInkEvidence[] };
 
 // The application TypeScript project includes DOM globals; this module runs
 // in a dedicated worker and uses the worker's transferable overload.
@@ -52,6 +54,7 @@ self.onmessage = async ({ data: { bytes, bounds, wholePage } }) => {
           })).filter(c=>{const {x,y}=straightRuleAxes(c.lines,tolerance);return isBoundedStraightRuleGrid(c.lines,tolerance)&&hasStraightRuleEvidence(c.lines,x,y,c.region,tolerance);});
           const {components,recovered}=reconcileConnectedRuleFrames(established,local,tolerance*2);
           if(components.length){
+            const cellInk=!resampled?collectRasterCellInk(pixels,width,height,components,bounds,tolerance):[];
             const supported=components.flatMap(c=>c.lines);
             const equivalent=(a:SourceLine,b:SourceLine)=>Math.max(Math.abs(a.x1-b.x1),Math.abs(a.y1-b.y1),Math.abs(a.x2-b.x2),Math.abs(a.y2-b.y2))<=tolerance;
             // Erase only the observed narrow bands belonging to a corroborated grid.
@@ -61,7 +64,7 @@ self.onmessage = async ({ data: { bytes, bounds, wholePage } }) => {
             }
             // Downsampled evidence is mapped to the original pixel bounds, but
             // never send a differently sized raster to the recognition adapter.
-            result={lines:supported,tolerance,components,...(!resampled&&!recovered?{cleanedImage:new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer())}:{})};
+            result={lines:supported,tolerance,components,cellInk,...(!resampled&&!recovered?{cleanedImage:new Uint8Array(await (await canvas.convertToBlob({type:'image/png'})).arrayBuffer())}:{})};
           }
         }else if(isBoundedStraightRuleGrid(lines,tolerance)){
           const {x,y}=straightRuleAxes(lines,tolerance);

@@ -5,7 +5,8 @@ import {ruledTableFromGeometry} from '../nativeTableFromGeometry';
 import type {OcrEnginePageInput} from '../engines/ocrEngineContract';
 import type {OcrTableBlock,OcrWord,PdfRect} from '../types';
 
-export interface RasterRuleEvidence {components:RuledComponent[];tolerance:number}
+import type {CellInkEvidence} from './cellInk';
+export interface RasterRuleEvidence {components:RuledComponent[];tolerance:number;cellInk?:CellInkEvidence[]}
 const valid=(b:PdfRect)=>[b.x,b.y,b.width,b.height].every(Number.isFinite)&&b.width>0&&b.height>0;
 const contains=(a:PdfRect,b:PdfRect,t:number)=>b.x>=a.x-t&&b.y>=a.y-t&&b.x+b.width<=a.x+a.width+t&&b.y+b.height<=a.y+a.height+t;
 const centerInside=(a:PdfRect,b:PdfRect)=>b.x+b.width/2>=a.x&&b.x+b.width/2<=a.x+a.width&&b.y+b.height/2>=a.y&&b.y+b.height/2<=a.y+a.height;
@@ -52,6 +53,7 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
   const cells=table.rows.flatMap(row=>row.cells);
   const restore=(r:PdfRect)=>projectRectWithAffineTransform(r,t);
   const byId=new Map(local.map(({word})=>[word.id,word]));
+  const inkAt=(box:PdfRect)=>{const hits=(evidence.cellInk??[]).filter(e=>(['x','y','width','height'] as const).every(k=>Math.abs(e.box[k]-box[k])<.01));return hits.length===1?hits[0].kind:undefined;};
   const rows=table.rows.map(row=>({...row,cells:row.cells.map(cell=>{
    const bbox=restore(cell.bbox),owned=(cell.wordIds??[]).flatMap(id=>byId.get(id)??[]);
    const display=page.viewportTransform;
@@ -60,11 +62,14 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
     const b=projectRectWithAffineTransform(bbox,display),ink=owned.map(w=>projectRectWithAffineTransform(w.bbox,display));
     if(ink.every(q=>contains(b,q,.1))&&Math.max(...ink.map(q=>q.y))<Math.min(...ink.map(q=>q.y+q.height)))inferredInkLeft=Math.max(0,Math.min(...ink.map(q=>q.x))-b.x);
    }
-   return {...cell,bbox,...(inferredInkLeft===undefined?{}:{inferredInkLeft})};
+   const rasterInkKind=inkAt(cell.bbox);
+   return {...cell,bbox,...(rasterInkKind?{rasterInkKind}:{}),...(inferredInkLeft===undefined?{}:{inferredInkLeft})};
   })}));
   const rect=restore(table.rect);
-  const unread=cells.filter(cell=>!cell.text.trim()).length;
-  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[]),...(unresolved?[unresolved+' recognized word(s) cross a printed boundary; retained outside cell ownership for review. Inspect source grid and readings.']:[])]});
+  const sampled=rows.flatMap(row=>row.cells),quiet=sampled.filter(cell=>cell.rasterInkKind==='quiet-interior');
+  const quietEmpty=quiet.filter(cell=>!cell.text.trim()).length,conflict=quiet.length-quietEmpty;
+  const unread=cells.filter(cell=>!cell.text.trim()).length-quietEmpty;
+  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...(quietEmpty?[quietEmpty+' cell interior(s) have no recognized text and low observed contrast; candidate blank, not verified.']:[]),...(conflict?[conflict+' cell reading(s) conflict with a quiet interior; original reading retained for review.']:[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[]),...(unresolved?[unresolved+' recognized word(s) cross a printed boundary; retained outside cell ownership for review. Inspect source grid and readings.']:[])]});
  }
  const claims=new Map<string,number>(),tableIds=new Map<string,number>();
  for(const table of tables){

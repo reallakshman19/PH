@@ -190,6 +190,8 @@ export interface OcrTableRow {
 }
 
 export interface OcrTableCell {
+  /** Advisory observation of the prepared raster interior; never a verified blank. */
+  rasterInkKind?:'quiet-interior'|'visible-ink'|'uncertain';
   /** Corrected analysis plane, not a physical source location. */
   scanAnalysisBox?:PdfRect;
   id: string;

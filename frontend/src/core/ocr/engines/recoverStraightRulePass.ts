@@ -1,6 +1,7 @@
 import type {TesseractRecognizeData,TesseractTextNode,TesseractWorkerLike} from './tesseractJsEngine';
 import type {OcrEnginePageInput} from './ocrEngineContract';
 import {readStraightTableRules} from '../tables/ocrStraightRuleClient';
+import {missingInkCells,sparseTableRegion,appendSparseCellReadings} from './sparseCellRecovery';
 import {chooseRuleRecoveryReading} from './recognitionPassGeometry';
 import {TESSERACT_PSM} from './tesseractPsmStrategy';
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
@@ -19,9 +20,17 @@ export async function recoverStraightRulePass(input:{
   throwIfAborted(signal,'inspect printed table rules');
   const evidence=await readStraightTableRules(page.imageBytes,{x:0,y:0,width:page.rasterWidth,height:page.rasterHeight},signal??new AbortController().signal,true);
   if(!evidence?.components?.length)return data;
-  const rasterRuleEvidence={components:evidence.components,tolerance:evidence.tolerance};
+  const rasterRuleEvidence={components:evidence.components,tolerance:evidence.tolerance,cellInk:evidence.cellInk};
   let chosen=data;
-  if(input.allowRecognitionRetry!==false&&evidence.cleanedImage?.length&&worker.setParameters){
+  const missing=missingInkCells(evidence.cellInk??[],collectWords(data,false));
+  const rectangle=sparseTableRegion(missing,evidence.components.map(c=>c.region));
+  if(input.allowRecognitionRetry!==false&&rectangle&&worker.setParameters){
+   try{
+    await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:TESSERACT_PSM.SPARSE_TEXT,preserve_interword_spaces:input.preserveSpaces?'1':'0'}),signal,'configure sparse table recovery');
+    const {data:alternate}=await raceWithAbort(worker.recognize(page.imageBytes,{rectangle},{blocks:true}),signal,'recognize unread printed cells');
+    chosen=appendSparseCellReadings(data,collectWords(alternate,false),missing,confidence);
+   }catch(error){if(signal?.aborted)throw error;}
+  }else if(input.allowRecognitionRetry!==false&&evidence.cleanedImage?.length&&worker.setParameters){
    try{
     await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:TESSERACT_PSM.AUTO,preserve_interword_spaces:input.preserveSpaces?'1':'0'}),signal,'configure rule-only OCR recovery');
     const {data:alternate}=await raceWithAbort(worker.recognize(evidence.cleanedImage,{}, {blocks:true}),signal,'recognize rule-cleaned raster');
