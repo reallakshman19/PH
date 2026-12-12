@@ -1,7 +1,7 @@
 import type {TesseractRecognizeData,TesseractTextNode,TesseractWorkerLike} from './tesseractJsEngine';
 import type {OcrEnginePageInput} from './ocrEngineContract';
 import {MAX_STRAIGHT_RULE_PIXELS} from '../tables/ocrStraightRuleGeometry';
-import {measureFractionBands,type PixelRect,type FractionLine} from '../layout/fractionBands';
+import {measureFractionBandsFromRegions,type PixelRect,type FractionLine} from '../layout/fractionBands';
 import {corroboratedNumericOperands,type FractionReadings} from './numericFractionEvidence';
 import {TESSERACT_PSM} from './tesseractPsmStrategy';
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
@@ -25,7 +25,7 @@ export async function recoverRasterFractionReview(input:{page:OcrEnginePageInput
  const {page,data,worker,signal}=input;
  if(!page.pixelToPdfTransform||!page.rasterWidth||!page.rasterHeight||page.region||!worker.setParameters||typeof OffscreenCanvas==='undefined'||typeof createImageBitmap==='undefined')return data;
  const width=page.rasterWidth,height=page.rasterHeight;
- if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0||width*height>MAX_STRAIGHT_RULE_PIXELS)return data;
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0)return data;
  const lines=input.lines.flatMap((l,sourceIndex)=>{const e=lineEvidence(l,sourceIndex);return e?[e]:[];});
  if(!lines.some(l=>/[=≈≠≤≥∝]/u.test(l.text)&&l.text.length<=48&&l.box.width<=width*.32))return data;
  let bitmap:ImageBitmap|undefined,canvas:OffscreenCanvas|undefined,crop:OffscreenCanvas|undefined;
@@ -33,12 +33,17 @@ export async function recoverRasterFractionReview(input:{page:OcrEnginePageInput
   throwIfAborted(signal,'inspect fraction geometry');
   bitmap=await createImageBitmap(new Blob([new Uint8Array(page.imageBytes)]));
   if(bitmap.width!==width||bitmap.height!==height)return data;
-  canvas=new OffscreenCanvas(width,height);const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)return data;
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.drawImage(bitmap,0,0);
-  const rgba=ctx.getImageData(0,0,width,height).data,gray=new Uint8Array(width*height);
-  for(let i=0;i<gray.length;i++)gray[i]=Math.round(.299*rgba[4*i]+.587*rgba[4*i+1]+.114*rgba[4*i+2]);
-  const measured=measureFractionBands(gray,width,height,lines,data.rasterRuleEvidence?.components.map(c=>c.region)??[]);
-  canvas.width=canvas.height=0;
+  let budget=MAX_STRAIGHT_RULE_PIXELS;
+  const measured=measureFractionBandsFromRegions(width,height,lines,data.rasterRuleEvidence?.components.map(c=>c.region)??[],box=>{
+   throwIfAborted(signal,'measure fraction window');
+   const count=box.width*box.height;if(count>budget)return;
+   budget-=count;
+   canvas=new OffscreenCanvas(box.width,box.height);const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)return;
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,box.width,box.height);ctx.drawImage(bitmap!,box.x,box.y,box.width,box.height,0,0,box.width,box.height);
+   const rgba=ctx.getImageData(0,0,box.width,box.height).data,gray=new Uint8Array(count);
+   for(let i=0;i<count;i++)gray[i]=Math.round(.299*rgba[4*i]+.587*rgba[4*i+1]+.114*rgba[4*i+2]);
+   canvas.width=canvas.height=0;return gray;
+  });
   if(!measured.length)return data;
   // Bound the extra OCR work to the two strongest separated rules per page.
   // Every measured region remains reviewable, including any not reread.
