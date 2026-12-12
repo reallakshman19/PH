@@ -1,4 +1,4 @@
-import {collectRasterCellInk} from './collectRasterCellInk';
+import {collectRasterCellInk,collectOriginalFrameCellInk} from './collectRasterCellInk';
 import type {CellInkEvidence} from './cellInk';
 import {connectedRuleFrames,reconcileConnectedRuleFrames} from './connectedRuleFrames';
 import {boundedRuleAnalysisSize} from './boundedRuleAnalysisSize';
@@ -54,7 +54,7 @@ self.onmessage = async ({ data: { bytes, bounds, wholePage } }) => {
           })).filter(c=>{const {x,y}=straightRuleAxes(c.lines,tolerance);return isBoundedStraightRuleGrid(c.lines,tolerance)&&hasStraightRuleEvidence(c.lines,x,y,c.region,tolerance);});
           const {components,recovered}=reconcileConnectedRuleFrames(established,local,tolerance*2);
           if(components.length){
-            const cellInk=!resampled?collectRasterCellInk(pixels,width,height,components,bounds,tolerance):[];
+            const cellInk=resampled?collectOriginalFrameCellInk(bitmap,components,bounds,tolerance,MAX_STRAIGHT_RULE_PIXELS):collectRasterCellInk(pixels,width,height,components,bounds,tolerance);
             const supported=components.flatMap(c=>c.lines);
             const equivalent=(a:SourceLine,b:SourceLine)=>Math.max(Math.abs(a.x1-b.x1),Math.abs(a.y1-b.y1),Math.abs(a.x2-b.x2),Math.abs(a.y2-b.y2))<=tolerance;
             // Erase only the observed narrow bands belonging to a corroborated grid.
