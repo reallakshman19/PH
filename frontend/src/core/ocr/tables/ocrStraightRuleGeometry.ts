@@ -82,6 +82,29 @@ export function findStraightRuleBands(raster:RasterInput):PixelRuleBand[]{
   if(!isBoundedStraightRuleGrid(lines,tol)||!hasStraightRuleEvidence(lines,x,y,rect,tol))continue;
   for(const b of vertical)if(![...bands,...added].some(a=>!a.horizontal&&a.acrossStart<=b.acrossEnd&&a.acrossEnd>=b.acrossStart&&a.alongStart<=b.alongEnd&&a.alongEnd>=b.alongStart))added.push(b);
  }
+ // Re-scan established physical frames for internal rules shorter than the
+ // page-relative minimum. Accept only new axes whose ends join measured
+ // horizontal rules; preserve merged headers and all original axes.
+ for(const {region,lines:existing} of established){
+  const {x:oldX,y:oldY}=straightRuleAxes(existing,tol);
+  const x0=Math.max(0,Math.floor(region.x)-2),x1=Math.min(width,Math.ceil(region.x+region.width)+2);
+  const y0=Math.max(0,Math.floor(region.y)-2),y1=Math.min(height,Math.ceil(region.y+region.height)+2),w=x1-x0,h=y1-y0;
+  if(w<2||h<2||w*h>budget)continue;
+  budget-=w*h;
+  const pixels=new Uint8ClampedArray(w*h*channels);
+  for(let row=0;row<h;row++)for(let col=0;col<w*channels;col++)pixels[row*w*channels+col]=raster.pixels[((row+y0)*width+x0)*channels+col];
+  const vertical=basicRuleBands({...raster,width:w,height:h,pixels,bounds:undefined}).filter(b=>!b.horizontal).map(b=>({...b,acrossStart:b.acrossStart+x0,acrossEnd:b.acrossEnd+x0,alongStart:b.alongStart+y0,alongEnd:b.alongEnd+y0}));
+  const candidates=vertical.filter(b=>{
+   const at=(b.acrossStart+b.acrossEnd+1)/2;
+   if(at<=oldX[0]+tol||at>=oldX.at(-1)!-tol||oldX.some(x=>Math.abs(x-at)<=tol))return false;
+   const joins=(end:number)=>oldY.some(y=>Math.abs(y-end)<=tol+1&&existing.some(l=>l.y1===l.y2&&Math.abs(l.y1-y)<=tol&&at>=Math.min(l.x1,l.x2)-tol&&at<=Math.max(l.x1,l.x2)+tol));
+   return joins(b.alongStart)&&joins(b.alongEnd)&&b.alongEnd-b.alongStart>=Math.max(12,(oldY.at(-1)!-oldY[0])*.2);
+  });
+  if(!candidates.length)continue;
+  const next=[...existing,...straightRuleLines(candidates,width,height,full)],{x,y}=straightRuleAxes(next,tol);
+  if(!isBoundedStraightRuleGrid(next,tol)||!hasStraightRuleEvidence(next,x,y,region,tol))continue;
+  added.push(...candidates);
+ }
  return [...bands,...added];
 }
 

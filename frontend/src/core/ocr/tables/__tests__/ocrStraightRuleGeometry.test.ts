@@ -106,3 +106,43 @@ describe('short physical ruled frames on full-page rasters',()=>{
   const f=fixture('short',1,1),before=f.pixels.slice();expect(grids(f)).toHaveLength(1);expect(f.pixels).toEqual(before);
  });
 });
+
+describe('short internal dividers in established physical frames',()=>{
+ function fixture(kind:'merged'|'disconnected'|'one-end'|'no-extra'|'two-axes',scale=1,stroke=2){
+  const width=1000*scale,height=1500*scale,pixels=new Uint8Array(width*height).fill(255);
+  const h=(y:number)=>{for(let row=y*scale;row<y*scale+stroke*scale;row++)pixels.fill(0,row*width+200*scale,row*width+800*scale+stroke*scale);};
+  const v=(x:number,y0:number,y1:number)=>{for(let y=y0*scale;y<=y1*scale;y++)pixels.fill(0,y*width+x*scale,y*width+x*scale+stroke*scale);};
+  for(const y of [400,480,530,600])h(y);
+  for(const x of [200,350,800])v(x,400,600);
+  if(kind==='merged'||kind==='two-axes')v(550,480,600);
+  if(kind==='two-axes')v(650,480,600);
+  if(kind==='disconnected')v(550,487,593);
+  if(kind==='one-end')v(550,480,593);
+  return {width,height,pixels};
+ }
+ function verticals(input:ReturnType<typeof fixture>){
+  const parts=partitionRuledComponents(findStraightRuleLines(input),1.6);
+  expect(parts).toHaveLength(1);
+  return parts[0].lines.filter(l=>l.x1===l.x2).sort((a,b)=>a.x1-b.x1);
+ }
+ it('CF1 recovers the observed short divider without adding a line through the merged header',()=>{
+  const lines=verticals(fixture('merged'));expect(lines).toHaveLength(4);
+  expect(lines[2].y1).toBeGreaterThan(470);expect(lines[2].y2).toBeGreaterThanOrEqual(600);
+ });
+ it('CF2 preserves the physical divider at a second raster scale',()=>{
+  const a=verticals(fixture('merged')),b=verticals(fixture('merged',2));
+  expect(b).toHaveLength(4);
+  for(const key of ['x1','y1','x2','y2'] as const)expect(Math.abs(a[2][key]-b[2][key]/2)).toBeLessThanOrEqual(2);
+ });
+ it('CF3 declines disconnected vertical ink',()=>expect(verticals(fixture('disconnected'))).toHaveLength(3));
+ it('CF4 declines an internal stroke with only one horizontal join',()=>expect(verticals(fixture('one-end'))).toHaveLength(3));
+ it('CF5 does not invent a divider in an unruled cell',()=>expect(verticals(fixture('no-extra'))).toHaveLength(3));
+ it('GF1 retains existing axes and two independently measured short dividers',()=>{
+  const a=verticals(fixture('merged')),b=verticals(fixture('two-axes'));
+  expect(b).toHaveLength(5);for(const l of a)expect(b).toContainEqual(l);
+ });
+ it('GF2 preserves original raster bytes and thin printed rules',()=>{
+  const input=fixture('merged',1,1),original=input.pixels.slice();
+  expect(verticals(input)).toHaveLength(4);expect(input.pixels).toEqual(original);
+ });
+});
