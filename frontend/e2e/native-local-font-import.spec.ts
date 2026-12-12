@@ -159,7 +159,7 @@ test('locally imported exact face is used for physical Word measurement and rele
   const [download]=await Promise.all([page.waitForEvent('download'),page.getByTestId('ocr-export-docx-btn').click()]);
   const {default:JSZip}=await import('jszip');
   const zip=await JSZip.loadAsync(await readFile((await download.path())!)),xml=await zip.file('word/document.xml')!.async('string');
-  expect(xml).toContain('Measured local font source');expect(xml).not.toContain('DocPlaneLocal-');
+  expect(xml).toContain('Measured local font source');expect(xml).toMatch(/w:ascii="(?:IBM Plex Sans|IBMPlexSans)"/);expect(xml).not.toContain('DocPlaneLocal-');
   const evidence=await page.evaluate(()=>({events:(window as unknown as {__localFontMeasurementEvents:string[]}).__localFontMeasurementEvents,active:Array.from(document.fonts).filter(f=>f.family.includes('DocPlaneLocal-')).length}));
   const added=evidence.events.filter(e=>e.startsWith('add:'));expect(added.length).toBeGreaterThan(0);
   for(const event of added){expect(event.endsWith(':loaded')).toBe(true);expect(evidence.events).toContain(event.replace(/^add:/,'delete:').replace(/:loaded$/,''));}
