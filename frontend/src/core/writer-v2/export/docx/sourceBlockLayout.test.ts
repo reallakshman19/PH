@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {applySourceBlockLayout,type SourceBlockRect} from './sourceBlockLayout';
+import {applySourceBlockLayout,estimateSourceTableOverflow,type SourceBlockRect} from './sourceBlockLayout';
 import {fitSourceParagraphAdvances,sourceSpaceAdvance,fitSourceVerticalInsets,sourceCellTextWidth} from './sourceTableLineBoxes';
 import {WRITER_PAGE_PRESETS} from '../../types';
 import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock,PortableTableBlock} from './types';
@@ -229,4 +229,24 @@ describe('source cell text width matches actual Word margins',()=>{
  it('CF5 invalid inset uses renderer fallback',()=>expect(sourceCellTextWidth(100,6,0,0,{left:NaN,right:-1})).toBe(88));
  it('GF1 narrow source remains narrow instead of inventing positive width',()=>expect(sourceCellTextWidth(8,6,0,0,undefined)).toBe(-4));
  it('GF2 input geometry is immutable',()=>{const i={left:2,right:5};sourceCellTextWidth(100,6,4,3,i);expect(i).toEqual({left:2,right:5});});
+});
+
+describe('measured table overflow consumes only existing source whitespace',()=>{
+ const cell=(pitch=12,top=2,bottom=1,text='Reading')=>({width:100,style:{sourceInsets:{top,bottom}},children:[{...para('cell'),typography:{linePoints:pitch},children:[{text,style:{fontFamily:'Arial',fontSize:10}}]}]});
+ const table=(rows:PortableTableBlock['rows']):PortableTableBlock=>({type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows});
+ it('CF1 charges only positive measured row excess',()=>expect(estimateSourceTableOverflow(table([{minHeight:10,cells:[cell()]},{minHeight:20,cells:[cell()]}]))).toBe(5));
+ it('CF2 competing columns are max, not summed; successive rows accumulate',()=>expect(estimateSourceTableOverflow(table([{minHeight:10,cells:[cell(),cell(14)]},{minHeight:12,cells:[cell()]}]))).toBe(10));
+ it('CF3 multiline pitch and measured insets remain independent',()=>expect(estimateSourceTableOverflow(table([{minHeight:20,cells:[cell(12,2,1,'A\nB')]}]))).toBe(7));
+ it('CF4 ambiguous spans, unmeasured margins and invalid heights do not invent excess',()=>expect(estimateSourceTableOverflow(table([{minHeight:10,cells:[{...cell(),rowSpan:2},{...cell(),style:{sourceInsets:{top:5}}},cell(0)]},{minHeight:NaN,cells:[cell()]}]))).toBe(0));
+ it('CF5 subtracts only existing next gap, never makes spacing negative or changes rows',()=>{
+  const input=table([{minHeight:10,cells:[cell()]}]);const before=JSON.stringify(input);
+  const blocks=[input,para('next')];
+  const wide=applySourceBlockLayout(blocks,map([['table',{x:100,y:100,width:100,height:10}],['next',{x:100,y:125,width:100,height:10}]]),[setup]);
+  expect((wide[1] as PortableParagraphBlock).typography?.before).toBe(10);
+  const narrow=applySourceBlockLayout(blocks,map([['table',{x:100,y:100,width:100,height:10}],['next',{x:100,y:112,width:100,height:10}]]),[setup]);
+  expect((narrow[1] as PortableParagraphBlock).typography?.before).toBe(0);expect(JSON.stringify(input)).toBe(before);
+  expect((wide[0] as PortableTableBlock).rows[0].minHeight).toBe(10);
+ });
+ it('GF1 ignores blank, tab and math readings rather than changing authored values',()=>expect(estimateSourceTableOverflow(table([{minHeight:1,cells:[cell(12,2,1,''),cell(12,2,1,'A\tB'),{...cell(),children:[{...para('equation'),equationText:'x=1'}]}]}]))).toBe(0));
+ it('GF2 no source placement means original flow stays untouched',()=>{const input=table([{minHeight:10,cells:[cell()]}]);const blocks=[input,para('next')];expect(applySourceBlockLayout(blocks,new Map(),[setup])).toEqual(blocks);});
 });

@@ -1,5 +1,5 @@
 import {fitSourceTableLineBoxes,fitSourceParagraphAdvances,fitSourceVerticalInsets} from './sourceTableLineBoxes';
-import type {PortableExportBlock} from './types';
+import type {PortableExportBlock,PortableTableBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
 export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number;exactNativeLines?:boolean;repeatedMarker?:boolean;lineAdvances?:readonly {text:string;width:number}[]}
 /** Keep native Word flow editable. Apply measured horizontal indentation and
@@ -52,7 +52,11 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    return {...block,children:fitSourceParagraphAdvances(block,r.lineAdvances,width,loadedFonts),...(pageLeading&&gap>0?{sourceLeadingClearance:gap}:{}),sourceRightIndent:reserve>0?available-width:undefined,sourceLineMinimum:linePoints!==undefined&&(r.linePitch!==undefined||singlePitch!==undefined)?true:block.sourceLineMinimum,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,...block.typography,left:left+(r.repeatedMarker?0:hanging??0),right:Math.max(0,available-width),before:gap,after:0,linePoints,...(hanging!==undefined?{firstLine:r.repeatedMarker?0:-hanging,tabStops:[{position:left+hanging,alignment:'left' as const,leader:'none' as const}]}:{})}};
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
-  if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
+  if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5){
+   // Growing Word rows may consume more than the measured source grid.
+   // Debit only the next existing source whitespace, never force row height.
+   if(advances&&previous)previous.extraLeading=estimateSourceTableOverflow(block);
+   return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
    const fitted=fitSourceTableLineBoxes(cell,row.minHeight,loadedFonts);
    if(fitted!==cell||!Number.isFinite(row.minHeight)||(cell.rowSpan??1)>1||cell.children.some(c=>c.type!=='paragraph'))return fitted;
    // The old rough fallback reduced all four margins, changing line wrap
@@ -62,6 +66,42 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    const vertical=fitSourceVerticalInsets(height,row.minHeight!,cell.style);
    return vertical?{...cell,style:{...cell.style,...vertical}}:cell;
   })}))};
+  }
   return block;
  });
+}
+
+/** Lower-information prediction of excess row budget, using explicit line
+ * breaks and the existing source-layout line-pitch estimate. Only independently
+ * measured vertical insets participate. No table geometry, text, row height,
+ * or font size is changed. The caller consumes at most the next source gap.
+ * Unmeasured, spanning, equation and complex cells remain ordinary Word flow. */
+export function estimateSourceTableOverflow(table:PortableTableBlock):number{
+ let total=0;
+ for(const row of table.rows){
+  const rowHeight=row.minHeight;
+  if(typeof rowHeight!=='number'||!Number.isFinite(rowHeight)||rowHeight<=0)continue;
+  let required=0;
+  for(const cell of row.cells){
+   const insets=cell.style?.sourceInsets;
+   if((cell.rowSpan??1)>1||!insets||!cell.children.length||cell.children.some(p=>p.type!=='paragraph'||p.equationText))continue;
+   const top=insets.top,bottom=insets.bottom;
+   if(typeof top!=='number'||typeof bottom!=='number'||![top,bottom].every(v=>Number.isFinite(v)&&v>=0))continue;
+   let height=0,valid=true;
+   for(const p of cell.children){
+    if(p.type!=='paragraph'){valid=false;break;}
+    const text=p.children.map(r=>r.text).join('');
+    const sizes=p.children.filter(r=>r.text).map(r=>r.style.fontSize);
+    if(!text||!sizes.length||sizes.some(n=>typeof n!=='number'||!Number.isFinite(n)||n<=0)||text.includes('\t')||p.children.some(r=>r.style.script)){valid=false;break;}
+    // Same existing estimate as fitSourceTableLineBoxes; explicit pitch wins.
+    const pitch=p.typography?.linePoints??Math.max(...sizes.map(n=>n!))*1.15;
+    if(!Number.isFinite(pitch)||pitch<=0){valid=false;break;}
+    height+=pitch*text.split('\n').length;
+   }
+   if(valid)required=Math.max(required,height+top+bottom);
+  }
+  // Competing columns occupy the same row, not successive vertical space.
+  total+=Math.max(0,required-rowHeight);
+ }
+ return total;
 }
