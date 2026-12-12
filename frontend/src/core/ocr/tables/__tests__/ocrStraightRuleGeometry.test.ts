@@ -5,7 +5,7 @@ import { createOcrRegion } from '../../ocrRegionModel';
 import type { OcrWord } from '../../types';
 import { detectRuledTableGrid } from '../../verified-table/verifiedTableGeometry';
 import { sampleVerifiedTableGray } from '../../verified-table/verifiedTableSampling';
-import { findStraightRuleLines,straightRuleAxes,isBoundedStraightRuleGrid,hasStraightRuleEvidence } from '../ocrStraightRuleGeometry';
+import { groupLocalRuleFrames,findStraightRuleLines,straightRuleAxes,isBoundedStraightRuleGrid,hasStraightRuleEvidence } from '../ocrStraightRuleGeometry';
 import { partitionRuledComponents } from '../../../../../packages/table-pro/src/ruledComponents.js';
 
 const width=4754,height=420;
@@ -144,5 +144,32 @@ describe('short internal dividers in established physical frames',()=>{
  it('GF2 preserves original raster bytes and thin printed rules',()=>{
   const input=fixture('merged',1,1),original=input.pixels.slice();
   expect(verticals(input)).toHaveLength(4);expect(input.pixels).toEqual(original);
+ });
+});
+
+describe('local short-frame endpoint and row pitch evidence',()=>{
+ const band=(y:number,x=200,end=800)=>({horizontal:true,acrossStart:y,acrossEnd:y+1,alongStart:x,alongEnd:end});
+ const fixture=()=>[band(400),band(420,201,799),band(440,200,801),band(460,201,800),band(480),band(500,199,799),band(520)];
+ it('CF1 clusters antialiased endpoint differences without dropping a row',()=>expect(groupLocalRuleFrames(fixture(),1000,180)[0].bands).toHaveLength(7));
+ it('CF2 preserves the frame across a doubled sampling scale',()=>{
+  const doubled=fixture().map(b=>({...b,acrossStart:b.acrossStart*2,acrossEnd:b.acrossEnd*2,alongStart:b.alongStart*2,alongEnd:b.alongEnd*2}));
+  expect(groupLocalRuleFrames(doubled,2000,360)[0].bands).toHaveLength(7);
+ });
+ it('CF3 excludes unrelated horizontal strokes',()=>expect(groupLocalRuleFrames([...fixture(),band(200,100,950)],1000,180)).toHaveLength(1));
+ it('CF4 separates stacked independent frames within the page-relative length',()=>{
+  const b=fixture();expect(groupLocalRuleFrames([...b,...b.map(v=>({...v,acrossStart:v.acrossStart+180,acrossEnd:v.acrossEnd+180}))],1000,180)).toHaveLength(2);
+ });
+ it('CF5 does not merge incompatible lateral extents',()=>{const b=fixture();expect(groupLocalRuleFrames([...b,...b.map(v=>({...v,alongEnd:v.alongEnd+15}))],1000,180)).toHaveLength(2);});
+ it('GF1 two strokes alone cannot establish a local frame',()=>expect(groupLocalRuleFrames(fixture().slice(0,2),1000,180)).toHaveLength(0));
+ it('GF2 preserves input and deterministic grouping',()=>{const b=fixture(),before=JSON.stringify(b);expect(groupLocalRuleFrames([...b].reverse(),1000,180)).toEqual(groupLocalRuleFrames(b,1000,180));expect(JSON.stringify(b)).toBe(before);});
+ it('recovers a real pixel grid with one-pixel horizontal endpoint variations',()=>{
+  const width=1000,height=1500,pixels=new Uint8Array(width*height).fill(255);
+  for(const [i,y] of [400,420,440,460,480,500,520].entries()){
+   for(let row=y;row<y+2;row++)pixels.fill(0,row*width+200-(i%2),row*width+802+(i%3));
+  }
+  for(const x of [200,350,500,650,800])for(let y=x===200||x===800?400:420;y<=521;y++)pixels.fill(0,y*width+x,y*width+x+2);
+  const parts=partitionRuledComponents(findStraightRuleLines({width,height,pixels}),1.6).filter(c=>{const {x,y}=straightRuleAxes(c.lines,1.6);return isBoundedStraightRuleGrid(c.lines,1.6)&&hasStraightRuleEvidence(c.lines,x,y,c.region,1.6);});
+  expect(parts).toHaveLength(1);
+  const axes=straightRuleAxes(parts[0].lines,1.6);expect(axes.x).toHaveLength(5);expect(axes.y).toHaveLength(7);
  });
 });
