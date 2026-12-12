@@ -2,10 +2,11 @@ import type {TesseractRecognizeData,TesseractTextNode,TesseractWorkerLike} from 
 import type {OcrEnginePageInput} from './ocrEngineContract';
 import {MAX_STRAIGHT_RULE_PIXELS} from '../tables/ocrStraightRuleGeometry';
 import {measureFractionBands,type PixelRect,type FractionLine} from '../layout/fractionBands';
+import {corroboratedNumericOperands,type FractionReadings} from './numericFractionEvidence';
 import {TESSERACT_PSM} from './tesseractPsmStrategy';
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
 
-export interface RasterFractionReview {sourceText:string;rule:PixelRect;numerator:PixelRect;denominator:PixelRect;readings:{numerator:{text:string;confidence:number};denominator:{text:string;confidence:number}}}
+export interface RasterFractionReview {sourceText:string;rule:PixelRect;numerator:PixelRect;denominator:PixelRect;readings:FractionReadings;corroboration?:FractionReadings}
 /** Symbol geometry, not the potentially clipped OCR line's literal extent. */
 function lineEvidence(line:TesseractTextNode):FractionLine|undefined{
  const boxes=(line.words??[]).flatMap(w=>(w.symbols??[]).flatMap(s=>{
@@ -53,11 +54,22 @@ export async function recoverRasterFractionReview(input:{page:OcrEnginePageInput
    const {data:observed}=await raceWithAbort(worker.recognize(bytes,{}, {blocks:true}),signal,'recognize fraction operand');
    return {text:(observed.text??'').trim().slice(0,160),confidence:typeof observed.confidence==='number'&&Number.isFinite(observed.confidence)?Math.max(0,Math.min(100,observed.confidence)):0};
   };
+  const readTight=async(b:PixelRect)=>{
+   const {data:observed}=await raceWithAbort(worker.recognize(page.imageBytes,{rectangle:{left:b.x,top:b.y,width:b.width,height:b.height}},{blocks:true}),signal,'corroborate numeric fraction operand');
+   return {text:(observed.text??'').trim().slice(0,160),confidence:typeof observed.confidence==='number'&&Number.isFinite(observed.confidence)?Math.max(0,Math.min(100,observed.confidence)):0};
+  };
   for(const f of ordered.slice(0,2)){
    const numerator=await read(f.numerator),denominator=await read(f.denominator);
-   reviews.push({sourceText:f.line.text,rule:f.rule,numerator:f.numerator,denominator:f.denominator,readings:{numerator,denominator}});
+   const readings={numerator,denominator};
+   // The second preparation is restricted to promising numeric pairs, not
+   // every equation. A disagreement remains an advisory raw reading.
+   let corroboration:FractionReadings|undefined;
+   if(corroboratedNumericOperands(readings,readings)){
+    try{corroboration={numerator:await readTight(f.numerator),denominator:await readTight(f.denominator)};}catch{throwIfAborted(signal,'corroborate numeric fraction');}
+   }
+   reviews.push({sourceText:f.line.text,rule:f.rule,numerator:f.numerator,denominator:f.denominator,readings,...(corroboration?{corroboration}:{})});
   }
   return {...data,rasterFractionReviews:reviews,rasterFractionRegionCount:measured.length};
- }catch(error){throwIfAborted(signal,'inspect fraction geometry');return data;}
+ }catch{throwIfAborted(signal,'inspect fraction geometry');return data;}
  finally{bitmap?.close();if(canvas)canvas.width=canvas.height=0;if(crop)crop.width=crop.height=0;}
 }

@@ -1,4 +1,5 @@
 import {recoverStraightRulePass} from './recoverStraightRulePass';
+import {cloneNumericFractionEvidence} from './numericFractionEvidence';
 import {recoverRasterFractionReview,type RasterFractionReview} from './recoverRasterFractionReview';
 import {acquireRasterFigures} from '../layout/acquireRasterFigures';
 import {rasterRuledTables,type RasterRuleEvidence} from '../tables/rasterRuledTables';
@@ -441,6 +442,9 @@ export function tesseractDataToOcrPageResult(input: {
     ...(unlocatedText.length?{unlocatedText}:{}),
     lines,
     blocks,
+    rasterNumericFractions:cloneNumericFractionEvidence((input.data.rasterFractionReviews??[]).flatMap(review=>{
+      const owners=lines.filter(l=>l.text.trim()===review.sourceText);return owners.length===1?[{...review,lineId:owners[0].id,wordIds:owners[0].wordIds}]:[];
+    })),
     diagnostics: [...(input.data.rasterFractionReviews??[]).map(review=>{
       const owners=lines.filter(l=>l.text.trim()===review.sourceText);
       const {numerator,denominator}=review.readings;

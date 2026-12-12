@@ -3,6 +3,7 @@ import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOu
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
 import {cloneScanBoundaryCorrection} from './preprocessing/scanSourceGeometry';
+import {cloneNumericFractionEvidence} from './engines/numericFractionEvidence';
 import {cloneRasterWordEvidence,cloneRasterLineBaseline} from './engines/rasterSymbolEvidence';
 import { cloneOcrAffineTransform, cloneNativeLineBaseline } from './ocrViewportGeometry';
 import {cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
@@ -440,6 +441,7 @@ export function normalizeOcrDocumentResultFingerprint(
       return {
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
+        rasterNumericFractions:page.pageType==='scanned'&&page.geometryProvenance==='pdf-user-space-v2'?cloneNumericFractionEvidence(page.rasterNumericFractions):undefined,
         scanBoundaryCorrection:page.geometryProvenance==='pdf-user-space-v2'?cloneScanBoundaryCorrection(page.scanBoundaryCorrection):undefined,
         nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
         ...(page.sourceImageRegions?{sourceImageRegions:page.sourceImageRegions.map(region=>({...region}))}:{}),

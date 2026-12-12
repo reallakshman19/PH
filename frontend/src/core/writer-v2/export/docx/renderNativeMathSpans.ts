@@ -31,7 +31,10 @@ function renderAtom(a:SourceMathAtom):MathComponent[]{
 }
 function validAtom(a:SourceMathAtom):boolean{
  if(a.type==='text')return !!a.text;
- if(a.type==='fraction')return !!a.numerator.length&&!!a.denominator.length&&a.numerator.every(validAtom)&&a.denominator.every(validAtom);
+ if(a.type==='fraction'){
+  if(a.observedSourceLiteral!==undefined){const numeric=(atoms:SourceMathAtom[])=>atoms.length===1&&atoms[0].type==='text'&&/^\d{1,12}$/u.test(atoms[0].text);return typeof a.observedSourceLiteral==='string'&&numeric(a.numerator)&&numeric(a.denominator);}
+  return !!a.numerator.length&&!!a.denominator.length&&a.numerator.every(validAtom)&&a.denominator.every(validAtom);
+ }
  return !!a.base&&!!a.script;
 }
 /** One verified source span becomes editable OMML. Keep the surrounding

@@ -34,7 +34,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const visual=await collectOcrDocxSourceImages(canonical,options);
  // Image custody is resolved in original coordinates before selecting the
  // corrected analysis plane for text/table layout.
- const analysisPages=visual.result.pages.map(projectScanAnalysisPage).map(reconcileRasterProse).map(projectRasterHeadings).map(orderRasterRegions);
+ const analysisPages=visual.result.pages.map(p=>options.sourceFingerprintMismatch?{...p,rasterNumericFractions:undefined}:p).map(projectScanAnalysisPage).map(reconcileRasterProse).map(projectRasterHeadings).map(orderRasterRegions);
  const correctedCount=analysisPages.filter((p,i)=>p!==visual.result.pages[i]).length;
  const grouped=await collectOcrDocxMathGroups({...visual.result,pages:analysisPages},options);
  const source={...visual,result:grouped.result,warnings:[...visual.warnings,...grouped.warnings]};

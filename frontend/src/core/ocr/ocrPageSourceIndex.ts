@@ -12,7 +12,7 @@ export function resolveOcrSourcePageIndex(
 function evidenceKey(page:OcrPageResult):string {
  return JSON.stringify([page.pageId??null,page.geometryProvenance??null,page.viewportTransform??null,
   page.width??null,page.height??null,page.orientationDeg??null,page.isBlankPage??null,
-  page.blocks,page.words??[],page.lines??[],page.unlocatedText??[],page.sourceImageRegions??[],page.scanAnalysisImageRegions??[],page.scanBoundaryCorrection??null,page.nativeStoredReadingReferences??[]]);
+  page.blocks,page.words??[],page.lines??[],page.unlocatedText??[],page.sourceImageRegions??[],page.scanAnalysisImageRegions??[],page.scanBoundaryCorrection??null,page.rasterNumericFractions??[],page.nativeStoredReadingReferences??[]]);
 }
 
 /** One positioned page per physical index. Only equivalent evidence can be

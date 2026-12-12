@@ -226,6 +226,8 @@ export type OcrAffineTransform = readonly [
 ];
 
 export interface OcrPageResult {
+  /** Alternate numeric fraction observations; raw page words remain authoritative for OCR review. */
+  rasterNumericFractions?:import('./engines/numericFractionEvidence').RasterNumericFractionEvidence[];
   scanBoundaryCorrection?:import('./preprocessing/scanSourceGeometry').ScanBoundaryCorrection;
   status: OcrPageStatus;
   /** Source ownership and order already established by common page structure. */
