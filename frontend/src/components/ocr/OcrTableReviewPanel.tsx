@@ -122,6 +122,11 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
         </span>
       </div>
 
+      {tableBlock.readingWarnings?.length ? <details className="mb-2 rounded border border-amber-300 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800 dark:text-amber-200">
+        <summary className="cursor-pointer">Source reading notices ({tableBlock.readingWarnings.length})</summary>
+        {tableBlock.readingWarnings.map((notice,index)=><p className="mt-1" key={index}>{notice}</p>)}
+      </details> : null}
+
       <label className="mb-2 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
         <input
           type="checkbox"

@@ -22,7 +22,7 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
   const nearby=items.filter(({box})=>centerInside(region,box));
   if(nearby.some(({word})=>counts.get(word.id)!==1))continue;
   let local=nearby.filter(({box})=>contains(region,box,evidence.tolerance));
-  if(local.length<4)continue;
+  // Measured grids with sparse or missing OCR readings remain physical drafts.
   const reconstruct=(selected:typeof local)=>ruledTableFromGeometry({region,lines,words:selected.map(i=>i.word),pageIndex:page.pageIndex,source:'ocr-straight-rules',transform:inv,tolerance:evidence.tolerance});
   let table=reconstruct(local);
   if(!table)continue;
@@ -66,6 +66,12 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
   const unread=cells.filter(cell=>!cell.text.trim()).length;
   tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[]),...(unresolved?[unresolved+' recognized word(s) cross a printed boundary; retained outside cell ownership for review. Inspect source grid and readings.']:[])]});
  }
- const claims=new Map<string,number>();for(const table of tables)for(const id of table.wordIds??[])claims.set(id,(claims.get(id)??0)+1);
- return tables.filter(table=>(table.wordIds??[]).every(id=>claims.get(id)===1));
+ const claims=new Map<string,number>(),tableIds=new Map<string,number>();
+ for(const table of tables){
+  tableIds.set(table.id,(tableIds.get(table.id)??0)+1);
+  for(const id of table.wordIds??[])claims.set(id,(claims.get(id)??0)+1);
+ }
+ // A geometry-only draft has no word claims, but competing duplicate frames
+ // must still not publish two editable copies of the same physical grid.
+ return tables.filter(table=>tableIds.get(table.id)===1&&(table.wordIds??[]).every(id=>claims.get(id)===1));
 }

@@ -399,7 +399,9 @@ export function tesseractDataToOcrPageResult(input: {
 
   // Some OCR outputs contain only plain text, not a word hierarchy. Retain
   // it only when none of the recognition could be tied to measured geometry.
-  if (measured && !words.length && !lines.length && !blocks.length && !unlocatedText.length) {
+  const hasBlockReading=blocks.some(b=>b.text?.trim()||b.latex?.trim()||b.rows?.some(row=>row.cells.some(cell=>cell.text.trim())));
+  // The presence of a measured empty grid is not evidence of recognized text.
+  if (measured && !words.length && !lines.length && !hasBlockReading && !unlocatedText.length) {
     unlocatedText.push(...(input.data.text ?? '').split(/\r?\n/).map(sanitizeOcrText).filter(Boolean));
   }
 
@@ -413,7 +415,7 @@ export function tesseractDataToOcrPageResult(input: {
     pageIndex: input.page.pageIndex,
     // Reaching this converter means recognition ran. An empty selected
     // rectangle is a completed crop, unlike an unverified whole scan page.
-    status: unlocatedText.length?'partial':input.page.region || emptySupplement || words.length > 0 || lines.length > 0 || blocks.length > 0
+    status: unlocatedText.length?'partial':input.page.region || emptySupplement || words.length > 0 || lines.length > 0 || hasBlockReading
       ? 'success'
       : 'partial',
     pageType: input.page.region ? 'mixed' : 'scanned',

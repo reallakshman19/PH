@@ -4,6 +4,7 @@ import type {OcrEnginePageInput} from '../engines/ocrEngineContract';
 import {importOcrTable} from '../ocrTableImport';
 import type {OcrWord} from '../types';
 import {structureRecognizedOcrPage} from '../layout/ocrRecognizedStructure';
+import {tesseractDataToOcrPageResult} from '../engines/tesseractJsEngine';
 const page:OcrEnginePageInput={pageIndex:0,width:600,height:700,rasterWidth:600,rasterHeight:700,imageBytes:new Uint8Array(),pixelToPdfTransform:[1,0,0,-1,0,700],viewportTransform:[1,0,0,-1,0,700]};
 const h=(y:number)=>({x1:40,y1:y,x2:340,y2:y}),v=(x:number,y=100)=>({x1:x,y1:y,x2:x,y2:220});
 const evidence:RasterRuleEvidence={tolerance:1,components:[{region:{x:40,y:100,width:300,height:120},lines:[...([100,140,180,220].map(h)),...([40,140,240,340].map(x=>v(x)))]}]};
@@ -52,4 +53,44 @@ it('retains repeated ambiguous internal readings as residual text, without a sec
  const blocks=structureRecognizedOcrPage({pageIndex:0,width:600,height:700,words:input,lines:[],detectTables:true,ruledTables:[table],blocks:[{id:'src',type:'paragraph',pageIndex:0,rect:table.rect,text:input.map(w=>w.text).join(' '),wordIds:input.map(w=>w.id)}]});
  expect(blocks.filter(b=>b.type==='table')).toHaveLength(1);
  expect(blocks.flatMap(b=>b.wordIds??[]).sort()).toEqual(input.map(w=>w.id).sort());
+});
+
+describe('physical grid survives sparse recognition',()=>{
+ const cells=(table:ReturnType<typeof rasterRuledTables>[number])=>table.rows.flatMap(r=>r.cells);
+ it('CF1: measured grid stays editable with zero recognized words, not asserted as blank',()=>{
+  const [table]=rasterRuledTables(page,[],evidence);
+  expect(cells(table)).toHaveLength(9);expect(table.verificationStatus).toBe('draft');
+  expect(cells(table).every(c=>c.text===''&&c.confidence===0&&!c.wordIds?.length)).toBe(true);
+  expect(table.readingWarnings?.join(' ')).toContain('distinguish blank from unread');
+ });
+ it('CF2: one to three actual readings retain physical topology and unique ownership',()=>{
+  for(const count of [1,2,3]){
+   const [table]=rasterRuledTables(page,words.slice(0,count),evidence);
+   expect(cells(table)).toHaveLength(9);expect(table.wordIds).toEqual(words.slice(0,count).map(w=>w.id));
+   expect(cells(table).slice(0,count).map(c=>c.text)).toEqual(vals.slice(0,count));
+  }
+ });
+ it('CF3: competing duplicate frames cannot duplicate an empty grid',()=>{
+  expect(rasterRuledTables(page,[],{...evidence,components:[...evidence.components,...evidence.components]})).toEqual([]);
+ });
+ it('CF4: geometry-only whole-page result is partial and plain unlocated OCR text survives',()=>{
+  const result=tesseractDataToOcrPageResult({page,data:{text:'unlocated reading',rasterRuleEvidence:evidence},language:'eng'});
+  expect(result.status).toBe('partial');expect(result.unlocatedText).toEqual(['unlocated reading']);
+  expect(result.blocks.filter(b=>b.type==='table')).toHaveLength(1);
+  const empty=tesseractDataToOcrPageResult({page,data:{text:'',rasterRuleEvidence:evidence},language:'eng'});
+  expect(empty.status).toBe('partial');expect(empty.blocks.filter(b=>b.type==='table')).toHaveLength(1);
+ });
+ it('CF5: sparse grid is not inferred without a transform or coherent physical rules',()=>{
+  expect(rasterRuledTables({...page,pixelToPdfTransform:undefined},[],evidence)).toEqual([]);
+  expect(rasterRuledTables(page,[],{...evidence,components:[{...evidence.components[0],lines:[h(100),v(40)]}]})).toEqual([]);
+ });
+ it('GF1: all prior populated readings and source evidence stay unchanged',()=>{
+  const before=JSON.stringify([words,evidence]);const [table]=rasterRuledTables(page,words,evidence);
+  expect(cells(table).map(c=>c.text)).toEqual(vals);expect(JSON.stringify([words,evidence])).toBe(before);
+ });
+ it('GF2: measured empty cells remain editable through the existing table importer',()=>{
+  const [table]=rasterRuledTables(page,[],evidence);
+  const writer=importOcrTable(table,{viewportTransform:page.viewportTransform,useFirstRowAsHeader:false}).data;
+  expect(writer.rows).toHaveLength(3);expect(writer.rows.every(row=>row.cells.length===3&&row.cells.every(c=>c.text===''))).toBe(true);
+ });
 });
