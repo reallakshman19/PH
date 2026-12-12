@@ -31,7 +31,30 @@ export function measureRasterRegions(page:OcrPageResult){
  const conflict=(table:OcrTableBlock)=>{
   if(table.source==='ocr-straight-rules'||table.source==='native-pdf'||lane(display(table.rect))!==undefined)return false;
   const ids=new Set(table.wordIds??[]);
-  return groups.every(g=>g.filter(a=>a.l.wordIds.every(id=>ids.has(id))).length>=2);
+  const full=(g:typeof left)=>g.filter(a=>a.l.wordIds.every(id=>ids.has(id)));
+  if(groups.every(g=>full(g).length>=2))return true;
+  // A running paragraph can be aligned with diagram labels or captions in
+  // the opposite lane. A whitespace table must not claim those unrelated
+  // rows. Require a measured page gutter, complete source-line ownership
+  // in one cell per row, and a positive wrapped continuation.
+  if(table.rows.length<2||table.rows.some(row=>row.cells.length!==2))return false;
+  const occurrences=new Map<string,number>();
+  for(const row of table.rows)for(const cell of row.cells)for(const id of cell.wordIds??[])occurrences.set(id,(occurrences.get(id)??0)+1);
+  if([...ids].some(id=>occurrences.get(id)!==1))return false;
+  for(const [column,g] of groups.entries()){
+   const owned=full(g).sort((a,b)=>a.r.y-b.r.y);
+   for(let i=1;i<owned.length;i++){
+    const a=owned[i-1],b=owned[i];
+    if(a.l.blockId!==b.l.blockId||b.r.y-a.r.y>=3*a.r.height||/[.!?:;]\s*$/u.test(a.l.text)||!/^\s*\p{Ll}/u.test(b.l.text))continue;
+    const rowFor=(line:typeof a.l)=>table.rows.findIndex(row=>{
+     const cell=row.cells[column],wi=cell.wordIds??[];
+     return wi.length===line.wordIds.length&&wi.every((id,j)=>id===line.wordIds[j]);
+    });
+    const ra=rowFor(a.l),rb=rowFor(b.l);
+    if(ra>=0&&rb===ra+1&&table.rows.some(row=>(row.cells[1-column].wordIds??[]).some(id=>words.get(id)?.blockId!==a.l.blockId)))return true;
+   }
+  }
+  return false;
  };
  return {display,lane,conflict,lo,hi};
 }
