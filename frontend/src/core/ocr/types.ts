@@ -103,6 +103,8 @@ export interface OcrDiagnostic {
 }
 
 export interface OcrWord {
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
   /** Positioned raster observations; original literal survives correction. */
   rasterEvidence?:import('./engines/rasterSymbolEvidence').RasterWordEvidence;
   source?: 'native-pdf';
@@ -120,6 +122,8 @@ export interface OcrWord {
 }
 
 export interface OcrLine {
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
   /** Estimated OCR baseline, deliberately separate from native glyph baseline. */
   rasterBaseline?:import('./engines/rasterSymbolEvidence').RasterLineBaseline;
   source?: 'native-pdf';
@@ -141,6 +145,8 @@ export interface OcrLine {
 export interface NativeOcrTextRun {text:string; fontSizePt?:number; fontFamily?:string; bold?:boolean; italic?:boolean}
 
 export interface OcrBaseBlock {
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
   id: string;
   pageId?: PageId;
   pageIndex?: number;
@@ -184,6 +190,8 @@ export interface OcrTableRow {
 }
 
 export interface OcrTableCell {
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
   id: string;
   /** Measured native run identities; scoped to the immutable page revision. */
   sourceRunIds?: string[];
@@ -216,6 +224,7 @@ export type OcrAffineTransform = readonly [
 ];
 
 export interface OcrPageResult {
+  scanBoundaryCorrection?:import('./preprocessing/scanSourceGeometry').ScanBoundaryCorrection;
   status: OcrPageStatus;
   /** Source ownership and order already established by common page structure. */
   structureReadingOrder?:boolean;

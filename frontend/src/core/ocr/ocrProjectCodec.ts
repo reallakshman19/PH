@@ -2,6 +2,7 @@ import { decodeChartDraft } from '../chart/chartCodec';
 import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOutputPolicy';
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
+import {cloneScanBoundaryCorrection} from './preprocessing/scanSourceGeometry';
 import {cloneRasterWordEvidence,cloneRasterLineBaseline} from './engines/rasterSymbolEvidence';
 import { cloneOcrAffineTransform, cloneNativeLineBaseline } from './ocrViewportGeometry';
 import {cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
@@ -439,18 +440,21 @@ export function normalizeOcrDocumentResultFingerprint(
       return {
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
+        scanBoundaryCorrection:page.geometryProvenance==='pdf-user-space-v2'?cloneScanBoundaryCorrection(page.scanBoundaryCorrection):undefined,
         nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
         ...(page.sourceImageRegions?{sourceImageRegions:page.sourceImageRegions.map(region=>({...region}))}:{}),
         unlocatedText: Array.isArray(page.unlocatedText) ? page.unlocatedText.filter((text) => typeof text === 'string') : undefined,
         words: page.words?.map((word) => ({
         ...word,
         bbox: { ...word.bbox },
+        scanAnalysisBox:word.scanAnalysisBox?{...word.scanAnalysisBox}:undefined,
         rasterEvidence:page.geometryProvenance==='pdf-user-space-v2'&&word.source!=='native-pdf'?cloneRasterWordEvidence(word.rasterEvidence):undefined,
         ...(word.engineeringScriptAlternative?{engineeringScriptAlternative:{...word.engineeringScriptAlternative,raised:[...word.engineeringScriptAlternative.raised],lowered:[...word.engineeringScriptAlternative.lowered]}}:{}),
       })),
       lines: page.lines?.map((line) => ({
         ...line,
         bbox: { ...line.bbox },
+        scanAnalysisBox:line.scanAnalysisBox?{...line.scanAnalysisBox}:undefined,
         wordIds: [...line.wordIds],
         rasterBaseline:page.geometryProvenance==='pdf-user-space-v2'&&line.source!=='native-pdf'?cloneRasterLineBaseline(line.rasterBaseline):undefined,
         nativeBaseline: page.geometryProvenance==='pdf-user-space-v2'&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
@@ -461,6 +465,7 @@ export function normalizeOcrDocumentResultFingerprint(
           return {
             ...tableBlock,
             rect:{...tableBlock.rect},
+            scanAnalysisBox:tableBlock.scanAnalysisBox?{...tableBlock.scanAnalysisBox}:undefined,
             ...(tableBlock.nativeTextRuns?{nativeTextRuns:tableBlock.nativeTextRuns.map(run=>({...run}))}:{}),
             ...(tableBlock.readingWarnings?{readingWarnings:[...tableBlock.readingWarnings]}:{}),
             bbox: tableBlock.bbox ? { ...tableBlock.bbox } : undefined,
@@ -471,6 +476,7 @@ export function normalizeOcrDocumentResultFingerprint(
               cells: row.cells.map((cell) => ({
                 ...cell,
                 bbox: { ...cell.bbox },
+                scanAnalysisBox:cell.scanAnalysisBox?{...cell.scanAnalysisBox}:undefined,
                 ...(cell.wordIds?{wordIds:[...cell.wordIds]}:{}),
                 ...(cell.sourceRunIds?{sourceRunIds:[...cell.sourceRunIds]}:{}),
                 // A captured save must not share mutable styling or rich text
@@ -486,6 +492,7 @@ export function normalizeOcrDocumentResultFingerprint(
         return {
           ...standardBlock,
           rect:{...standardBlock.rect},
+          scanAnalysisBox:standardBlock.scanAnalysisBox?{...standardBlock.scanAnalysisBox}:undefined,
           ...(standardBlock.nativeTextRuns?{nativeTextRuns:standardBlock.nativeTextRuns.map(run=>({...run}))}:{}),
           bbox: standardBlock.bbox ? { ...standardBlock.bbox } : undefined,
           lineIds: standardBlock.lineIds ? [...standardBlock.lineIds] : undefined,

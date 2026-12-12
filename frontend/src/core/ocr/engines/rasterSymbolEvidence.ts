@@ -7,6 +7,8 @@ export interface RasterSymbolObservation {
  /** Literal emitted by the recognizer; never inferred from neighboring text. */
  text:string;
  pixelBox:PdfRect;
+ /** Physical source envelope after a measured nonlinear scan correction. */
+ sourcePdfBox?:PdfRect;
  confidence?:number;
 }
 export interface RasterWordEvidence {
@@ -55,7 +57,9 @@ export function cloneRasterWordEvidence(value:unknown):RasterWordEvidence|undefi
   const r=s?.pixelBox;
   if(!r||typeof s.text!=='string'||!s.text||![r.x,r.y,r.width,r.height].every(Number.isFinite)||r.x<0||r.y<0||r.width<=0||r.height<=0)return;
   if(s.confidence!==undefined&&(!Number.isFinite(s.confidence)||s.confidence<0||s.confidence>1))return;
-  symbols.push({text:s.text,pixelBox:{...r},...(s.confidence===undefined?{}:{confidence:s.confidence})});
+  const p=s.sourcePdfBox;
+  if(p&&(![p.x,p.y,p.width,p.height].every(Number.isFinite)||p.width<=0||p.height<=0))return;
+  symbols.push({text:s.text,pixelBox:{...r},...(p?{sourcePdfBox:{...p}}:{}),...(s.confidence===undefined?{}:{confidence:s.confidence})});
  }
  return {engine:v.engine,originalText:v.originalText,pixelToPdf:t,symbols};
 }
@@ -66,7 +70,7 @@ export function currentRasterSymbols(word:OcrWord){
  if(word.source==='native-pdf')return;
  const e=word.rasterEvidence;
  if(!e||e.originalText.normalize('NFC')!==word.text.normalize('NFC')||e.symbols.map(s=>s.text).join('').normalize('NFC')!==word.text.normalize('NFC'))return;
- return e.symbols.map(s=>({...s,pdfBox:projectRectWithAffineTransform(s.pixelBox,e.pixelToPdf)}));
+ return e.symbols.map(s=>({...s,pdfBox:s.sourcePdfBox?{...s.sourcePdfBox}:projectRectWithAffineTransform(s.pixelBox,e.pixelToPdf)}));
 }
 export function captureRasterLineBaseline(value:PixelBox|undefined,pixelToPdf:unknown):RasterLineBaseline|undefined{
  const t=transformOf(pixelToPdf),{x0,y0,x1,y1}=value??{};
