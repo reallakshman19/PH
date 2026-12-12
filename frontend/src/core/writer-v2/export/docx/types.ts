@@ -1,3 +1,4 @@
+import type {SourceMathProjection} from '../../../document-source/nativeMathProjection';
 import type { WriterParagraphTypography } from '../richTextRenderer';
 import type { WriterElementKind } from '../../types';
 
@@ -39,6 +40,7 @@ export interface PortableParagraphBlock extends PortableBlockSource {
   type: 'paragraph';
   /** Verified linear source equation; ordinary paragraphs do not set this. */
   equationText?: string;
+  sourceMath?:SourceMathProjection;
   sourceRightIndent?: number;
   /** Source-derived spacing must expand to fit Word glyphs. */
   sourceLineMinimum?:boolean;

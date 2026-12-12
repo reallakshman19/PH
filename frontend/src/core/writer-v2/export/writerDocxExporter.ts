@@ -1,3 +1,4 @@
+import type {SourceMathProjection} from '../../document-source/nativeMathProjection';
 import { applySourceBlockLayout,type SourceBlockRect } from './docx/sourceBlockLayout';
 import { prepareSourceLayoutFonts } from './docx/sourceTableLineBoxes';
 import { throwIfAborted } from '../../cancellation/operationCancellation';
@@ -29,6 +30,7 @@ export interface WriterDocxExporterInput {
   sourcePageSetups?: readonly (WriterPageSetupV2 | undefined)[];
   sourceRects?:ReadonlyMap<string,SourceBlockRect>;
   sourceEquations?: ReadonlyMap<string,string>;
+  sourceMathProjections?:ReadonlyMap<string,SourceMathProjection>;
   /** Export-only figure relationship; the caption retains its own styled paragraph. */
   sourceCaptionedImages?:ReadonlySet<string>;
   sourceRepeatHeaders?:ReadonlySet<string>;
@@ -73,7 +75,11 @@ export async function exportWriterDocx(
   const documentResult = await buildWriterDocxDocument({
     blocks: blocks.map(block=>{
       const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;
-      return block.type==='paragraph'&&equationText&&block.children.map(run=>run.text).join('')===equationText?{...block,equationText}:block;
+      if(block.type!=='paragraph')return block;
+      const text=block.children.map(run=>run.text).join('');
+      if(equationText&&text===equationText)return {...block,equationText};
+      const math=block.elementId?input.sourceMathProjections?.get(block.elementId):undefined;
+      return math&&text===math.text?{...block,sourceMath:math}:block;
     }),
     assets: createWriterDocxAssetResolver(input.assets),
     title: input.title,

@@ -1,3 +1,4 @@
+import {createNativeMathProjector,type SourceMathProjection} from '../document-source/nativeMathProjection';
 import { throwIfAborted } from '../cancellation/operationCancellation';
 import { findContinuedTablePairs } from './ocrContinuedTableHeaders';
 import { reflowSourceParagraph,sourceTextEditorState } from './nativeOcrTextRuns';
@@ -55,6 +56,8 @@ export interface OcrDocumentToWriterConversionResult {
   warnings?: string[];
   /** Export-only verified linear equation text, keyed by created element. */
   sourceEquations?: ReadonlyMap<string,string>;
+  /** Export-only native source math spans, with exact text evidence. */
+  sourceMathProjections?:ReadonlyMap<string,SourceMathProjection>;
   sourceRepeatHeaders?: ReadonlySet<string>;
   sourceTableContinuations?: readonly {previous:string;next:string;caption:string}[];
   /** Conflicting readings retained as source records, not positioned overlays. */
@@ -113,6 +116,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
   let lowConfidenceCount=0;
 
   const sourceEquations=new Map<string,string>();
+  const sourceMathProjections=new Map<string,SourceMathProjection>();
   const sourceRepeatHeaders=new Set<string>();
   const continuations=includeTables?findContinuedTablePairs(options.continuationEvidence??result):[];
   const elementIds=new Map<string,string|null>();
@@ -125,6 +129,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     firstPage=false;
     const page = sortPageBlocksInReadingOrder(rawPage);
     const blocks = page.blocks ?? [];
+    const mathProjector=options.sourceProjectionNamespace?createNativeMathProjector(page):undefined;
 
     blocks.forEach((sourceBlock, bIdx) => {
       const leader=options.sourceLeaderEntries?.get(pageIndex)?.get(sourceBlock.id);
@@ -202,6 +207,8 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
           if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
           else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
         }
+        const math=mathProjector?.(block);
+        if(math)sourceMathProjections.set(baseId,math);
         const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading',leader?.tabPosition);
         elements.push({
           id: baseId,
@@ -253,6 +260,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     elements,
     ...(warnings.length?{warnings:[...new Set(warnings)]}:{}),
     sourceEquations,
+    sourceMathProjections,
     sourceRepeatHeaders,
     sourceTableContinuations,
     sourceAlternatives: alternatives,
