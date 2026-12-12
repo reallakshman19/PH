@@ -37,7 +37,11 @@ export function fitRasterTypography<T extends Paragraph>(block:T,evidence:Raster
  if(capped<estimate*.85)return block; // conflicting glyph/line scale; retain editable flow
  const fontSize=Math.floor(capped*2)/2;
  if(!Number.isFinite(fontSize)||fontSize<1||fontSize>144)return block;
- const text=evidence.lines.map(l=>l.text).join('\n');
+ // Hard source line breaks need a resolved measurement face. Otherwise the
+ // target Word renderer can wrap each already-broken line a second time.
+ // Preserve the existing editable paragraph and its literal spacing while
+ // retaining measured size and pitch; do not force a page count.
+ const text=loaded?.has(fontKey(style))?evidence.lines.map(l=>l.text).join('\n'):run.text;
  const sourceMath=block.type==='paragraph'&&block.sourceMath?remapMathLineBreaks(block.sourceMath,run.text,text):undefined;
  if(block.type==='paragraph'&&block.sourceMath&&!sourceMath)return block;
  const pitches=evidence.lines.slice(1).map((l,i)=>l.box.y-evidence.lines[i].box.y).filter(v=>Number.isFinite(v)&&v>0);
