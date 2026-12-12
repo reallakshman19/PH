@@ -22,7 +22,9 @@ export function projectRasterSourceColumns(page:OcrPageResult,furniture?:Furnitu
  // Require current, uniquely owned readings and symbol evidence somewhere
  // in each block. No inferred text, table or figure classification here.
  for(const b of blocks){
-  if(b.source==='native-pdf'||!['paragraph','heading','caption','list','equation'].includes(b.type)||!b.text?.trim()||!b.wordIds?.length||new Set(b.wordIds).size!==b.wordIds.length)return;
+  const measuredTable=b.type==='table'&&b.source==='ocr-straight-rules'&&!!b.rows?.length;
+  if(b.source==='native-pdf'||(!measuredTable&&!['paragraph','heading','caption','list','equation'].includes(b.type))||(!measuredTable&&!b.text?.trim())||!b.wordIds?.length||new Set(b.wordIds).size!==b.wordIds.length)return;
+  if(measuredTable){const cellIds=b.rows!.flatMap(r=>r.cells.flatMap(c=>c.wordIds??[]));if(cellIds.length!==b.wordIds.length||new Set(cellIds).size!==cellIds.length||cellIds.some(id=>!b.wordIds!.includes(id)))return;}
   const rect=projectRectWithAffineTransform(b.rect,page.viewportTransform);
   if(![rect.x,rect.y,rect.width,rect.height].every(Number.isFinite)||rect.x<0||rect.y<0||rect.width<=0||rect.height<=0||rect.x+rect.width>width+.1||rect.y+rect.height>height+.1)return;
   const owned=b.wordIds.map(id=>words.get(id));

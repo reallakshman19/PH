@@ -5,6 +5,7 @@ import { createSourceBlockGeometryMeasurer } from '../layout/sourceBlockGeometry
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
+import {projectScanAnalysisPage} from './scanAnalysisProjection';
 import {collectOcrDocxMathGroups} from './ocrDocxMathGroups';
 import {projectSourceColumns} from './sourceColumnProjection';
 import {projectRasterSourceColumns} from './rasterColumnProjection';
@@ -28,7 +29,11 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  // Explicit physical indexes survive a filtered/reordered legacy result.
  const canonical={...result,pages:[...indexed.byIndex].map(([pageIndex,page])=>({...page,pageIndex}))};
  const visual=await collectOcrDocxSourceImages(canonical,options);
- const grouped=await collectOcrDocxMathGroups(visual.result,options);
+ // Image custody is resolved in original coordinates before selecting the
+ // corrected analysis plane for text/table layout.
+ const analysisPages=visual.result.pages.map(p=>visual.images.some(i=>i.pageIndex===(p.pageIndex??p.pageNumber-1))?p:projectScanAnalysisPage(p));
+ const correctedCount=analysisPages.filter((p,i)=>p!==visual.result.pages[i]).length;
+ const grouped=await collectOcrDocxMathGroups({...visual.result,pages:analysisPages},options);
  const source={...visual,result:grouped.result,warnings:[...visual.warnings,...grouped.warnings]};
  throwIfAborted(options.signal,'project Word source');
  const entries=buildPhysicalExportEntries(canonical);
@@ -59,6 +64,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   return pageIndex===undefined?[]:[{...element,pageIndex}];
  });
  const warnings=[...(conversion.warnings??[]),...source.warnings];
+ if(correctedCount)warnings.push(correctedCount+' scanned page(s) use measured rectified geometry for Word layout; original OCR source coordinates retained.');
  const leaderCount=[...sourceLeaderEntries.values()].reduce((n,entries)=>n+entries.size,0);
  if(leaderCount)warnings.push(leaderCount+' source leader entries reconstructed as editable right-aligned Word tabs. Original OCR remains unchanged.');
  if(indexed.duplicates.length)warnings.push('Duplicate physical OCR page records detected; equivalent records coalesced and conflicting readings retained as labelled recovery text where available.');

@@ -1,3 +1,4 @@
+import {createRasterMathProjector} from './layout/rasterMathProjection';
 import {createNativeMathProjector,type SourceMathProjection} from '../document-source/nativeMathProjection';
 import { throwIfAborted } from '../cancellation/operationCancellation';
 import { findContinuedTablePairs } from './ocrContinuedTableHeaders';
@@ -132,6 +133,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     const page = sortPageBlocksInReadingOrder(rawPage);
     const blocks = page.blocks ?? [];
     const mathProjector=options.sourceProjectionNamespace?createNativeMathProjector(page):undefined;
+    const rasterMath=options.sourceProjectionNamespace?createRasterMathProjector(page):undefined;
 
     blocks.forEach((sourceBlock, bIdx) => {
       const leader=options.sourceLeaderEntries?.get(pageIndex)?.get(sourceBlock.id);
@@ -200,17 +202,18 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
         if (!includeText) return;
 
         const plainText = block.type === 'equation'
-          ? (block.latex ?? block.text ?? '')
+          ? (block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'?(block.latex??block.text??''):(block.text??''))
           : (block.text ?? '');
 
         if (!plainText.trim()) return;
         const verifiedEquation=block.type==='equation'&&block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'&&isLinearSourceEquation(plainText)?plainText:undefined;
+        const groupedMath=options.sourceMathGroups?.get(pageIndex)?.get(sourceBlock.id);
+        const measuredRaster=rasterMath?.(block);
+        const math=groupedMath?.text===plainText?groupedMath:mathProjector?.(block)??(measuredRaster?.text===plainText?measuredRaster:undefined);
         if(block.type==='equation'){
           if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
-          else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
+          else warnings.push('Page '+(pageIndex+1)+(math?': equation rendered from measured OCR literals; review recognition against source.':': equation retained as editable source text; structured math is not verified or supported.'));
         }
-        const groupedMath=options.sourceMathGroups?.get(pageIndex)?.get(sourceBlock.id);
-        const math=groupedMath?.text===plainText?groupedMath:mathProjector?.(block);
         if(math)sourceMathProjections.set(baseId,math);
         const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading',leader?.tabPosition);
         elements.push({

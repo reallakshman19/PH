@@ -23,7 +23,7 @@ export function cloneScanBoundaryMap(value:unknown):ScanBoundaryMap|undefined{
  if(!value||typeof value!=='object')return;const m=value as ScanBoundaryMap;
  const pair=(a:unknown):a is [number,number]=>Array.isArray(a)&&a.length===2&&a.every(Number.isFinite)&&a[0]>0&&a[1]<1&&a[1]-a[0]>.6;
  const samples=(a:unknown):a is EdgeSample[]=>Array.isArray(a)&&a.length>=9&&a.length<=65&&a.every((s,i)=>Array.isArray(s)&&s.length===3&&s.every(Number.isFinite)&&s[0]>=0&&s[0]<=1&&(!i||s[0]>a[i-1][0])&&pair(s.slice(1)));
- if(m.kind!=='boundary-strips-v1'||!pair(m.targetX)||!pair(m.targetY)||!(samples(m.horizontal)||Array.isArray(m.horizontal)&&m.horizontal.length===0)||!samples(m.vertical))return;
+ if(m.kind!=='boundary-strips-v1'||!pair(m.targetX)||!pair(m.targetY)||(!Array.isArray(m.horizontal)||(m.horizontal.length!==0&&!samples(m.horizontal)))||!samples(m.vertical))return;
  return {kind:m.kind,horizontal:m.horizontal.map(s=>[s[0],s[1],s[2]]),vertical:m.vertical.map(s=>[s[0],s[1],s[2]]),targetX:[...m.targetX],targetY:[...m.targetY]};
 }
 /** Recover a distinct bright sheet against its darker surroundings. No
