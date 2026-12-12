@@ -1,3 +1,4 @@
+import {acquireCaptionedMixedFigure} from '../layout/acquireCaptionedMixedFigure';
 import {planCaptionedMixedPage} from '../layout/captionedMixedPage';
 import {invertAffineMatrix} from '../../cad-geometry/matrix';
 import {rasterFigureLabelOwners} from '../layout/rasterRegionModel';
@@ -71,7 +72,16 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
     warnings.push('Page '+(pageIndex+1)+': image coordinates lack source PDF provenance.');continue;
    }
    const transform=page.viewportTransform,inverse=transform?invertAffineMatrix([...transform]):undefined;
-   const plan=transform&&inverse?planCaptionedMixedPage(page,r=>projectRectWithAffineTransform(r,transform),r=>projectRectWithAffineTransform(r,inverse)):undefined;
+   const candidate=transform&&inverse?planCaptionedMixedPage(page,r=>projectRectWithAffineTransform(r,transform),r=>projectRectWithAffineTransform(r,inverse)):undefined;
+   let plan:Awaited<ReturnType<typeof acquireCaptionedMixedFigure>>;
+   if(candidate){
+    try{
+     const background=await rasterizePdfPageForOcr({document,pageIndex,region:candidate.backgroundRect,scale:computeMarkdownZipCropScale(candidate.backgroundRect),
+       mimeType:'image/png',suppressAnnotations:true,signal:options.signal});
+     plan=await acquireCaptionedMixedFigure(page,candidate,background,options.signal);
+    }catch(cause){throwIfAborted(options.signal,'measure mixed source figure');warnings.push('Page '+(pageIndex+1)+': mixed figure paint measurement incomplete: '+String(cause));}
+    if(!plan)warnings.push('Page '+(pageIndex+1)+': background paint could not be reconciled; retaining original source image placements.');
+   }
    let bandUsed=false;
    const requested=plan?[plan.rect,...regions]:regions;
    const markers:OcrAnyBlock[]=[],byMarker=new Map<string,WriterElementV2>(),successfulOrdinals=new Set<number>();
@@ -112,7 +122,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
     const captionIds=new Set([...captions.values()].map(c=>c.id));
     for(const id of imageOwned)if(!captionIds.has(id))consumed.add(id);
     const retained=blocks.filter(block=>!consumed.has(block.id));
-    if(bandUsed&&plan)warnings.push('Page '+(pageIndex+1)+': page-sized raster and contained image paints reconstructed as one captioned source figure; figure labels remain in source review.');
+    if(bandUsed&&plan)warnings.push('Page '+(pageIndex+1)+': page-sized raster and contained image paints reconstructed as one captioned source figure; figure labels remain in source review. Residual unowned raster pixels outside the figure: '+plan.residualInkPixels+'.');
     pages[index]={...page,...(bandUsed&&plan?{sourceImageRegions:[plan.rect]}:{}),blocks:retained,structureReadingOrder:true};
     for(const [order,block] of retained.entries()){
      const image=byMarker.get(block.id),caption=captions.get(block.id);
