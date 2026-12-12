@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {applySourceBlockLayout,type SourceBlockRect} from './sourceBlockLayout';
-import {fitSourceParagraphAdvances,sourceSpaceAdvance,fitSourceVerticalInsets} from './sourceTableLineBoxes';
+import {fitSourceParagraphAdvances,sourceSpaceAdvance,fitSourceVerticalInsets,sourceCellTextWidth} from './sourceTableLineBoxes';
 import {WRITER_PAGE_PRESETS} from '../../types';
 import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock,PortableTableBlock} from './types';
 import {buildWriterDocxDocument} from './buildWriterDocxDocument';
@@ -219,4 +219,14 @@ it('CF: measured physical row keeps horizontal padding when vertical space is ti
  const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:18,cells:[{width:100,rowSpan:1,style:{padding:6,sourceInsets:{top:2}},children:[para('cell')]}]}]};
  const fixed=applySourceBlockLayout([table],map([['table',{x:100,y:100,width:100,height:18}]]),[setup])[0] as PortableTableBlock;
  const style=fixed.rows[0].cells[0].style!;expect(style.padding).toBe(6);expect(style.sourceInsets?.top).toBe(2);expect(style.sourceInsets?.bottom).toBeLessThan(6);expect(table.rows[0].cells[0].style?.sourceInsets).toEqual({top:2});
+});
+
+describe('source cell text width matches actual Word margins',()=>{
+ it('CF1 unknown margins use the existing renderer fallback',()=>expect(sourceCellTextWidth(100,undefined,undefined,undefined,undefined)).toBe(88));
+ it('CF2 explicit zero is preserved',()=>expect(sourceCellTextWidth(100,0,0,0,undefined)).toBe(100));
+ it('CF3 measured left plus unknown right',()=>expect(sourceCellTextWidth(100,6,0,0,{left:2})).toBe(92));
+ it('CF4 independent measured insets and paragraph indents',()=>expect(sourceCellTextWidth(100,6,4,3,{left:2,right:5})).toBe(86));
+ it('CF5 invalid inset uses renderer fallback',()=>expect(sourceCellTextWidth(100,6,0,0,{left:NaN,right:-1})).toBe(88));
+ it('GF1 narrow source remains narrow instead of inventing positive width',()=>expect(sourceCellTextWidth(8,6,0,0,undefined)).toBe(-4));
+ it('GF2 input geometry is immutable',()=>{const i={left:2,right:5};sourceCellTextWidth(100,6,4,3,i);expect(i).toEqual({left:2,right:5});});
 });

@@ -83,6 +83,7 @@ export async function exportWriterDocx(
 
   const diagnostics:WriterDocxExportDiagnostic[] = [
     ...(input.sourceTableContinuations?.length?[{level:'info' as const,code:'UNSUPPORTED_DOCX_FEATURE' as const,message:'Reflowed '+reflow.joined+' of '+input.sourceTableContinuations.length+' explicit table continuation(s); incompatible fragments remain separate.'}]:[]),
+    ...(loadedFonts?.warnings??[]).map(message=>({level:'warning' as const,code:'UNSUPPORTED_DOCX_FEATURE' as const,message})),
     ...blockResult.diagnostics,
     ...documentResult.diagnostics,
   ];

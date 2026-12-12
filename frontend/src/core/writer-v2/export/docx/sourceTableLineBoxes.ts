@@ -14,12 +14,14 @@ const fontFamilies=(s:PortableTextStyle,loaded?:SourceFontFamilies)=>loaded?.get
  * web font is loaded. Keep the requested family first, do not rewrite DOCX
  * names or alter the user's substitution preference. Missing faces retain
  * the established measurement path. A map is scoped to this export. */
-export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlock[]):Promise<{families:SourceFontFamilies;release:()=>void}>{
+export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlock[]):Promise<{families:SourceFontFamilies;release:()=>void;warnings:string[]}>{
  const result=new Map<string,string>();
  const registered:FontFace[]=[];
+ const warnings:string[]=[];
+ const report=(message:string)=>{if(!warnings.includes(message))warnings.push(message);};
  const fonts=typeof document==='undefined'?undefined:document.fonts;
  const release=()=>{for(const face of registered.splice(0))fonts?.delete(face);};
- if(!fonts?.load)return {families:result,release};
+ if(!fonts?.load)return {families:result,release,warnings};
  const styles=new Map<string,PortableTextStyle>();
  const visit=(block:PortableExportBlock)=>{
   if(block.type==='paragraph'||block.type==='heading')for(const r of block.children){if(r.style.fontFamily)styles.set(fontKey(r.style),r.style);}
@@ -30,7 +32,7 @@ export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlo
  // Exact matching local faces are measured under private, export-scoped
  // aliases. No font bytes or aliases enter the generated Word package.
  let records:ImportedFontRecord[]=[];
- if(styles.size&&typeof FontFace!=='undefined')try{records=await listLocalFonts();}catch{/* Local storage unavailable. */}
+ if(styles.size&&typeof FontFace!=='undefined')try{records=await listLocalFonts();}catch(error){report('Local font library could not be read for Word measurement: '+String(error));}
  const scope=++sourceFontMeasurementScope;
  const loadedLocal=new Map<string,Promise<string|undefined>>();
  const loadLocal=(record:ImportedFontRecord,s:PortableTextStyle)=>{
@@ -38,11 +40,11 @@ export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlo
   const pending=(async()=>{
    try{
     const actual=await parseImportedFont(record.bytes);
-    if(actual.family!==record.family||actual.face!==record.face||actual.style!==record.style||actual.info.embeddingFlags!==record.embeddingFlags)return;
+    if(actual.family!==record.family||actual.face!==record.face||actual.style!==record.style||actual.info.embeddingFlags!==record.embeddingFlags){report('Local font metadata changed for '+record.face+'; using existing measurement fallback.');return;}
     const alias='DocPlaneLocal-'+scope+'-'+record.id;
     const face=await new FontFace(alias,Uint8Array.from(record.bytes),{weight:s.bold?'700':'400',style:s.italic?'italic':'normal'}).load();
     fonts.add(face);registered.push(face);return alias;
-   }catch{return undefined;}
+   }catch(error){report('Local font '+record.face+' could not be registered for Word measurement: '+String(error));return undefined;}
   })();
   loadedLocal.set(record.id,pending);return pending;
  };
@@ -61,7 +63,7 @@ export async function prepareSourceLayoutFonts(blocks:readonly PortableExportBlo
    result.set(key,[...new Set([name,css])].map(n=>JSON.stringify(n)).join(', '));
   }catch{/* Existing layout remains available when optional fonts cannot load. */}
  }));
- return {families:result,release};
+ return {families:result,release,warnings};
 }
 /** Keep a measured row minimum, not a fixed height. When a nonspanning cell
  * has complete native font metrics, use a conservative measured line-box
@@ -115,6 +117,12 @@ export function fitSourceVerticalInsets(textHeight:number,rowHeight:number,style
 }
 type Run=Extract<Cell['children'][number],{type:'paragraph'}>['children'][number];
 type LineMetrics={count:number;inkHeight:number};
+/** Identical side fallbacks to renderTableBlock's actual Word cell margins. */
+export function sourceCellTextWidth(width:number,padding:number|undefined,left:number|undefined,right:number|undefined,insets:PortableTableCellStyle['sourceInsets']):number{
+ const valid=(n:number|undefined):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
+ const fallback=valid(padding)?padding:6;
+ return width-(valid(insets?.left)?insets.left:fallback)-(valid(insets?.right)?insets.right:fallback)-(left??0)-(right??0);
+}
 let measurementCanvas:HTMLCanvasElement|undefined;
 let offscreenContext:OffscreenCanvasRenderingContext2D|null|undefined;
 /** Reuse the established canvas font measurement for prose and tables. */
@@ -133,7 +141,7 @@ function sourceMeasureContext(){
 function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:number|undefined,left:number|undefined,right:number|undefined,insets:PortableTableCellStyle['sourceInsets'],loaded?:SourceFontFamilies):LineMetrics|undefined{
  const explicit={count:Math.max(1,runs.map(r=>r.text).join('').split('\n').length),inkHeight:0};
  if(!width||!Number.isFinite(width)||typeof document==='undefined'||!document.fonts)return explicit;
- const available=width-(insets?.left??padding??0)-(insets?.right??padding??0)-(left??0)-(right??0);
+ const available=sourceCellTextWidth(width,padding,left,right,insets);
  if(available<=0)return undefined;
  const context=sourceMeasureContext();
  if(!context)return explicit;
