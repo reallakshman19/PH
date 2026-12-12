@@ -1,3 +1,4 @@
+import { persistentNativeGutter } from './persistentNativeGutter';
 import { compactNativeTextRuns, explicitBulletItems, isSourceNoteMarker, isSourceLeaderEntry } from '../ocr/nativeOcrTextRuns';
 import type { NativeOcrTextRun,OcrAffineTransform,OcrLine,OcrAnyBlock,OcrWord,PdfRect } from '../ocr/types';
 import type { NativeTableRun } from './nativeTableRuns';
@@ -31,13 +32,14 @@ export function buildNativeProseLayout(words:readonly NativeTableRun[],tables:Oc
   if(last&&Math.abs(p.baseline-last[0].baseline)<=.25*Math.max(p.height,last[0].height))last.push(p);
   else rows.push([p]);
  }
+ const separatesColumns=persistentNativeGutter(rows);
  const groups:Positioned[][]=[];
  for(const row of rows){
   const sorted=row.slice().sort((p,q)=>p.box.x-q.box.x||p.word.id.localeCompare(q.word.id));
   let group:Positioned[]=[];
   for(const p of sorted){
    const prev=group.at(-1);
-   if(prev&&p.box.x-right(prev.box)>2*Math.max(prev.height,p.height)){
+   if(prev&&(p.box.x-right(prev.box)>2*Math.max(prev.height,p.height)||separatesColumns(prev,p))){
     const explicitMarker=group.length===1&&isSourceNoteMarker(prev.word.text,prev.word.nativeRun.typography?.fontFamily)&&p.box.x-right(prev.box)<=5*Math.max(prev.height,p.height);
     if(!explicitMarker){groups.push(group);group=[];}
    }

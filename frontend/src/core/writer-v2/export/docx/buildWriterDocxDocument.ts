@@ -4,6 +4,7 @@ import {
   AlignmentType,
   Column,
   ColumnBreak,
+  SectionType,
   BorderStyle,
   Header,
   Footer,
@@ -65,15 +66,19 @@ export async function buildWriterDocxDocument(
     const source=input.sourcePageSetups?.[index];
     return source?{...input.pageSetup,...source}:input.pageSetup;
   };
-  let setup=setupAt(0);
-  const sections:{children:DocxDocumentChild[];setup:WriterPageSetupV2|undefined}[]=[];
+  const initialSetup=(s:WriterPageSetupV2|undefined)=>s?.sourceDocxColumns?.bandTop!==undefined?{...s,sourceDocxColumns:undefined}:s;
+  let fullSetup=setupAt(0),setup=initialSetup(fullSetup),continuous=false;
+  const sections:{children:DocxDocumentChild[];setup:WriterPageSetupV2|undefined;continuous:boolean}[]=[];
   const clearance=(points:number)=>new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(points)),lineRule:LineRuleType.EXACT},keepNext:true});
-  const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
+  const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup,continuous});children=[];};
   throwIfAborted(input.signal,'build Word sections');
   let nextTextPageBreak=false,consumedImageIndex=-1,activeColumn=0;
   for (const [blockIndex,block] of input.blocks.entries()) {
     if(blockIndex===consumedImageIndex)continue;
     throwIfAborted(input.signal,'build Word content');
+    if(fullSetup?.sourceDocxColumns?.bandTop!==undefined&&!setup?.sourceDocxColumns&&block.sourceColumn!==undefined){
+      flush();setup=fullSetup;continuous=true;activeColumn=0;
+    }
     if(setup?.sourceDocxColumns&&block.sourceColumn===1&&activeColumn===0){
       children.push(new Paragraph({children:[new ColumnBreak()],spacing:{before:0,after:0,line:1,lineRule:LineRuleType.EXACT}}));activeColumn=1;
     }
@@ -117,8 +122,8 @@ export async function buildWriterDocxDocument(
       // Yield at physical page boundaries to allow UI cancellation.
       if(input.signal){await new Promise<void>(resolve=>setTimeout(resolve,0));throwIfAborted(input.signal,'build Word pages');}
       const next=setupAt(block.toPageIndex);
-      if(input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&(!!setup?.sourceDocxColumns||!!next?.sourceDocxColumns||sectionLayoutKey(next)!==sectionLayoutKey(setup))){
-        flush();setup=next;activeColumn=0;
+      if(input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&(!!fullSetup?.sourceDocxColumns||!!next?.sourceDocxColumns||sectionLayoutKey(next)!==sectionLayoutKey(fullSetup))){
+        flush();fullSetup=next;setup=initialSetup(next);continuous=false;activeColumn=0;
       }else if(input.sourceFlowBoundaries&&!input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&
         (input.blocks[blockIndex+1]?.type==='paragraph'||input.blocks[blockIndex+1]?.type==='heading')&&
         input.blocks[blockIndex-1]?.type!=='pageBreak'&&children.length){
@@ -224,7 +229,7 @@ export async function buildWriterDocxDocument(
         },
       ],
     },
-    sections: sections.map(({children,setup},sectionIndex)=>{
+    sections: sections.map(({children,setup,continuous},sectionIndex)=>{
       const headerAppearance=writerHeaderAppearance(setup);
       const runningHeader=normalizeWriterRunningHeader(setup?.runningHeader);
       const sourceHeader=setup?.sourceDocxHeader;
@@ -236,6 +241,7 @@ export async function buildWriterDocxDocument(
       return {
         properties: {
           page: createDocxPageProperties(setup),
+          ...(continuous?{type:SectionType.CONTINUOUS}:{}),
           ...(setup?.sourceDocxColumns?{column:setup.sourceDocxColumns.rightWidth!==undefined?{count:2,equalWidth:false,children:[new Column({width:ptToTwip(setup.sourceDocxColumns.width),space:ptToTwip(setup.sourceDocxColumns.gap)}),new Column({width:ptToTwip(setup.sourceDocxColumns.rightWidth),space:0})]}:{count:2,equalWidth:true,space:ptToTwip(setup.sourceDocxColumns.gap)}}:{}),
         },
         ...(runningHeader ? {

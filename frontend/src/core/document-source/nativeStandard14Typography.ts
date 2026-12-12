@@ -18,10 +18,17 @@ export function standard14Typography(font:unknown):NativeFontTypography|undefine
  * unknown CID alias or generic sans-serif into a claimed original font. */
 export function embeddedFontTypography(font:unknown):NativeFontTypography|undefined{
  if(!font||typeof font!=='object'||!('name' in font)||typeof font.name!=='string')return;
- const name=font.name.replace(/^[A-Z]{6}\+/u,'');
- const match=/^(Arial(?:MT|Narrow)?|TimesNewRoman(?:PSMT|PS)?|Calibri|Cambria|Verdana|Tahoma|CourierNew(?:PSMT|PS)?)(?:[-,]?(BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular)(?:MT)?)?$/u.exec(name);
+ let name=font.name.replace(/^[A-Z]{6}\+/u,'');
+ // Some embedded composite faces retain an explicit family/style followed
+ // by a document-local numeric font identifier. Accept only an exact known
+ // face and a real embedded composite program; unknown aliases stay unknown.
+ if('composite' in font&&font.composite===true&&'data' in font&&font.data instanceof Uint8Array&&font.data.length){
+  const wrapped=/^\*(.+)-\d+(?:-Identity-[HV])?$/u.exec(name);
+  if(wrapped)name=wrapped[1];
+ }
+ const match=/^(Arial(?:MT|Narrow)?|Times ?New ?Roman(?:PSMT|PS)?|Calibri|Cambria|Verdana|Tahoma|Courier ?New(?:PSMT|PS)?|Microsoft Sans Serif)(?:[-,]?(BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular)(?:MT)?)?$/u.exec(name);
  if(!match)return;
- const family=match[1].startsWith('ArialNarrow')?'Arial Narrow':match[1].startsWith('Arial')?'Arial':match[1].startsWith('TimesNewRoman')?'Times New Roman':match[1].startsWith('CourierNew')?'Courier New':match[1];
+ const family=match[1].startsWith('ArialNarrow')?'Arial Narrow':match[1].startsWith('Arial')?'Arial':/^Times ?New ?Roman/u.test(match[1])?'Times New Roman':/^Courier ?New/u.test(match[1])?'Courier New':match[1];
  const variant=match[2]??'';
  return {fontFamily:family,bold:variant.includes('Bold'),italic:variant.includes('Italic')||variant.includes('Oblique')};
 }
