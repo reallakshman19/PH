@@ -649,7 +649,7 @@ export function createDefaultTesseractRecognizer(input: {
         }
         // Source-backed operand recovery is advisory and uses the existing
         // optional multi-pass budget. Region and mixed image work remains unchanged.
-        if(retryRules&&!isRegionCrop&&!page.region&&!hasVerifiedImageSupplement(page)){
+        if(retryRules&&!isRegionCrop&&!page.region&&page.nativePageResult?.pageType!=='mixed'&&!hasVerifiedImageSupplement(page.nativePageResult)){
           data=await recoverRasterFractionReview({page,data,worker,signal,preserveSpaces:shouldPreserveSpaces,lines:collectTesseractLines(data)});
         }
         if (domainLexicon === 'engineering' || (domainLexicon === undefined && profileId === 'engineering-drawing')) {
