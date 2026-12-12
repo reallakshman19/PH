@@ -45,5 +45,5 @@ export function planCaptionedMixedPage(page:OcrPageResult,project:Projection,res
  if(tail.length<3)return;
  const ids=new Set(inside.map(i=>i.b.id));
  if(ids.size!==inside.length)return;
- return {rect:restore(band),ownedBlockIds:ids};
+ return {rect:restore(band),backgroundRect:regions[full[0]],ownedBlockIds:ids};
 }
