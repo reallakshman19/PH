@@ -1,5 +1,5 @@
 export type PixelRect={x:number;y:number;width:number;height:number};
-export interface FractionLine {text:string;box:PixelRect}
+export interface FractionLine {text:string;box:PixelRect;sourceIndex?:number}
 export interface FractionBands {line:FractionLine;rule:PixelRect;numerator:PixelRect;denominator:PixelRect}
 const right=(r:PixelRect)=>r.x+r.width,bottom=(r:PixelRect)=>r.y+r.height;
 const overlap=(a:PixelRect,b:PixelRect)=>a.x<right(b)&&right(a)>b.x&&a.y<bottom(b)&&bottom(a)>b.y;

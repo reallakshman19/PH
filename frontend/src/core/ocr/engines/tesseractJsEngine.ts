@@ -1,4 +1,5 @@
 import {recoverStraightRulePass} from './recoverStraightRulePass';
+import {fractionLineOwner} from './fractionLineOwner';
 import {cloneNumericFractionEvidence} from './numericFractionEvidence';
 import {recoverRasterFractionReview,type RasterFractionReview} from './recoverRasterFractionReview';
 import {acquireRasterFigures} from '../layout/acquireRasterFigures';
@@ -443,12 +444,12 @@ export function tesseractDataToOcrPageResult(input: {
     lines,
     blocks,
     rasterNumericFractions:cloneNumericFractionEvidence((input.data.rasterFractionReviews??[]).flatMap(review=>{
-      const owners=lines.filter(l=>l.text.trim()===review.sourceText);return owners.length===1?[{...review,lineId:owners[0].id,wordIds:owners[0].wordIds}]:[];
+      const owner=fractionLineOwner(lines,input.page.pageIndex,review.sourceIndex,review.sourceText,sanitizeOcrText);return owner?[{...review,sourceText:owner.text,lineId:owner.id,wordIds:owner.wordIds}]:[];
     })),
     diagnostics: [...(input.data.rasterFractionReviews??[]).map(review=>{
-      const owners=lines.filter(l=>l.text.trim()===review.sourceText);
+      const owner=fractionLineOwner(lines,input.page.pageIndex,review.sourceIndex,review.sourceText,sanitizeOcrText);
       const {numerator,denominator}=review.readings;
-      return {level:'warning' as const,code:'OCR_ENGINEERING_LITERAL_REVIEW' as const,pageIndex:input.page.pageIndex,...(owners.length===1?{targetId:owners[0].id}:{}),message:'Measured fraction rule; independent operand OCR: numerator “'+numerator.text+'” ('+Math.round(numerator.confidence)+'%), denominator “'+denominator.text+'” ('+Math.round(denominator.confidence)+'%). Original equation reading “'+review.sourceText+'” retained. Inspect source; vector and Greek glyph identities are not verified.'};
+      return {level:'warning' as const,code:'OCR_ENGINEERING_LITERAL_REVIEW' as const,pageIndex:input.page.pageIndex,...(owner?{targetId:owner.id}:{}),message:'Measured fraction rule; independent operand OCR: numerator “'+numerator.text+'” ('+Math.round(numerator.confidence)+'%), denominator “'+denominator.text+'” ('+Math.round(denominator.confidence)+'%). Original equation reading “'+review.sourceText+'” retained. Inspect source; vector and Greek glyph identities are not verified.'};
     }),...((input.data.rasterFractionRegionCount??0)>(input.data.rasterFractionReviews?.length??0)?[{level:'warning' as const,code:'OCR_ENGINEERING_LITERAL_REVIEW' as const,pageIndex:input.page.pageIndex,message:(input.data.rasterFractionRegionCount!- (input.data.rasterFractionReviews?.length??0))+' additional measured fraction region(s) not reread in this optional pass; original OCR retained.'}]:[]),...(input.reviewEngineeringLiterals?engineeringLiteralReview(words,input.page.pageIndex):[]),...(unlocatedText.length?[{level:'warning' as const,code:'INVALID_OCR_RESULT' as const,pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning' as const,code:'OCR_MIXED_IMAGE_NO_TEXT' as const,pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[])],
     ...(input.page.scanOrientationWarning?{warnings:[input.page.scanOrientationWarning]}:{}),
     pageNumber: input.page.pageIndex + 1,

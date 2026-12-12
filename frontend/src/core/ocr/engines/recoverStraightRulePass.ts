@@ -1,6 +1,8 @@
 import type {TesseractRecognizeData,TesseractTextNode,TesseractWorkerLike} from './tesseractJsEngine';
 import type {OcrEnginePageInput} from './ocrEngineContract';
 import {readStraightTableRules} from '../tables/ocrStraightRuleClient';
+import {recoverNormalizedCells} from './recoverNormalizedCells';
+import type {NumericCellAlternative} from './normalizedCellEvidence';
 import {selectUnreadCell} from './selectUnreadCell';
 import {missingInkCells,sparseTableRegion,appendSparseCellReadings} from './sparseCellRecovery';
 import {chooseRuleRecoveryReading} from './recognitionPassGeometry';
@@ -51,6 +53,11 @@ export async function recoverStraightRulePass(input:{
     chosen=appendSparseCellReadings(chosen,collectWords(alternate,false),[target.cell],confidence);
    }catch(error){if(signal?.aborted)throw error;}
   }
-  return {...chosen,rasterRuleEvidence};
+  let numericCellAlternatives:NumericCellAlternative[]=[];
+  if(input.allowRecognitionRetry!==false&&worker.setParameters){
+   const normalized=await recoverNormalizedCells({...input,data:chosen,evidence:rasterRuleEvidence});
+   chosen=normalized.data;numericCellAlternatives=normalized.alternatives;
+  }
+  return {...chosen,rasterRuleEvidence:{...rasterRuleEvidence,numericCellAlternatives}};
  }catch(error){if(signal?.aborted)throw error;return data;}
 }

@@ -190,6 +190,8 @@ export interface OcrTableRow {
 }
 
 export interface OcrTableCell {
+  /** Acquisition-time alternate numeric reading, with original literal and measured separator observations. */
+  rasterNumericAlternative?:import('./engines/normalizedCellEvidence').NumericCellAlternative;
   /** Advisory observation of the prepared raster interior; never a verified blank. */
   rasterInkKind?:'quiet-interior'|'visible-ink'|'uncertain';
   /** Corrected analysis plane, not a physical source location. */

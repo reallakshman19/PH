@@ -6,7 +6,8 @@ import type {OcrEnginePageInput} from '../engines/ocrEngineContract';
 import type {OcrTableBlock,OcrWord,PdfRect} from '../types';
 
 import type {CellInkEvidence} from './cellInk';
-export interface RasterRuleEvidence {components:RuledComponent[];tolerance:number;cellInk?:CellInkEvidence[]}
+import {cloneNumericCellAlternative,type NumericCellAlternative} from '../engines/normalizedCellEvidence';
+export interface RasterRuleEvidence {components:RuledComponent[];tolerance:number;cellInk?:CellInkEvidence[];numericCellAlternatives?:NumericCellAlternative[]}
 const valid=(b:PdfRect)=>[b.x,b.y,b.width,b.height].every(Number.isFinite)&&b.width>0&&b.height>0;
 const contains=(a:PdfRect,b:PdfRect,t:number)=>b.x>=a.x-t&&b.y>=a.y-t&&b.x+b.width<=a.x+a.width+t&&b.y+b.height<=a.y+a.height+t;
 const centerInside=(a:PdfRect,b:PdfRect)=>b.x+b.width/2>=a.x&&b.x+b.width/2<=a.x+a.width&&b.y+b.height/2>=a.y&&b.y+b.height/2<=a.y+a.height;
@@ -63,13 +64,19 @@ export function rasterRuledTables(page:OcrEnginePageInput,words:readonly OcrWord
     if(ink.every(q=>contains(b,q,.1))&&Math.max(...ink.map(q=>q.y))<Math.min(...ink.map(q=>q.y+q.height)))inferredInkLeft=Math.max(0,Math.min(...ink.map(q=>q.x))-b.x);
    }
    const rasterInkKind=inkAt(cell.bbox);
-   return {...cell,bbox,...(rasterInkKind?{rasterInkKind}:{}),...(inferredInkLeft===undefined?{}:{inferredInkLeft})};
+   const candidates=(evidence.numericCellAlternatives??[]).flatMap(a=>{
+    const v=cloneNumericCellAlternative(a);return v&&(['x','y','width','height'] as const).every(k=>Math.abs(v.box[k]-cell.bbox[k])<.01)?[v]:[];
+   });
+   // Only the same unique, still-current source reading may receive the
+   // corroborated decimal. Preserve the original word and audit evidence.
+   const alternative=rasterInkKind==='visible-ink'&&owned.length===1&&candidates.length===1&&cell.text===owned[0].text&&cell.text===candidates[0].originalText?candidates[0]:undefined;
+   return {...cell,bbox,...(rasterInkKind?{rasterInkKind}:{}),...(inferredInkLeft===undefined?{}:{inferredInkLeft}),...(alternative?{text:alternative.text,runs:undefined,rasterNumericAlternative:alternative}:{})};
   })}));
   const rect=restore(table.rect);
   const sampled=rows.flatMap(row=>row.cells),quiet=sampled.filter(cell=>cell.rasterInkKind==='quiet-interior');
   const quietEmpty=quiet.filter(cell=>!cell.text.trim()).length,conflict=quiet.length-quietEmpty;
   const unread=cells.filter(cell=>!cell.text.trim()).length-quietEmpty;
-  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...(quietEmpty?[quietEmpty+' cell interior(s) have no recognized text and low observed contrast; candidate blank, not verified.']:[]),...(conflict?[conflict+' cell reading(s) conflict with a quiet interior; original reading retained for review.']:[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[]),...(unresolved?[unresolved+' recognized word(s) cross a printed boundary; retained outside cell ownership for review. Inspect source grid and readings.']:[])]});
+  tables.push({...table,rect,bbox:rect,rows,text:rows.map(row=>row.cells.map(c=>c.text).join('\t')).join('\n'),readingWarnings:[...(table.readingWarnings??[]),...sampled.flatMap(c=>c.rasterNumericAlternative?['Source numeric alternative “'+c.rasterNumericAlternative.originalText+'” → “'+c.text+'” observed at two scales with measured separator ink; original word retained for review.']:[]),...(quietEmpty?[quietEmpty+' cell interior(s) have no recognized text and low observed contrast; candidate blank, not verified.']:[]),...(conflict?[conflict+' cell reading(s) conflict with a quiet interior; original reading retained for review.']:[]),...(unread?[unread+' printed cell(s) have no recognized text; inspect original pixels to distinguish blank from unread.']:[]),...(unresolved?[unresolved+' recognized word(s) cross a printed boundary; retained outside cell ownership for review. Inspect source grid and readings.']:[])]});
  }
  const claims=new Map<string,number>(),tableIds=new Map<string,number>();
  for(const table of tables){

@@ -3,6 +3,7 @@ import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOu
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
 import {cloneScanBoundaryCorrection} from './preprocessing/scanSourceGeometry';
+import {cloneNumericCellAlternative} from './engines/normalizedCellEvidence';
 import {cloneNumericFractionEvidence} from './engines/numericFractionEvidence';
 import {cloneRasterWordEvidence,cloneRasterLineBaseline} from './engines/rasterSymbolEvidence';
 import { cloneOcrAffineTransform, cloneNativeLineBaseline } from './ocrViewportGeometry';
@@ -478,6 +479,7 @@ export function normalizeOcrDocumentResultFingerprint(
               ...row,
               cells: row.cells.map((cell) => ({
                 ...cell,
+                rasterNumericAlternative:cloneNumericCellAlternative(cell.rasterNumericAlternative),
                 bbox: { ...cell.bbox },
                 scanAnalysisBox:cell.scanAnalysisBox?{...cell.scanAnalysisBox}:undefined,
                 ...(cell.wordIds?{wordIds:[...cell.wordIds]}:{}),

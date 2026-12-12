@@ -6,16 +6,16 @@ import {corroboratedNumericOperands,type FractionReadings} from './numericFracti
 import {TESSERACT_PSM} from './tesseractPsmStrategy';
 import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancellation';
 
-export interface RasterFractionReview {sourceText:string;rule:PixelRect;numerator:PixelRect;denominator:PixelRect;readings:FractionReadings;corroboration?:FractionReadings}
+export interface RasterFractionReview {sourceText:string;sourceIndex?:number;rule:PixelRect;numerator:PixelRect;denominator:PixelRect;readings:FractionReadings;corroboration?:FractionReadings}
 /** Symbol geometry, not the potentially clipped OCR line's literal extent. */
-function lineEvidence(line:TesseractTextNode):FractionLine|undefined{
+function lineEvidence(line:TesseractTextNode,sourceIndex:number):FractionLine|undefined{
  const boxes=(line.words??[]).flatMap(w=>(w.symbols??[]).flatMap(s=>{
   const {x0,y0,x1,y1}=s.bbox??{};
   return typeof x0==='number'&&typeof y0==='number'&&typeof x1==='number'&&typeof y1==='number'&&[x0,y0,x1,y1].every(Number.isFinite)&&x1>x0&&y1>y0?[{x0,y0,x1,y1}]:[];
  }));
  if(!line.text?.trim()||!boxes.length)return;
  const x=Math.min(...boxes.map(b=>b.x0)),y=Math.min(...boxes.map(b=>b.y0));
- return {text:line.text.trim(),box:{x,y,width:Math.max(...boxes.map(b=>b.x1))-x,height:Math.max(...boxes.map(b=>b.y1))-y}};
+ return {sourceIndex,text:line.text.trim(),box:{x,y,width:Math.max(...boxes.map(b=>b.x1))-x,height:Math.max(...boxes.map(b=>b.y1))-y}};
 }
 /** Same prepared raster and existing optional multi-pass recognizer. Recover
  * two independent operand observations per witnessed bar. These remain
@@ -26,7 +26,7 @@ export async function recoverRasterFractionReview(input:{page:OcrEnginePageInput
  if(!page.pixelToPdfTransform||!page.rasterWidth||!page.rasterHeight||page.region||!worker.setParameters||typeof OffscreenCanvas==='undefined'||typeof createImageBitmap==='undefined')return data;
  const width=page.rasterWidth,height=page.rasterHeight;
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0||width*height>MAX_STRAIGHT_RULE_PIXELS)return data;
- const lines=input.lines.flatMap(l=>{const e=lineEvidence(l);return e?[e]:[];});
+ const lines=input.lines.flatMap((l,sourceIndex)=>{const e=lineEvidence(l,sourceIndex);return e?[e]:[];});
  if(!lines.some(l=>/[=≈≠≤≥∝]/u.test(l.text)&&l.text.length<=48&&l.box.width<=width*.32))return data;
  let bitmap:ImageBitmap|undefined,canvas:OffscreenCanvas|undefined,crop:OffscreenCanvas|undefined;
  try{
@@ -67,7 +67,7 @@ export async function recoverRasterFractionReview(input:{page:OcrEnginePageInput
    if(corroboratedNumericOperands(readings,readings)){
     try{corroboration={numerator:await readTight(f.numerator),denominator:await readTight(f.denominator)};}catch{throwIfAborted(signal,'corroborate numeric fraction');}
    }
-   reviews.push({sourceText:f.line.text,rule:f.rule,numerator:f.numerator,denominator:f.denominator,readings,...(corroboration?{corroboration}:{})});
+   reviews.push({sourceIndex:f.line.sourceIndex,sourceText:f.line.text,rule:f.rule,numerator:f.numerator,denominator:f.denominator,readings,...(corroboration?{corroboration}:{})});
   }
   return {...data,rasterFractionReviews:reviews,rasterFractionRegionCount:measured.length};
  }catch{throwIfAborted(signal,'inspect fraction geometry');return data;}
