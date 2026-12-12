@@ -1,4 +1,5 @@
 import {recoverStraightRulePass} from './recoverStraightRulePass';
+import {acquireRasterFigures} from '../layout/acquireRasterFigures';
 import {rasterRuledTables,type RasterRuleEvidence} from '../tables/rasterRuledTables';
 import {hasSeparatedRecognitionLanes,preservesRecognitionEvidence} from './recognitionPassGeometry';
 import {restoreScanGeometry} from '../preprocessing/scanSourceGeometry';
@@ -79,6 +80,7 @@ export interface TesseractRecognizerInput {
   page: OcrEnginePageInput;
   profileId?: string;
   multiPass?: boolean;
+  detectTables?: boolean;
   domainLexicon?: 'general' | 'engineering' | 'none';
   userPreferredPsm?: string;
   preserveInterwordSpaces?: boolean;
@@ -260,6 +262,7 @@ export function createTesseractJsEngine(
               page,
               profileId: input.profile.id,
               multiPass: input.profile.multiPass,
+              detectTables: input.profile.detectTables,
               userPreferredPsm:resolveRegionSegmentation(input.profile.regionSegmentation,Boolean(sourcePage.region)),
               domainLexicon: input.profile.domainLexicon,
               preserveInterwordSpaces: input.profile.preserveInterwordSpaces,
@@ -272,16 +275,15 @@ export function createTesseractJsEngine(
               `recognize OCR page ${page.pageIndex + 1}`,
             );
             throwIfAborted(input.abortSignal, `store OCR page ${page.pageIndex + 1}`);
-            pages.push(
-              tesseractDataToOcrPageResult({
+            const recognizedPage=tesseractDataToOcrPageResult({
                 data,
                 page,
                 language,
                 detectTables: input.profile.detectTables,
                 minTableRows: input.profile.id === 'clean-scan' ? 3 : undefined,
                 reviewEngineeringLiterals: input.profile.id==='table-heavy'||input.profile.domainLexicon==='engineering'||(input.profile.domainLexicon===undefined&&input.profile.id==='engineering-drawing'),
-              }),
-            );
+              });
+            pages.push(await acquireRasterFigures(recognizedPage,sourcePage,input.abortSignal));
           } catch (error) {
             if (isOperationCancelledError(error)) throw error;
             pages.push(createFailedTesseractPageResult({
@@ -489,6 +491,7 @@ export function createDefaultTesseractRecognizer(input: {
       page,
       profileId,
       multiPass,
+      detectTables,
       domainLexicon,
       userPreferredPsm,
       preserveInterwordSpaces,
@@ -631,8 +634,11 @@ export function createDefaultTesseractRecognizer(input: {
 
         // User-selectable table-heavy multi-pass profile: a corroborated printed
         // grid warrants rule-only raster recovery even when initial OCR confidence is high.
-        if(isMultiPassActive&&profileId==='table-heavy'&&!isRegionCrop&&!userPreferredPsm){
-          data=await recoverStraightRulePass({page,data,worker,signal,preserveSpaces:shouldPreserveSpaces,collectWords:collectTesseractWords,confidence:recognitionConfidencePercent});
+        const retryRules=isMultiPassActive&&profileId==='table-heavy'&&!userPreferredPsm;
+        // Geometry is part of the user's table-detection choice. Recognition
+        // retries remain restricted to the existing table-heavy multi-pass profile.
+        if(!isRegionCrop&&(detectTables===true||(detectTables===undefined&&retryRules))){
+          data=await recoverStraightRulePass({page,data,worker,signal,preserveSpaces:shouldPreserveSpaces,collectWords:collectTesseractWords,confidence:recognitionConfidencePercent,allowRecognitionRetry:retryRules});
         }
         if (domainLexicon === 'engineering' || (domainLexicon === undefined && profileId === 'engineering-drawing')) {
           data = applyEngineeringDictionaryToTesseractData(data);

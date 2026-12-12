@@ -79,7 +79,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
        dataUrl:pngDataUrl(crop.imageBytes),width:crop.rasterWidth,height:crop.rasterHeight,createdAt:result.createdAt,updatedAt:result.createdAt});
      const id='source-image-'+(page.pageId??pageIndex)+':'+ordinal;
      const display=page.viewportTransform?projectRectWithAffineTransform(rect,page.viewportTransform):rect;
-     markers.push({id,type:'figure',rect,bbox:rect,source:'native-image-placement'});
+     markers.push({id,type:'figure',rect,bbox:rect,source:page.pageType==='scanned'?'ocr-raster-figure':'native-image-placement'});
      successfulOrdinals.add(ordinal);
      byMarker.set(id,{id,documentFingerprint:result.documentFingerprint,pageIndex,...(page.pageId?{pageId:page.pageId}:{}),
        type:'imageBox',imageAssetId:assetId,rect:{...rect,width:display.width,height:display.height},

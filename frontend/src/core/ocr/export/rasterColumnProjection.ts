@@ -22,6 +22,7 @@ export function projectRasterSourceColumns(page:OcrPageResult,furniture?:Furnitu
  // Require current, uniquely owned readings and symbol evidence somewhere
  // in each block. No inferred text, table or figure classification here.
  for(const b of blocks){
+  if(b.type==='figure'&&b.source==='ocr-raster-figure'&&!b.wordIds?.length&&page.sourceImageRegions?.some(r=>(['x','y','width','height'] as const).every(k=>r[k]===b.rect[k])))continue;
   const measuredTable=b.type==='table'&&b.source==='ocr-straight-rules'&&!!b.rows?.length;
   if(b.source==='native-pdf'||(!measuredTable&&!['paragraph','heading','caption','list','equation'].includes(b.type))||(!measuredTable&&!b.text?.trim())||!b.wordIds?.length||new Set(b.wordIds).size!==b.wordIds.length)return;
   if(measuredTable){const cellIds=b.rows!.flatMap(r=>r.cells.flatMap(c=>c.wordIds??[]));if(cellIds.length!==b.wordIds.length||new Set(cellIds).size!==cellIds.length||cellIds.some(id=>!b.wordIds!.includes(id)))return;}

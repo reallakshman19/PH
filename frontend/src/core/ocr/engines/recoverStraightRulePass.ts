@@ -9,7 +9,7 @@ import {raceWithAbort,throwIfAborted} from '@/core/cancellation/operationCancell
  * recognizer or inferred text. A failed alternate never loses the first reading. */
 export async function recoverStraightRulePass(input:{
  page:OcrEnginePageInput;data:TesseractRecognizeData;worker:TesseractWorkerLike;
- signal?:AbortSignal;preserveSpaces:boolean;
+ signal?:AbortSignal;preserveSpaces:boolean;allowRecognitionRetry?:boolean;
  collectWords:(data:TesseractRecognizeData,includePlainTextFallback?:boolean)=>TesseractTextNode[];
  confidence:(words:readonly TesseractTextNode[])=>number;
 }):Promise<TesseractRecognizeData>{
@@ -21,7 +21,7 @@ export async function recoverStraightRulePass(input:{
   if(!evidence?.components?.length)return data;
   const rasterRuleEvidence={components:evidence.components,tolerance:evidence.tolerance};
   let chosen=data;
-  if(evidence.cleanedImage?.length&&worker.setParameters){
+  if(input.allowRecognitionRetry!==false&&evidence.cleanedImage?.length&&worker.setParameters){
    try{
     await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:TESSERACT_PSM.AUTO,preserve_interword_spaces:input.preserveSpaces?'1':'0'}),signal,'configure rule-only OCR recovery');
     const {data:alternate}=await raceWithAbort(worker.recognize(evidence.cleanedImage,{}, {blocks:true}),signal,'recognize rule-cleaned raster');
