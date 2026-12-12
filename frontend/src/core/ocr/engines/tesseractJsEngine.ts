@@ -436,6 +436,7 @@ export function tesseractDataToOcrPageResult(input: {
     lines,
     blocks,
     diagnostics: [...(input.reviewEngineeringLiterals?engineeringLiteralReview(words,input.page.pageIndex):[]),...(unlocatedText.length?[{level:'warning' as const,code:'INVALID_OCR_RESULT' as const,pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning' as const,code:'OCR_MIXED_IMAGE_NO_TEXT' as const,pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[])],
+    ...(input.page.scanOrientationWarning?{warnings:[input.page.scanOrientationWarning]}:{}),
     pageNumber: input.page.pageIndex + 1,
   };
 }
