@@ -1,4 +1,5 @@
 import {recoverStraightRulePass} from './recoverStraightRulePass';
+import {recoverRasterFractionReview,type RasterFractionReview} from './recoverRasterFractionReview';
 import {acquireRasterFigures} from '../layout/acquireRasterFigures';
 import {rasterRuledTables,type RasterRuleEvidence} from '../tables/rasterRuledTables';
 import {hasSeparatedRecognitionLanes,preservesRecognitionEvidence} from './recognitionPassGeometry';
@@ -108,6 +109,8 @@ export interface TesseractWorkerLike {
 
 export interface TesseractRecognizeData {
   rasterRuleEvidence?:RasterRuleEvidence;
+  rasterFractionReviews?:RasterFractionReview[];
+  rasterFractionRegionCount?:number;
   text?: string;
   confidence?: number;
   words?: TesseractTextNode[];
@@ -438,7 +441,11 @@ export function tesseractDataToOcrPageResult(input: {
     ...(unlocatedText.length?{unlocatedText}:{}),
     lines,
     blocks,
-    diagnostics: [...(input.reviewEngineeringLiterals?engineeringLiteralReview(words,input.page.pageIndex):[]),...(unlocatedText.length?[{level:'warning' as const,code:'INVALID_OCR_RESULT' as const,pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning' as const,code:'OCR_MIXED_IMAGE_NO_TEXT' as const,pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[])],
+    diagnostics: [...(input.data.rasterFractionReviews??[]).map(review=>{
+      const owners=lines.filter(l=>l.text.trim()===review.sourceText);
+      const {numerator,denominator}=review.readings;
+      return {level:'warning' as const,code:'OCR_ENGINEERING_LITERAL_REVIEW' as const,pageIndex:input.page.pageIndex,...(owners.length===1?{targetId:owners[0].id}:{}),message:'Measured fraction rule; independent operand OCR: numerator “'+numerator.text+'” ('+Math.round(numerator.confidence)+'%), denominator “'+denominator.text+'” ('+Math.round(denominator.confidence)+'%). Original equation reading “'+review.sourceText+'” retained. Inspect source; vector and Greek glyph identities are not verified.'};
+    }),...((input.data.rasterFractionRegionCount??0)>(input.data.rasterFractionReviews?.length??0)?[{level:'warning' as const,code:'OCR_ENGINEERING_LITERAL_REVIEW' as const,pageIndex:input.page.pageIndex,message:(input.data.rasterFractionRegionCount!- (input.data.rasterFractionReviews?.length??0))+' additional measured fraction region(s) not reread in this optional pass; original OCR retained.'}]:[]),...(input.reviewEngineeringLiterals?engineeringLiteralReview(words,input.page.pageIndex):[]),...(unlocatedText.length?[{level:'warning' as const,code:'INVALID_OCR_RESULT' as const,pageIndex:input.page.pageIndex,message:unlocatedText.length+' recognized text fragment(s) have no measured position; retained as unlocated text.'}]:emptySupplement?[{level:'warning' as const,code:'OCR_MIXED_IMAGE_NO_TEXT' as const,pageIndex:input.page.pageIndex,message:'OCR completed on measured image regions but found no text. Image appearances and native text remain available; inspect the source if image text is expected.'}]:[])],
     ...(input.page.scanOrientationWarning?{warnings:[input.page.scanOrientationWarning]}:{}),
     pageNumber: input.page.pageIndex + 1,
   },input.page.scanBoundaryCorrection);
@@ -639,6 +646,11 @@ export function createDefaultTesseractRecognizer(input: {
         // retries remain restricted to the existing table-heavy multi-pass profile.
         if(!isRegionCrop&&(detectTables===true||(detectTables===undefined&&retryRules))){
           data=await recoverStraightRulePass({page,data,worker,signal,preserveSpaces:shouldPreserveSpaces,collectWords:collectTesseractWords,confidence:recognitionConfidencePercent,allowRecognitionRetry:retryRules});
+        }
+        // Source-backed operand recovery is advisory and uses the existing
+        // optional multi-pass budget. Region and mixed image work remains unchanged.
+        if(retryRules&&!isRegionCrop&&!page.region&&!hasVerifiedImageSupplement(page)){
+          data=await recoverRasterFractionReview({page,data,worker,signal,preserveSpaces:shouldPreserveSpaces,lines:collectTesseractLines(data)});
         }
         if (domainLexicon === 'engineering' || (domainLexicon === undefined && profileId === 'engineering-drawing')) {
           data = applyEngineeringDictionaryToTesseractData(data);
