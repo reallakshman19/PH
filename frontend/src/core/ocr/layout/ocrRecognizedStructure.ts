@@ -1,6 +1,7 @@
 import type { OcrAffineTransform, OcrAnyBlock, OcrLine, OcrWord,OcrTableBlock } from '../types';
 import { detectOcrTables } from '../tables/ocrTableDetector';
 import { unionBoundingBoxes } from '../search/ocrSearchIndexEngine';
+import {createRasterProseTableConflict} from './rasterProseOwnership';
 import { detectOcrEquationCandidates } from './ocrEquationCandidates';
 
 export function structureRecognizedOcrPage(input: {
@@ -28,7 +29,8 @@ export function structureRecognizedOcrPage(input: {
     words: input.words.filter(w=>!ruledIds.has(w.id)&&!residualInFrame.has(w.id)), lines: input.lines, pageWidth: input.width, pageHeight: input.height,
     pageIndex: input.pageIndex, coordinateOrigin: input.coordinateOrigin, minRows: input.minTableRows, viewportTransform:input.viewportTransform,
   }) : [];
-  const tables=[...ruled,...inferred];
+  const proseConflict=createRasterProseTableConflict({...input,blocks:input.blocks??[]});
+  const tables=[...ruled,...inferred.filter(table=>!proseConflict(table))];
   const tableWordIds = new Set(tables.flatMap(({ wordIds }) => wordIds ?? []));
   const equations = detectOcrEquationCandidates({
     pageIndex: input.pageIndex, words: input.words, lines: input.lines, tableWordIds:new Set([...tableWordIds,...residualInFrame]),
