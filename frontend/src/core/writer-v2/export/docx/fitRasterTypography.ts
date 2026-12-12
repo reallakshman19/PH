@@ -1,3 +1,4 @@
+import {remapMathLineBreaks} from './remapMathLineBreaks';
 import type {PortableParagraphBlock,PortableHeadingBlock,PortableTableBlock,PortableTextStyle} from './types';
 import type {RasterTextEvidence,RasterCellEvidence} from '../../../ocr/layout/rasterTypographyEvidence';
 const normal=(s:string)=>s.replace(/\s+/gu,' ').trim();
@@ -12,7 +13,7 @@ const median=(a:number[])=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)];
  * not from the number of pages desired. Preserve OCR literals and user rich
  * styles; allow ordinary Word overflow when physical evidence is inadequate. */
 export function fitRasterTypography<T extends Paragraph>(block:T,evidence:RasterTextEvidence|undefined,available:number,loaded?:ReadonlyMap<string,string>):T{
- if(!evidence?.lines.length||!Number.isFinite(available)||available<=0||block.type==='paragraph'&&(block.equationText||block.sourceMath)||block.direction==='rtl'||block.children.length!==1)return block;
+ if(!evidence?.lines.length||!Number.isFinite(available)||available<=0||block.type==='paragraph'&&block.equationText||block.direction==='rtl'||block.children.length!==1)return block;
  const run=block.children[0],style=run.style;
  if(run.href||style.script||style.letterSpacing!==undefined||!style.fontFamily||!style.fontSize||normal(run.text)!==normal(evidence.text)||normal(evidence.lines.map(l=>l.text).join(' '))!==normal(evidence.text))return block;
  const ctx=context();if(!ctx)return block;
@@ -37,10 +38,12 @@ export function fitRasterTypography<T extends Paragraph>(block:T,evidence:Raster
  const fontSize=Math.floor(capped*2)/2;
  if(!Number.isFinite(fontSize)||fontSize<1||fontSize>144)return block;
  const text=evidence.lines.map(l=>l.text).join('\n');
+ const sourceMath=block.type==='paragraph'&&block.sourceMath?remapMathLineBreaks(block.sourceMath,run.text,text):undefined;
+ if(block.type==='paragraph'&&block.sourceMath&&!sourceMath)return block;
  const pitches=evidence.lines.slice(1).map((l,i)=>l.box.y-evidence.lines[i].box.y).filter(v=>Number.isFinite(v)&&v>0);
  const pitch=pitches.length?median(pitches):Math.max(...evidence.lines.map(l=>l.box.height));
  if(!Number.isFinite(pitch)||pitch<=0)return block;
- return {...block,children:[{...run,text,style:{...style,fontSize}}],sourceLineMinimum:true,typography:{...block.typography,linePoints:Math.max(pitch,fontSize)}};
+ return {...block,...(sourceMath?{sourceMath}:{}),children:[{...run,text,style:{...style,fontSize}}],sourceLineMinimum:true,typography:{...block.typography,linePoints:Math.max(pitch,fontSize)}};
 }
 /** Measured cell geometry and literal must agree before adjusting its text
  * size/insets. Empty/unread, complex and multi-line cells retain ordinary flow. */

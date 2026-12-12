@@ -1,6 +1,7 @@
 import type {OcrPageResult,OcrAnyBlock,OcrWord} from '../types';
 import type {SourceMathAtom,SourceMathProjection} from '../../document-source/nativeMathProjection';
 import {sourceMathLiteral} from '../../document-source/nativeMathProjection';
+import {createRasterInlineMathProjector} from './rasterInlineMath';
 import {currentRasterSymbols} from '../engines/rasterSymbolEvidence';
 import {inferEngineeringScripts} from '../engines/engineeringScriptGeometry';
 
@@ -9,11 +10,13 @@ const compact=(s:string)=>s.replace(/\s/gu,'').normalize('NFC');
  * complete, uniquely owned literal symbols to the existing editable math
  * model. Never execute or serialize an inferred LaTeX draft. */
 export function createRasterMathProjector(page:OcrPageResult){
+ const inline=createRasterInlineMathProjector(page);
  const words=new Map<string,OcrWord[]>(),claims=new Map<string,number>();
  for(const w of page.words??[]){const a=words.get(w.id)??[];a.push(w);words.set(w.id,a);}
  for(const b of page.blocks)for(const id of new Set([...(b.wordIds??[]),...(b.rows??[]).flatMap(r=>r.cells.flatMap(c=>c.wordIds??[]))]))claims.set(id,(claims.get(id)??0)+1);
  const index=page.pageIndex??page.pageNumber-1;
  return (block:OcrAnyBlock):SourceMathProjection|undefined=>{
+  if(block.type==='paragraph')return inline(block);
   if(page.geometryProvenance!=='pdf-user-space-v2'||block.type!=='equation'||block.source!=='ocr-equation-candidate'||block.latexVerified===true||
    !block.wordIds?.length||new Set(block.wordIds).size!==block.wordIds.length||block.lineIds?.length!==1)return;
   const matching=(page.lines??[]).filter(l=>l.id===block.lineIds![0]&&l.pageIndex===index);

@@ -1,6 +1,7 @@
 import type {TesseractRecognizeData,TesseractTextNode,TesseractWorkerLike} from './tesseractJsEngine';
 import type {OcrEnginePageInput} from './ocrEngineContract';
 import {readStraightTableRules} from '../tables/ocrStraightRuleClient';
+import {selectUnreadCell} from './selectUnreadCell';
 import {missingInkCells,sparseTableRegion,appendSparseCellReadings} from './sparseCellRecovery';
 import {chooseRuleRecoveryReading} from './recognitionPassGeometry';
 import {TESSERACT_PSM} from './tesseractPsmStrategy';
@@ -36,6 +37,18 @@ export async function recoverStraightRulePass(input:{
     const {data:alternate}=await raceWithAbort(worker.recognize(evidence.cleanedImage,{}, {blocks:true}),signal,'recognize rule-cleaned raster');
     const a=collectWords(data,false),b=collectWords(alternate,false);
     if(chooseRuleRecoveryReading(a,b,confidence(a),confidence(b)))chosen=alternate;
+   }catch(error){if(signal?.aborted)throw error;}
+  }
+  // The existing optional multi-pass profile can recover one isolated,
+  // visible unread cell left behind by the sparse regional pass. No blanket
+  // per-cell OCR, no forced alphabet, and never overwrite a primary reading.
+  if(input.allowRecognitionRetry!==false&&worker.setParameters){
+   const remaining=missingInkCells(evidence.cellInk??[],collectWords(chosen,false));
+   const target=selectUnreadCell(remaining,evidence.tolerance,page.rasterWidth,page.rasterHeight);
+   if(target)try{
+    await raceWithAbort(worker.setParameters({tessedit_pageseg_mode:TESSERACT_PSM.SINGLE_LINE,preserve_interword_spaces:input.preserveSpaces?'1':'0'}),signal,'configure unread cell recovery');
+    const {data:alternate}=await raceWithAbort(worker.recognize(page.imageBytes,{rectangle:target.rectangle},{blocks:true}),signal,'recognize isolated unread cell');
+    chosen=appendSparseCellReadings(chosen,collectWords(alternate,false),[target.cell],confidence);
    }catch(error){if(signal?.aborted)throw error;}
   }
   return {...chosen,rasterRuleEvidence};
