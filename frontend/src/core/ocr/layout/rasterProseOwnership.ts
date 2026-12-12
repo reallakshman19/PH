@@ -33,16 +33,41 @@ export function createRasterProseTableConflict(input:Input):(table:OcrTableBlock
  const lanes=measureBodyColumnGroups(page);if(!lanes)return ()=>false;
  const left=new Set(lanes.left.filter(i=>witnessed.has(i.block.id)).map(i=>i.block.id)),right=new Set(lanes.right.filter(i=>witnessed.has(i.block.id)).map(i=>i.block.id));
  const byId=new Map(input.blocks.map(b=>[b.id,b]));
+ if(byId.size!==input.blocks.length)return ()=>false;
  return table=>{
   if(table.rows.length<3||table.rows.some(r=>r.cells.length!==2)||!table.wordIds?.length||new Set(table.wordIds).size!==table.wordIds.length)return false;
   const owners=table.wordIds.map(id=>words.get(id)?.[0]?.blockId);
   if(owners.some(id=>!id||(!left.has(id)&&!right.has(id))))return false;
   const a=[...new Set(owners.filter(id=>left.has(id!)))],b=[...new Set(owners.filter(id=>right.has(id!)))];
-  if(a.length!==1||b.length!==1)return false;
+  if(!a.length||!b.length||table.source==='ocr-straight-rules')return false;
   const claimed=new Set(table.wordIds);
-  if([a[0],b[0]].some(id=>!byId.get(id!)?.wordIds?.every(w=>claimed.has(w))))return false;
-  // Each row must follow the independent lane owners, with no crossover.
-  // A genuine matrix inside either lane remains an inferred table.
-  return table.rows.every(row=>row.cells.every((cell,i)=>(cell.wordIds??[]).every(id=>words.get(id)?.[0]?.blockId===(i===0?a[0]:b[0]))));
+  const cellIds=table.rows.flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??[]));
+  if(cellIds.length!==claimed.size||new Set(cellIds).size!==cellIds.length||cellIds.some(id=>!claimed.has(id)))return false;
+  // Complete, independently witnessed paragraphs can be distributed over
+  // many aligned rows. Require every line to belong to exactly one cell,
+  // every paragraph to be complete, and each lane's paragraph sequence to
+  // remain contiguous and in its original line order. A multiline cell,
+  // sparse cell or conflicting owner does not establish this evidence.
+  if([...a,...b].some(id=>!byId.get(id!)?.wordIds?.every(w=>claimed.has(w))))return false;
+  for(const [column,lane] of [left,right].entries()){
+   const encountered=new Set<string>();
+   let previous:string|undefined, offset=0;
+   for(const row of table.rows){
+    const ids=row.cells[column].wordIds??[];
+    if(!ids.length)return false;
+    const word=words.get(ids[0])?.[0],owner=word?.blockId,lineId=word?.lineId;
+    if(!owner||!lane.has(owner)||!lineId||ids.some(id=>words.get(id)?.[0]?.blockId!==owner||words.get(id)?.[0]?.lineId!==lineId))return false;
+    const line=lines.get(lineId)?.[0],block=byId.get(owner);
+    if(!line||line.wordIds.length!==ids.length||ids.some((id,i)=>id!==line.wordIds[i]))return false;
+    if(owner!==previous){
+     if(encountered.has(owner)||(previous!==undefined&&offset!==byId.get(previous)?.lineIds?.length))return false;
+     encountered.add(owner);previous=owner;offset=0;
+    }
+    if(block?.lineIds?.[offset]!==lineId)return false;
+    offset++;
+   }
+   if(previous===undefined||offset!==byId.get(previous)?.lineIds?.length)return false;
+  }
+  return true;
  };
 }

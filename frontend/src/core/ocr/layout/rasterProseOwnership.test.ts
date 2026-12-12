@@ -30,3 +30,19 @@ describe('raster independent wrapped prose ownership',()=>{
  it('GF1 source records and table candidate remain immutable',()=>{const f=fixture(),before=JSON.stringify(f);createRasterProseTableConflict(f)(f.table);expect(JSON.stringify(f)).toBe(before);});
  it('GF2 single-lane table candidates are not reclassified',()=>{const f=fixture();f.table.wordIds=f.blocks[0].wordIds;expect(createRasterProseTableConflict(f)(f.table)).toBe(false);});
 });
+
+function multiParagraphFixture(){
+ const f=fixture();
+ const more=[0,1,2].map(j=>({id:'extra'+j,cells:[f.blocks[1],f.blocks[4]].map((b,i)=>{const w=f.words.find(w=>w.id===b.wordIds![j])!;return {id:'extra'+j+i,bbox:w.bbox,wordIds:[w.id],text:w.text,confidence:.9};})}));
+ f.table.rows.push(...more);f.table.wordIds=f.table.rows.flatMap(row=>row.cells.flatMap(cell=>cell.wordIds??[]));
+ return f;
+}
+describe('multi-paragraph spatial ownership',()=>{
+ it('CF1 rejects independent consecutive wrapped paragraphs in both lanes',()=>{const f=multiParagraphFixture();expect(createRasterProseTableConflict(f)(f.table)).toBe(true);});
+ it('CF2 retains a measured ruled table despite prose-shaped readings',()=>{const f=multiParagraphFixture();f.table.source='ocr-straight-rules';expect(createRasterProseTableConflict(f)(f.table)).toBe(false);});
+ it('CF3 retains candidates with duplicate cell claims',()=>{const f=multiParagraphFixture();f.table.rows[1].cells[0].wordIds=f.table.rows[0].cells[0].wordIds;expect(createRasterProseTableConflict(f)(f.table)).toBe(false);});
+ it('CF4 retains a candidate with reordered independent lines',()=>{const f=multiParagraphFixture();[f.table.rows[0],f.table.rows[1]]=[f.table.rows[1],f.table.rows[0]];expect(createRasterProseTableConflict(f)(f.table)).toBe(false);});
+ it('CF5 retains a multiline cell rather than interpreting it as a single body line',()=>{const f=multiParagraphFixture();f.table.rows[0].cells[0].wordIds=[...f.table.rows[0].cells[0].wordIds!,...f.table.rows[1].cells[0].wordIds!];f.table.rows[1].cells[0].wordIds=[];expect(createRasterProseTableConflict(f)(f.table)).toBe(false);});
+ it('GF1 does not modify observed text or geometry',()=>{const f=multiParagraphFixture(),before=JSON.stringify(f);createRasterProseTableConflict(f)(f.table);expect(JSON.stringify(f)).toBe(before);});
+ it('GF2 leaves duplicate block identity unresolved',()=>{const f=multiParagraphFixture();f.blocks.push({...f.blocks[0]});expect(createRasterProseTableConflict(f)(f.table)).toBe(false);});
+});
