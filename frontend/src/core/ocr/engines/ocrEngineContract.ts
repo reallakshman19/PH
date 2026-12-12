@@ -18,6 +18,10 @@ export interface OcrEnginePageInput {
   /** Actual OCR image pixel width/height, distinct from PDF-point dimensions. */
   rasterWidth?: number;
   rasterHeight?: number;
+  /** Advisory only: nonuniform scan geometry is not treated as an affine rotation. */
+  scanOrientationWarning?:string;
+  /** Corrected raster uses the same frame dimensions; restore source ownership after recognition. */
+  scanBoundaryCorrection?:import('../preprocessing/scanSourceGeometry').ScanBoundaryCorrection;
 
   /** Length of native embedded text extracted from digital PDF stream. */
   embeddedTextLength?: number;

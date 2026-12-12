@@ -5,6 +5,8 @@ import {
   Table2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import {OcrCellRetry} from './workflow/OcrCellRetry';
+import {applyCellRetryReading} from '@/core/ocr/ocrCellRetry';
 import type {TableReviewActionResult} from './workflow/saveOcrTableReviewCorrections';
 import {reconcileTableReviewDraft} from '@/core/ocr/reconcileTableReviewDraft';
 import type { WriterTableData } from '@/core/writer-v2/types';
@@ -29,6 +31,7 @@ export interface OcrTableReviewPanelProps {
   focusCell?:{id:string;request:number};
   inserting?:boolean;
   directInsertion?:boolean;
+  sourceRetry?:{pdfBytes:Uint8Array;documentFingerprint:string};
 }
 
 export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
@@ -39,7 +42,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
   onRevertCorrections,
   readCurrentTable,focusCell,
   inserting=false,
-  directInsertion=true,
+  directInsertion=true,sourceRetry,
 }) => {
   const [model, setModel] = React.useState<OcrTableReviewModel | null>(null);
   const [saveNotice,setSaveNotice]=React.useState('');
@@ -121,6 +124,11 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
           {lowConfidenceCells.length} low
         </span>
       </div>
+
+      {tableBlock.readingWarnings?.length ? <details className="mb-2 rounded border border-amber-300 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800 dark:text-amber-200">
+        <summary className="cursor-pointer">Source reading notices ({tableBlock.readingWarnings.length})</summary>
+        {tableBlock.readingWarnings.map((notice,index)=><p className="mt-1" key={index}>{notice}</p>)}
+      </details> : null}
 
       <label className="mb-2 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
         <input
@@ -231,6 +239,7 @@ export const OcrTableReviewPanel: React.FC<OcrTableReviewPanelProps> = ({
         </table>
       </div>
 
+      {sourceRetry&&<OcrCellRetry table={tableBlock} {...sourceRetry} onUse={(id,text)=>setModel(current=>current?applyCellRetryReading(current,tableBlock.id,id,text):current)}/>}
       <div className="mt-3 min-w-0 space-y-2" data-testid="ocr-table-review-actions">
         <div className="text-[11px] text-slate-500">
           {model.rows.length} rows × {model.columns.length} columns

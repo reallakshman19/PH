@@ -3,9 +3,9 @@ import { occupancy } from '../../../packages/table-pro/src/core.js';
 import { nativeTableComponents,nativeTablesFromScene,type NativeTableStructureInput } from '../ocr/nativeTableFromGeometry';
 import { projectRectWithAffineTransform } from '../ocr/ocrViewportGeometry';
 import type { NativeTableRun } from './nativeTableRuns';
-import { reconcileCrossCellGlyphs } from './nativeTableGlyphReconciliation';
+import { reconcileCrossCellGlyphs,measureNativeMixedGlyphSizes,type MeasuredMixedRun } from './nativeTableGlyphReconciliation';
 
-export type NativeTableStructureRequest=Omit<NativeTableStructureInput,'words'> & {words:NativeTableRun[];sourceBytes?:Uint8Array};
+export type NativeTableStructureRequest=Omit<NativeTableStructureInput,'words'> & {words:NativeTableRun[];sourceBytes?:Uint8Array;recoverMixedTypography?:boolean};
 /** Existing topology kernel supplies physical owners; an internal axis inside
  * a merged header is not a cell boundary. Use only measured run overlap. */
 export async function inspectNativeTableStructure(input:NativeTableStructureRequest){
@@ -27,7 +27,8 @@ export async function inspectNativeTableStructure(input:NativeTableStructureRequ
   }
  }
  let runs=input.words,unresolved=[...crossing];
- if(crossing.size&&input.sourceBytes){
+ let mixedTypography:MeasuredMixedRun[]=[];
+ if((crossing.size||input.recoverMixedTypography)&&input.sourceBytes){
   // Reuse the native editor's PDF content-stream interpreter and font
   // decoders. Load bytes only for an evidenced cross-cell ambiguity.
   try{
@@ -37,7 +38,9 @@ export async function inspectNativeTableStructure(input:NativeTableStructureRequ
    const source=await readExistingTextPageContentStreams(input.sourceBytes,input.pageIndex);
    const program=readExistingTextScopedProgram(source,undefined,true);
    if(program){
-    const resolved=reconcileCrossCellGlyphs(runs,crossing,program.shows.flatMap(s=>s.glyphs??[]));
+    const glyphs=program.shows.flatMap(s=>s.glyphs??[]);
+    if(input.recoverMixedTypography)mixedTypography=measureNativeMixedGlyphSizes(input.words,glyphs,Math.hypot(transform[0],transform[1]));
+    const resolved=reconcileCrossCellGlyphs(runs,crossing,glyphs);
     runs=resolved.runs;unresolved=resolved.unresolved;
    }
   }catch{/* Retain unsplit source run and report the remaining ambiguity. */}
@@ -47,5 +50,5 @@ export async function inspectNativeTableStructure(input:NativeTableStructureRequ
   const count=(table.wordIds??[]).filter(id=>unresolvedSet.has(id)).length;
   return count?{...table,verificationStatus:'draft' as const,readingWarnings:[...(table.readingWarnings??[]),count+' cross-cell native text run(s) could not be split from measured source glyphs. Compare with the original or OCR.']}:table;
  });
- return {tables,unresolved,crossing:[...crossing]};
+ return {tables,unresolved,crossing:[...crossing],mixedTypography};
 }

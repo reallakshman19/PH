@@ -78,7 +78,9 @@ export function ruledTableFromGeometry(input:{
   const {region,lines}=input;
   const tolerance=input.tolerance??(input.preferNative?Math.max(.25,Math.min(2,Math.min(region.width,region.height)*.003)):undefined);
   const raster=input.source==='ocr-straight-rules';
-  if(lines.length<4||!input.words.length||(raster&&(input.words.length<4||!tolerance||!isBoundedStraightRuleGrid(lines,tolerance))))return;
+  // Raster rules establish physical topology independently of recognition coverage.
+  // A zero/low-reading draft is still editable; native admission is unchanged.
+  if(lines.length<4||(!raster&&!input.words.length)||(raster&&(!tolerance||!isBoundedStraightRuleGrid(lines,tolerance))))return;
   const result=reconstructTable({region,lines,tolerance,mode:'ruled',tokens:input.words.map(word=>({
     ...projectRectWithAffineTransform(word.bbox,input.transform),text:word.text,id:word.id,confidence:word.confidence,
   }))});

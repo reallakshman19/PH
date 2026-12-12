@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, beforeAll } from 'vitest';
-import { inspectFontContainer, parseImportedFont, fontHasUsableCharacter } from './localFontLibrary';
+import { inspectFontContainer, parseImportedFont, fontHasUsableCharacter, matchingLocalMeasurementFont,type ImportedFontRecord } from './localFontLibrary';
 import { pdfLib } from '../pdf/lazyPdfLib';
 const names=['Regular','Bold','Italic','BoldItalic'] as const;
 const bytes=new Map<string,Uint8Array>();
@@ -43,4 +43,39 @@ describe('local font files and embedding permissions',()=>{
     new DataView(invalid.buffer).setUint32(20,0xffffffff);
     expect(()=>inspectFontContainer(invalid)).toThrow(/table range/);
   });
+});
+
+describe('exact imported face measurement selection',()=>{
+ const records:ImportedFontRecord[]=[];
+ beforeAll(async()=>{
+  for(const name of names){
+   const data=bytes.get(name)!,f=await parseImportedFont(data);
+   records.push({id:name,fileName:name+'.ttf',family:f.family,face:f.face,style:f.style,format:f.info.format,embeddingFlags:f.info.embeddingFlags,bytes:data});
+  }
+ });
+ it('CF1 uses the real regular face with exact family identity',()=>{
+  expect(matchingLocalMeasurementFont(records,records[0].family,'Regular')).toBe(records[0]);
+ });
+ it('CF2 selects all three physical nonregular faces without synthesized styles',()=>{
+  for(const [i,style] of names.entries())expect(matchingLocalMeasurementFont(records,records[i].family,style)).toBe(records[i]);
+ });
+ it('CF3 recognizes exact PostScript face but never wrong weight',()=>{
+  expect(matchingLocalMeasurementFont(records,records[1].face,'Bold')).toBe(records[1]);
+  expect(matchingLocalMeasurementFont(records,records[1].face,'Italic')).toBeUndefined();
+ });
+ it('CF4 declines unknown, narrower and substring families',()=>{
+  for(const name of ['', 'IBM Plex',records[0].family+' Narrow','Verdana'])expect(matchingLocalMeasurementFont(records,name,'Regular')).toBeUndefined();
+ });
+ it('CF5 declines ambiguous records instead of silently choosing',()=>{
+  expect(matchingLocalMeasurementFont([...records,{...records[0],id:'another-import'}],records[0].family,'Regular')).toBeUndefined();
+ });
+ it('GF1 absent imports and missing requested styles preserve existing fallback',()=>{
+  expect(matchingLocalMeasurementFont([],records[0].family,'Regular')).toBeUndefined();
+  expect(matchingLocalMeasurementFont(records.slice(0,1),records[0].family,'Bold')).toBeUndefined();
+ });
+ it('GF2 selection does not alter actual records or font bytes',()=>{
+  const before=records.map(r=>({id:r.id,bytes:Array.from(r.bytes)}));
+  matchingLocalMeasurementFont(records,records[0].family,'Regular');
+  expect(records.map(r=>({id:r.id,bytes:Array.from(r.bytes)}))).toEqual(before);
+ });
 });

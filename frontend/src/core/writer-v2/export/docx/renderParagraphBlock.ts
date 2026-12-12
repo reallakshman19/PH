@@ -8,17 +8,24 @@ import {
 } from 'docx';
 import type { PortableParagraphBlock, PortableTextAlignment } from './types';
 import type { WriterParagraphTypography } from '../richTextRenderer';
-import { ptToTwip } from './docxUnits';
-import { renderInlineTextRuns } from './renderTextRuns';
+import { ptToTwip, ptToHalfPoints } from './docxUnits';
+import {renderNativeMathSpans} from './renderNativeMathSpans';
 
-export function renderParagraphBlock(block: PortableParagraphBlock, keepNext?: boolean,pageBreakBefore?:boolean): Paragraph {
+export function renderParagraphBlock(block: PortableParagraphBlock, keepNext?: boolean,pageBreakBefore?:boolean,physicalCell?:boolean): Paragraph {
+  // An empty cell still has a Word paragraph mark. Use its existing run
+  // typography instead of the document default, which can inflate a measured
+  // row. Do not fabricate a style, change text, or constrain editable growth.
+  const empty = physicalCell && !block.equationText && block.children.length===1 &&
+    block.children[0].text==='' ? block.children[0].style : undefined;
   return new Paragraph({
+    ...(empty?.fontFamily && Number.isFinite(empty.fontSize) && empty.fontSize!>0
+      ? {run:{font:empty.fontFamily,size:ptToHalfPoints(empty.fontSize!),bold:empty.bold,italics:empty.italic}} : {}),
     alignment: toDocxAlignment(block.alignment),
     ...(block.direction==='rtl'?{bidirectional:true}:{}),
     keepNext,
     ...(pageBreakBefore?{pageBreakBefore:true}:{}),
     ...docxParagraphTypography(block.typography, { after: 120 }, block.indent,block.sourceRightIndent,block.sourceLineMinimum),
-    children: block.equationText ? [new WordMath({children:[new MathRun(block.equationText)]})] : renderInlineTextRuns(block.children),
+    children: block.equationText ? [new WordMath({children:[new MathRun(block.equationText)]})] : renderNativeMathSpans(block.children,block.sourceMath),
   });
 }
 

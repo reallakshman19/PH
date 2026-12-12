@@ -5,6 +5,13 @@ import { createSourceBlockGeometryMeasurer } from '../layout/sourceBlockGeometry
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
+import {projectScanAnalysisPage} from './scanAnalysisProjection';
+import {collectOcrDocxMathGroups} from './ocrDocxMathGroups';
+import {projectSourceColumns} from './sourceColumnProjection';
+import {projectRasterSourceColumns,orderRasterRegions} from './rasterColumnProjection';
+import {reconcileRasterProse} from '../layout/rasterRegionModel';
+import {projectRasterHeadings} from '../layout/rasterHeadingProjection';
+import {associateDocxFigureCaptions} from './ocrDocxFigureCaptions';
 import {sourceLeaderProjection} from './sourceLeaderProjection';
 import {projectSourceCellInk} from './sourceCellInkProjection';
 import {projectSourceMultilineCellOrigin} from './sourceMultilineCellOrigin';
@@ -24,11 +31,24 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const indexed=indexOcrSourcePages(result.pages);
  // Explicit physical indexes survive a filtered/reordered legacy result.
  const canonical={...result,pages:[...indexed.byIndex].map(([pageIndex,page])=>({...page,pageIndex}))};
- const source=await collectOcrDocxSourceImages(canonical,options);
+ const visual=await collectOcrDocxSourceImages(canonical,options);
+ // Image custody is resolved in original coordinates before selecting the
+ // corrected analysis plane for text/table layout.
+ const analysisPages=visual.result.pages.map(p=>options.sourceFingerprintMismatch?{...p,rasterNumericFractions:undefined}:p).map(projectScanAnalysisPage).map(reconcileRasterProse).map(projectRasterHeadings).map(orderRasterRegions);
+ const correctedCount=analysisPages.filter((p,i)=>p!==visual.result.pages[i]).length;
+ const grouped=await collectOcrDocxMathGroups({...visual.result,pages:analysisPages},options);
+ const source={...visual,result:grouped.result,warnings:[...visual.warnings,...grouped.warnings]};
  throwIfAborted(options.signal,'project Word source');
  const entries=buildPhysicalExportEntries(canonical);
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
  const furniture=inferRunningFurniture(source.result.pages);
+ const columnPlans=options.preserveSourcePageGeometry?projectSourceColumns(source.result.pages):new Map();
+ if(options.preserveSourcePageGeometry)for(const page of source.result.pages){
+  if(columnPlans.has(page))continue;
+  const plan=projectRasterSourceColumns(page,furniture.get(page));
+  if(plan)columnPlans.set(page,plan);
+ }
+ for(const [page,plan] of columnPlans)furniture.set(page,plan);
  const layoutPages=source.result.pages.map(page=>{
   const f=furniture.get(page),remove=options.preserveSourcePageGeometry?f?.ids:f?.duplicateIds;
   const projected=remove?.size?{...page,blocks:page.blocks.filter(b=>!remove.has(b.id))}:page;
@@ -41,12 +61,13 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  });
  const sourceLeaderEntries=new Map(layoutPages.map(page=>[page.pageIndex??page.pageNumber-1,
   sourceLeaderProjection(page,options.preserveSourcePageGeometry?sourceDocxPageSetup(page):undefined)]));
- const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export',sourceLeaderEntries},options.signal);
+ const conversion=await convertOcrDocumentToWriterElementsAsync({...source.result,pages:layoutPages},{continuationEvidence:result,reflowSourceParagraphs:!options.preserveSourcePageGeometry,sourceProjectionNamespace:'export',sourceLeaderEntries,sourceMathGroups:grouped.groups},options.signal);
  const elements=[...conversion.elements,...orderedImages].flatMap(element=>{
   const pageIndex=ordinal.get(element.pageIndex);
   return pageIndex===undefined?[]:[{...element,pageIndex}];
  });
  const warnings=[...(conversion.warnings??[]),...source.warnings];
+ if(correctedCount)warnings.push(correctedCount+' scanned page(s) use measured rectified geometry for Word layout; original OCR source coordinates retained.');
  const leaderCount=[...sourceLeaderEntries.values()].reduce((n,entries)=>n+entries.size,0);
  if(leaderCount)warnings.push(leaderCount+' source leader entries reconstructed as editable right-aligned Word tabs. Original OCR remains unchanged.');
  if(indexed.duplicates.length)warnings.push('Duplicate physical OCR page records detected; equivalent records coalesced and conflicting readings retained as labelled recovery text where available.');
@@ -105,16 +126,29 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   if(!page?.viewportTransform||element.id.startsWith('source-')&&element.type!=='imageBox')return [];
   const sourcePage=orderedLayoutPages.get(entry.sourcePageIndex);
   const sourceBlock=sourcePage?.blocks[element.docxOrder??-1];
-  const measured=element.type==='imageBox'?page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]:sourceBlock?.rect;
+  const measured=element.type==='imageBox'?(sourceBlock?.id===element.id?sourceBlock.rect:page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]):sourceBlock?.rect;
   if(!measured)return [];
   const projected=projectRectWithAffineTransform(measured,page.viewportTransform);
-  return [[element.id,sourceBlock&&sourcePage&&element.type!=='imageBox'?(geometryMeasurers?.get(entry.sourcePageIndex)?.(sourceBlock,projected)??projected):projected] as const];
+  const rect=sourceBlock&&sourcePage&&element.type!=='imageBox'?(geometryMeasurers?.get(entry.sourcePageIndex)?.(sourceBlock,projected)??projected):projected;
+  const column=columnPlans.get(originalByIndex.get(entry.sourcePageIndex))?.columns.get(sourceBlock?.id??'');
+  return [[element.id,{...rect,...(column!==undefined?{sourceColumn:column}:{})}] as const];
  }));
- if(options.preserveSourcePageGeometry&&furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
+ const furniturePages=[...furniture.values()].filter(f=>f.ids.size>0).length;
+ if(options.preserveSourcePageGeometry&&furniturePages)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniturePages+' source pages.');
  const duplicateFurnitureCount=[...furniture.values()].reduce((count,item)=>count+item.duplicateIds.size,0);
  if(duplicateFurnitureCount)warnings.push(duplicateFurnitureCount+' coincident duplicate page-furniture reading(s) omitted from Word projection; original OCR evidence retained.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
- const output=await exportWriterDocx({elements,assets:source.assets,title,sourcePageCount:entries.length||1,sourceFlowBoundaries:!options.preserveSourcePageGeometry,sourcePageSetups,sourceRects,sourceEquations:conversion.sourceEquations,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,sourceContinuationCaptionsOutsideTable:options.continuationCaptionsOutsideTable,signal:options.signal});
+ // Require the associated caption to remain the actual next projected block.
+ for(const [index,page] of layoutOrderByIndex){
+  for(const [id,caption] of associateDocxFigureCaptions(page,page.blocks,new Set(orderedImages.filter(image=>image.pageIndex===index).map(image=>image.id))))source.captionPairs.set(id,caption.id);
+ }
+ const sourceCaptionedImages=new Set<string>();
+ for(const image of orderedImages){
+  const page=layoutOrderByIndex.get(image.pageIndex);
+  const captionId=source.captionPairs.get(image.id),next=page?.blocks[(image.docxOrder??-2)+1];
+  if(captionId&&next?.id===captionId&&elements.some(e=>e.pageIndex===ordinal.get(image.pageIndex)&&e.docxOrder===(image.docxOrder??-2)+1))sourceCaptionedImages.add(image.id);
+ }
+ const output=await exportWriterDocx({elements,sourceCaptionedImages,assets:source.assets,title,sourcePageCount:entries.length||1,sourceFlowBoundaries:!options.preserveSourcePageGeometry,sourcePageSetups,sourceRects,sourceEquations:conversion.sourceEquations,sourceMathProjections:conversion.sourceMathProjections,sourceRepeatHeaders:conversion.sourceRepeatHeaders,sourceTableContinuations:options.reflowContinuedTables?conversion.sourceTableContinuations:undefined,sourceContinuationCaptionsOutsideTable:options.continuationCaptionsOutsideTable,signal:options.signal});
  if(options.reflowContinuedTables){
   const candidates=conversion.sourceTableContinuations?.length??0;
   if(options.continuationCaptionsOutsideTable&&output.joinedSourceContinuations)warnings.push('Continuation captions retained as editable paragraphs before the joined grid; their original mid-table positions are not preserved.');

@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {PDFDocument,StandardFonts,rgb} from 'pdf-lib';
+import {PDFDocument,PDFName,PDFNumber,StandardFonts,rgb} from 'pdf-lib';
 import {getDocument} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import JSZip from 'jszip';
 import {readNativePageStructure} from './nativePageStructure';
@@ -8,6 +8,9 @@ import {inferRunningFurniture} from '../ocr/layout/runningFurniture';
 import {exportOcrDocumentDocx} from '../ocr/export/exportOcrDocumentDocx';
 import {measureSourceBlockGeometry} from '../ocr/layout/sourceBlockGeometry';
 import {projectRectWithAffineTransform} from '../ocr/ocrViewportGeometry';
+import {createOcrProjectPayload,readOcrProjectPayloadFromZip,writeOcrProjectPayloadToZip} from '../ocr/ocrProjectCodec';
+import {transformOcrPageResult} from '../ocr/ocrPageAnchor';
+import {sourceDocxPageSetup} from '../ocr/export/ocrDocxPageSetup';
 import type {OcrDocumentResult,OcrPageResult} from '../ocr/types';
 const signal=()=>new AbortController().signal;
 const proxy=async(pdf:PDFDocument)=>getDocument({data:(await pdf.save()).slice(),useSystemFonts:true}).promise;
@@ -78,4 +81,119 @@ describe('physical source ownership and editable Word geometry',()=>{
    expect(cells.find(c=>c.text==='Bottom label')?.sourceStyle?.borders?.bottom?.color).toMatch(/^#[0-9a-f]{6}$/i);
   }finally{await doc.destroy();}
  });
+});
+
+it('retains actual PDF.js line baselines through existing OCR ZIP and PageGraph projection',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+ p.drawText('Measured first text',{x:60,y:650,size:11,font});
+ p.drawText('Measured second text',{x:60,y:636,size:10,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  const block=page.blocks.find(b=>b.text?.includes('Measured first text')&&b.text?.includes('Measured second text'))!;
+  expect(block).toBeDefined();
+  const lines=page.lines!.filter(l=>block.lineIds?.includes(l.id));
+  expect(lines).toHaveLength(2);
+  expect(lines.map(l=>l.nativeBaseline?.origin[1])).toEqual([650,636]);
+  const before=JSON.stringify(page);
+  const input=result([page]);
+  const payload=createOcrProjectPayload({documentFingerprint:input.documentFingerprint,result:input});
+  const zip=new JSZip();await writeOcrProjectPayloadToZip(zip,payload);
+  const reopened=await readOcrProjectPayloadFromZip(await JSZip.loadAsync(await zip.generateAsync({type:'uint8array'})));
+  const saved=reopened!.result!.pages[0],savedBlock=saved.blocks.find(b=>b.id===block.id)!;
+  expect(saved.lines!.map(l=>l.nativeBaseline)).toEqual(page.lines!.map(l=>l.nativeBaseline));
+  expect(payload.result!.pages[0].lines![0].nativeBaseline).not.toBe(page.lines![0].nativeBaseline);
+  expect(payload.result!.pages[0].lines![0].nativeBaseline!.origin).not.toBe(page.lines![0].nativeBaseline!.origin);
+  expect(measureSourceBlockGeometry(saved,savedBlock,projectRectWithAffineTransform(savedBlock.rect,saved.viewportTransform!)).linePitch).toBeCloseTo(14,4);
+  const rotated=transformOcrPageResult(saved,saved.pageId,0,90,612,792);
+  expect(rotated.lines!.map(l=>l.nativeBaseline)).toEqual(saved.lines!.map(l=>l.nativeBaseline));
+  expect(rotated.lines![0].nativeBaseline!.origin).not.toBe(saved.lines![0].nativeBaseline!.origin);
+  expect(JSON.stringify(page)).toBe(before);
+ }finally{await doc.destroy();}
+});
+
+it('keeps measured viewport dimensions consistent with a real rotated and cropped PDF',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+ p.drawText('Physical source',{x:100,y:650,size:12,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  const word=page.words![0],before=JSON.stringify(page);
+  const rotated=transformOcrPageResult(page,page.pageId,0,90,612,792);
+  expect(rotated.viewportTransform).toEqual([0,1,1,0,0,0]);
+  expect([rotated.width,rotated.height]).toEqual([792,612]);
+  expect(rotated.words![0].bbox).toEqual(word.bbox);
+  expect(sourceDocxPageSetup(rotated)).toMatchObject({width:792,height:612});
+  const restored=transformOcrPageResult(rotated,rotated.pageId,0,270,792,612);
+  expect(restored.viewportTransform).toEqual(page.viewportTransform);
+  expect([restored.width,restored.height]).toEqual([612,792]);
+  const crop={pageIndex:0,previous:{x:0,y:0,width:612,height:792},next:{x:20,y:30,width:570,height:730},shift:{x:-20,y:-32},userUnit:1,rotation:0 as const,displayWidth:570,displayHeight:730};
+  const cropped=transformOcrPageResult(page,page.pageId,0,0,0,0,crop);
+  expect(cropped.viewportTransform).toEqual([1,0,0,-1,-20,760]);
+  expect(sourceDocxPageSetup(cropped)).toMatchObject({width:570,height:730});
+  expect(cropped.words![0].bbox).toEqual(word.bbox);
+  expect(JSON.stringify(page)).toBe(before);
+ }finally{await doc.destroy();}
+});
+
+it('uses physical point font sizes consistently for prose and table cells on scaled PDF user space',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([306,396]);
+ p.node.set(PDFName.of('UserUnit'),PDFNumber.of(2));
+ p.drawText('Measured body',{x:30,y:330,size:10,font});
+ for(const y of [220,240,260])p.drawLine({start:{x:30,y},end:{x:240,y},thickness:.5});
+ for(const x of [30,120,240])p.drawLine({start:{x,y:220},end:{x,y:260},thickness:.5});
+ for(const [x,y,text] of [[40,246,'Item'],[130,246,'Value'],[40,226,'Pipe'],[130,226,'12.5']] as const)p.drawText(text,{x,y,size:9,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  expect([page.width,page.height]).toEqual([612,792]);
+  const body=page.blocks.find(b=>b.text==='Measured body')!;
+  expect(body.nativeFontSizePt).toBeCloseTo(20,4);
+  expect(body.nativeTextRuns?.[0].fontSizePt).toBeCloseTo(20,4);
+  const table=page.blocks.find(b=>b.type==='table')!;
+  expect(table.rows!.flatMap(r=>r.cells).find(c=>c.text==='12.5')?.sourceStyle?.fontSize).toBeCloseTo(18,4);
+  const out=await exportOcrDocumentDocx(result([page]),'Scaled source',{preserveSourcePageGeometry:true});
+  const xml=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
+  expect(xml).toContain('w:sz w:val="40"');expect(xml).toContain('w:sz w:val="36"');
+  expect(xml).toContain('Measured body');expect(xml).toContain('12.5');
+ }finally{await doc.destroy();}
+});
+
+it('keeps real PDF source typography and table appearance independent of subsequent live edits before ZIP serialization',async()=>{
+ const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),p=pdf.addPage([612,792]);
+ p.drawText('Measured body text',{x:60,y:720,size:11,font});
+ for(const y of [550,580,610])p.drawLine({start:{x:60,y},end:{x:360,y},thickness:.5});
+ for(const x of [60,180,360])p.drawLine({start:{x,y:550},end:{x,y:610},thickness:.5});
+ for(const [x,y,text] of [[68,590,'Item'],[188,590,'Reading'],[68,560,'Pipe'],[188,560,'-12.5']] as const)p.drawText(text,{x,y,size:10,font});
+ const doc=await proxy(pdf);
+ try{
+  const page=(await readNativePageStructure(await doc.getPage(1),doc,signal()))!;
+  const input=result([page]),before=JSON.stringify(input);
+  const payload=createOcrProjectPayload({documentFingerprint:input.documentFingerprint,result:input});
+  const saved=payload.result!.pages[0];
+  const liveTable=page.blocks.find(b=>b.type==='table')!,savedTable=saved.blocks.find(b=>b.id===liveTable.id)!;
+  const cell=liveTable.rows!.flatMap(r=>r.cells).find(c=>c.text==='-12.5')!;
+  const captured=savedTable.rows!.flatMap(r=>r.cells).find(c=>c.id===cell.id)!;
+  const body=page.blocks.find(b=>b.text==='Measured body text')!,savedBody=saved.blocks.find(b=>b.id===body.id)!;
+  expect(cell.sourceStyle).toBeDefined();expect(cell.sourceStyle!.sourceInsets).toBeDefined();expect(cell.sourceStyle!.borders).toBeDefined();
+  // Five critical falsifiers on real extracted source records.
+  expect(captured.sourceStyle).not.toBe(cell.sourceStyle);
+  expect(captured.sourceStyle!.sourceInsets).not.toBe(cell.sourceStyle!.sourceInsets);
+  expect(captured.sourceStyle!.borders).not.toBe(cell.sourceStyle!.borders);
+  if(cell.runs?.length){expect(captured.runs).not.toBe(cell.runs);expect(captured.runs![0]).not.toBe(cell.runs[0]);}
+  expect(savedBody.nativeTextRuns).not.toBe(body.nativeTextRuns);
+  expect(savedBody.nativeTextRuns![0]).not.toBe(body.nativeTextRuns![0]);
+  const snapshot=JSON.stringify(payload.result);
+  expect(JSON.stringify(input)).toBe(before);
+  cell.sourceStyle!.sourceInsets!.left=999;cell.sourceStyle!.bold=!cell.sourceStyle!.bold;
+  const side=Object.values(cell.sourceStyle!.borders!).find(Boolean);if(side)side.width=99;
+  if(cell.runs?.length)cell.runs[0].text='Edited live cell';
+  body.nativeTextRuns![0].fontSizePt=30;body.rect.x=999;
+  // General falsifiers: actual archive capture remains stable, and re-open
+  // retains the exact captured result rather than the subsequent live edit.
+  expect(JSON.stringify(payload.result)).toBe(snapshot);
+  const zip=new JSZip();await writeOcrProjectPayloadToZip(zip,payload);
+  const reopened=await readOcrProjectPayloadFromZip(await JSZip.loadAsync(await zip.generateAsync({type:'uint8array'})));
+  expect(JSON.stringify(reopened!.result)).toBe(snapshot);
+ }finally{await doc.destroy();}
 });

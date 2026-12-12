@@ -31,7 +31,7 @@ export interface RunOcrRegionInput {
   page: OcrEnginePageInput;
   engineId?: string;
   profileId?: OcrProfileId;
-  recognition?: Partial<Pick<OcrProfile, 'multiPass' | 'domainLexicon' | 'preserveInterwordSpaces' | 'languageHints'>>;
+  recognition?: Partial<Pick<OcrProfile, 'multiPass' | 'domainLexicon' | 'preserveInterwordSpaces' | 'languageHints' | 'regionSegmentation'>>;
   registry?: OcrEngineRegistry;
   signal?: AbortSignal;
   /** Ordered alternatives; test fixtures are never selected automatically. */

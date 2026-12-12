@@ -80,12 +80,14 @@ export async function renderImageBlock(
         altText:{title:block.altText??'Writer image',description:block.altText??'',name:block.altText??'Writer image'},
   });
   capture?.(imageRun,size.width*72/96);
+  const keepCaption=!!caption||block.keepWithSourceCaption===true;
   const imageParagraph = new Paragraph({
     ...(block.sourceIndent!==undefined?{alignment:AlignmentType.LEFT,indent:{left:ptToTwip(block.sourceIndent)},...(caption?{keepNext:true}:{})}:caption?{alignment:AlignmentType.CENTER,keepNext:true}:{}),
+    ...(keepCaption?{keepNext:true}:{}),
     keepLines: true,
     spacing: anchor?{before:0,after:0,line:20,lineRule:LineRuleType.EXACT}:{
       before: block.sourceBefore===undefined?120:ptToTwip(block.sourceBefore),
-      after: caption ? 40 : 120,
+      after: keepCaption ? 40 : 120,
     },
     children: [imageRun,
     ],

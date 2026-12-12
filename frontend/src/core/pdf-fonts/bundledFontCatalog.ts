@@ -4,7 +4,7 @@ import type { ArchivalFontAssetKey } from '../pdfa/assets/archivalFontBundle';
 import { loadArchivalFontkit } from '../pdfa/lazyFontkit';
 import { fontHasUsableCharacter, getPreferredBundledFont } from './localFontLibrary';
 
-import { BUNDLED_PDF_FAMILIES, normalizeBundledFamily, lookupBundledFamily, bundledFontStyle, type BundledFontFamily, type BundledFontStyle, type BundledFontCategory } from './fontCatalogMetadata';
+import { BUNDLED_PDF_FAMILIES, normalizeBundledFamily, lookupBundledFamily, metricCompatibleBundledFamily, bundledFontStyle, type BundledFontFamily, type BundledFontStyle, type BundledFontCategory } from './fontCatalogMetadata';
 export { BUNDLED_PDF_FAMILIES, bundledFontStyle } from './fontCatalogMetadata';
 export type { BundledFontFamily, BundledFontStyle, BundledFontCategory } from './fontCatalogMetadata';
 type Doc = import('pdf-lib').PDFDocument;
@@ -56,8 +56,7 @@ export function bundledRecoveryCandidates(sourceName:string,category:BundledFont
   style:BundledFontStyle,preferred?:string){
   const name=normalizeBundledFamily(sourceName);
   const matched=BUNDLED_PDF_FAMILIES.find(f=>normalizeBundledFamily(f.id)===name)?.id;
-  const metric=name.startsWith('calibri')?'Carlito':name.startsWith('cambria')?'Caladea':
-    name.startsWith('arial')||name.startsWith('helvetica')?'LiberationSans':undefined;
+  const metric=metricCompatibleBundledFamily(sourceName)?.id;
   const normal=category==='mono'?['IBMPlexMono']:category==='serif'?['IBMPlexSerif','NotoSerif','Caladea']:
     ['IBMPlexSans','NotoSans','LiberationSans','Carlito'];
   const ids=[preferred,matched,metric,...normal,'NotoSans','NotoSerif','NotoSansMath','NotoSansSymbols2','IBMPlexSans','IBMPlexSerif','IBMPlexMono'];

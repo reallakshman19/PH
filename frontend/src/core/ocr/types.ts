@@ -103,6 +103,10 @@ export interface OcrDiagnostic {
 }
 
 export interface OcrWord {
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
+  /** Positioned raster observations; original literal survives correction. */
+  rasterEvidence?:import('./engines/rasterSymbolEvidence').RasterWordEvidence;
   source?: 'native-pdf';
   id: string;
   pageId?: PageId;
@@ -118,7 +122,13 @@ export interface OcrWord {
 }
 
 export interface OcrLine {
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
+  /** Estimated OCR baseline, deliberately separate from native glyph baseline. */
+  rasterBaseline?:import('./engines/rasterSymbolEvidence').RasterLineBaseline;
   source?: 'native-pdf';
+  /** Measured PDF user-space baseline and writing axis; not an ink-box edge. */
+  nativeBaseline?: {origin:[number,number];axis:[number,number]};
   id: string;
   pageId?: PageId;
   pageIndex: number;
@@ -135,6 +145,8 @@ export interface OcrLine {
 export interface NativeOcrTextRun {text:string; fontSizePt?:number; fontFamily?:string; bold?:boolean; italic?:boolean}
 
 export interface OcrBaseBlock {
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
   id: string;
   pageId?: PageId;
   pageIndex?: number;
@@ -178,6 +190,12 @@ export interface OcrTableRow {
 }
 
 export interface OcrTableCell {
+  /** Acquisition-time alternate numeric reading, with original literal and measured separator observations. */
+  rasterNumericAlternative?:import('./engines/normalizedCellEvidence').NumericCellAlternative;
+  /** Advisory observation of the prepared raster interior; never a verified blank. */
+  rasterInkKind?:'quiet-interior'|'visible-ink'|'uncertain';
+  /** Corrected analysis plane, not a physical source location. */
+  scanAnalysisBox?:PdfRect;
   id: string;
   /** Measured native run identities; scoped to the immutable page revision. */
   sourceRunIds?: string[];
@@ -210,6 +228,9 @@ export type OcrAffineTransform = readonly [
 ];
 
 export interface OcrPageResult {
+  /** Alternate numeric fraction observations; raw page words remain authoritative for OCR review. */
+  rasterNumericFractions?:import('./engines/numericFractionEvidence').RasterNumericFractionEvidence[];
+  scanBoundaryCorrection?:import('./preprocessing/scanSourceGeometry').ScanBoundaryCorrection;
   status: OcrPageStatus;
   /** Source ownership and order already established by common page structure. */
   structureReadingOrder?:boolean;
@@ -217,6 +238,9 @@ export interface OcrPageResult {
   nativeStoredReadingReferences?: import('./nativeStoredReadingRefs').NativeStoredReadingReference[];
   /** Verified PDF-user-space painted image footprints, not decoded asset IDs. Distinct placements are retained. */
   sourceImageRegions?: PdfRect[];
+  /** Rectified image footprints, indexed by physical sourceImageRegions.
+   * Source geometry is revalidated before Word layout uses this projection. */
+  scanAnalysisImageRegions?: PdfRect[];
   /** Bounding boxes are in fixed unrotated source PDF user space. */
   geometryProvenance?: 'pdf-user-space-v2';
   /** Full page's scale-one PDF.js viewport transform `[a, b, c, d, e, f]` mapping PDF user space to top-origin display space. */

@@ -68,17 +68,26 @@ test('native source uses both commands and both modes with actual paired receipt
  await page.getByRole('button',{name:'OCR',exact:true}).click();
  await page.getByTestId('run-ocr-button').click();
  await expect(page.getByTestId('ocr-run-status')).toContainText('OCR complete.',{timeout:90000});
- const layout=page.getByLabel('Preserve source page sizes'),receipt=page.getByLabel('Download export receipt (JSON)');
+ const layout=page.getByTestId('ocr-word-layout'),receipt=page.getByLabel('Download export receipt (JSON)');
+ await expect(layout.getByRole('radio')).toHaveCount(2);
  await receipt.check();
  const ids=new Set<string>();let projectionDigest:string|undefined,revisionId:string|undefined;
  for(const physical of [false,true]){
-  await layout.setChecked(physical);
+  await layout.getByRole('radio',{name:physical?'Source layout':'Natural flow',exact:true}).check();
+  await expect(layout.getByRole('radio',{name:physical?'Natural flow':'Source layout',exact:true})).not.toBeChecked();
   for(const entry of ['ocr-download','file-convert'] as const){
    const downloads:import('@playwright/test').Download[]=[];
    const collect=(d:import('@playwright/test').Download)=>downloads.push(d);
    page.on('download',collect);
    try{
-    if(entry==='file-convert'){await page.getByRole('tab',{name:'File',exact:true}).click();await page.getByRole('button',{name:'Convert PDF to Word',exact:true}).click();}
+    if(entry==='file-convert'){await page.getByRole('tab',{name:'File',exact:true}).click();
+     const picker=page.getByTestId('file-word-layout');await expect(picker).toHaveValue(physical?'source-layout':'natural-flow');
+     // Both directions share the same state, with no recognition initiated by selection.
+     const jobs=await page.getByTestId('ocr-job-row').count();
+     await picker.selectOption(physical?'natural-flow':'source-layout');await expect(layout.getByRole('radio',{name:physical?'Natural flow':'Source layout',exact:true})).toBeChecked();
+     await picker.selectOption(physical?'source-layout':'natural-flow');await expect(layout.getByRole('radio',{name:physical?'Source layout':'Natural flow',exact:true})).toBeChecked();
+     expect(await page.getByTestId('ocr-job-row').count()).toBe(jobs);
+     await page.getByRole('button',{name:'Convert PDF to Word',exact:true}).click();}
     else await page.getByTestId('ocr-export-docx-btn').click();
     await expect.poll(()=>downloads.length,{timeout:60000}).toBe(2);
     const docx=await readFile(await downloads.find(d=>d.suggestedFilename().endsWith('.docx'))!.path());
@@ -99,6 +108,13 @@ test('native source uses both commands and both modes with actual paired receipt
   }
  }
  expect(ids.size).toBe(4);
+ // A fresh page load must recover the last user choice, not infer a new mode.
+ await page.reload();
+ const reopen=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Browse Files',exact:true}).click();
+ await(await reopen).setFiles({name:'receipt-native.pdf',mimeType:'application/pdf',buffer:bytes});
+ await expect(page.locator('[data-page="1"] canvas').first()).toBeVisible();
+ await page.getByRole('tab',{name:'File',exact:true}).click();
+ await expect(page.getByTestId('file-word-layout')).toHaveValue('source-layout');
 });
 
 test('native Table Review saves, re-edits, reopens and reverts its source correction',async({page,browser})=>{

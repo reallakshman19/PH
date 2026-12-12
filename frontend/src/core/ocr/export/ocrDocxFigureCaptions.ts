@@ -15,13 +15,16 @@ export function associateDocxFigureCaptions(page:OcrPageResult,ordered:readonly 
   const b=projectRectWithAffineTransform(caption.bbox??caption.rect,transform);
   if(![a.x,a.y,a.width,a.height,b.x,b.y,b.width,b.height].every(Number.isFinite)||a.width<=0||a.height<=0||b.width<=0||b.height<=0)continue;
   const gap=b.y-(a.y+a.height),overlap=Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x);
-  // Caption must lie directly below the figure in the same column.
-  if(gap<0||gap>b.height||overlap<=0)continue;
+  // Measured font envelopes may extend slightly beyond visible ink.
+  // Without native font evidence keep the original strict rule.
+  const size=caption.nativeFontSizePt;
+  const tolerance=typeof size==='number'&&Number.isFinite(size)&&size>0?Math.min(size,b.height)/4:0;
+  if(gap< -tolerance||gap>b.height||overlap<=0)continue;
   const competing=ordered.some(other=>{
    if(other.id===image.id||!imageIds.has(other.id))return false;
    const r=projectRectWithAffineTransform(other.bbox??other.rect,transform);
    const distance=b.y-(r.y+r.height);
-   return distance>=0&&distance<=b.height&&Math.min(r.x+r.width,b.x+b.width)>Math.max(r.x,b.x);
+   return distance>= -tolerance&&distance<=b.height&&Math.min(r.x+r.width,b.x+b.width)>Math.max(r.x,b.x);
   });
   if(!competing)pairs.set(image.id,caption);
  }

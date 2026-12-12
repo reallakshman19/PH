@@ -1,7 +1,7 @@
 import React from 'react';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import {downloadOcrDocx,useOcrWordOptions,chooseOcrWordOption} from '@/core/ocr/export/downloadOcrDocx';
+import {downloadOcrDocx,useOcrWordOptions,chooseOcrWordOption,chooseWordLayout} from '@/core/ocr/export/downloadOcrDocx';
 import {captureDocumentMutationOwner,isDocumentMutationOwnerCurrent} from '@/core/session/mutationOwner';
 import type { OcrDocumentResult } from '@/core/ocr/types';
 import type { OcrDocxSourceOptions } from '@/core/ocr/export/ocrDocxSourceImages';
@@ -12,6 +12,7 @@ export function OcrDocxDownloadButton({result,title,disabled,partial,onStatus,so
  result:OcrDocumentResult|null;title?:string|null;disabled:boolean;partial:boolean;onStatus:(message:string)=>void;source?:OcrDocxSourceOptions;
 }){
  const [busy,setBusy]=React.useState(false);
+ const layoutId=React.useId();
  const {preserveSourcePageGeometry,reflowContinuedTables,deduplicateImageText,continuationCaptionsOutsideTable,downloadReceipt}=useOcrWordOptions();
  const active=React.useRef<AbortController|null>(null);
  React.useEffect(()=>()=>{active.current?.abort();},[result,source?.pdfBytes,source?.pageGraph,source?.sourceFingerprintMismatch]);
@@ -26,7 +27,17 @@ export function OcrDocxDownloadButton({result,title,disabled,partial,onStatus,so
   finally{if(active.current===controller){active.current=null;setBusy(false);}}
  };
  return <div className="flex flex-wrap items-center gap-2">
- <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={preserveSourcePageGeometry} onChange={e=>chooseOcrWordOption('preserveSourcePageGeometry',e.target.checked)} disabled={busy}/> Preserve source page sizes</label>
+ <fieldset className="w-full min-w-0 rounded border border-current/20 p-2 text-xs" disabled={busy} data-testid="ocr-word-layout">
+  <legend className="px-1 font-medium">Word layout</legend>
+  <label className="flex cursor-pointer items-start gap-2 py-1">
+   <input type="radio" name={layoutId} value="source-layout" checked={preserveSourcePageGeometry} onChange={()=>chooseWordLayout('source-layout')} aria-label="Source layout" className="mt-0.5"/>
+   <span><span className="font-medium">Source layout</span><span className="block opacity-75">Preserve source page sizes, tables and positioning.</span></span>
+  </label>
+  <label className="flex cursor-pointer items-start gap-2 py-1">
+   <input type="radio" name={layoutId} value="natural-flow" checked={!preserveSourcePageGeometry} onChange={()=>chooseWordLayout('natural-flow')} aria-label="Natural flow" className="mt-0.5"/>
+   <span><span className="font-medium">Natural flow</span><span className="block opacity-75">Editable paragraphs, flexible tables and pagination.</span></span>
+  </label>
+ </fieldset>
  <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={reflowContinuedTables} onChange={e=>chooseOcrWordOption('reflowContinuedTables',e.target.checked)} disabled={busy}/> Reflow explicitly continued tables</label>
  {reflowContinuedTables&&<label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={continuationCaptionsOutsideTable} onChange={e=>chooseOcrWordOption('continuationCaptionsOutsideTable',e.target.checked)} disabled={busy}/> Keep continuation captions before joined table (not data rows)</label>}
  <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={deduplicateImageText} onChange={e=>chooseOcrWordOption('deduplicateImageText',e.target.checked)} disabled={busy||!preserveSourcePageGeometry}/> Keep image-owned text in image only (editable in OCR review)</label>

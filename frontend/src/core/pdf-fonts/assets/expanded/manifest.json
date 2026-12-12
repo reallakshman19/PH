@@ -208,6 +208,70 @@
       "sourcePath": "hinted/ttf/NotoSansMath/NotoSansMath-Regular.ttf",
       "gitBlobSha1": "268f9ec650e2adcb63c806a9a8ffc224c4bd06f9",
       "license": "noto-ofl.txt"
+    },
+    {
+      "file": "Tinos-Regular.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/tinos/Tinos-Regular.ttf",
+      "gitBlobSha1": "893a1b525962984481aee5ce275516d384eb4865",
+      "license": "tinos-ofl.txt"
+    },
+    {
+      "file": "Tinos-Bold.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/tinos/Tinos-Bold.ttf",
+      "gitBlobSha1": "887fc97a95d30a08190217b6075a5e0a0f92bec7",
+      "license": "tinos-ofl.txt"
+    },
+    {
+      "file": "Tinos-Italic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/tinos/Tinos-Italic.ttf",
+      "gitBlobSha1": "5aed4f3757537bf334ca89dd6893063a3ef9ecc9",
+      "license": "tinos-ofl.txt"
+    },
+    {
+      "file": "Tinos-BoldItalic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/tinos/Tinos-BoldItalic.ttf",
+      "gitBlobSha1": "a9abd086816f68d6eb3672f1d0babd1db1807d4a",
+      "license": "tinos-ofl.txt"
+    },
+    {
+      "file": "Cousine-Regular.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/cousine/Cousine-Regular.ttf",
+      "gitBlobSha1": "e01ff6f05338a180c65ebadb5617f732d941e961",
+      "license": "cousine-ofl.txt"
+    },
+    {
+      "file": "Cousine-Bold.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/cousine/Cousine-Bold.ttf",
+      "gitBlobSha1": "966b5bdb8b94770baa7bb72ac269095946418f80",
+      "license": "cousine-ofl.txt"
+    },
+    {
+      "file": "Cousine-Italic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/cousine/Cousine-Italic.ttf",
+      "gitBlobSha1": "e40f400320afdf8ae0d34181e8ac5e98ca51fc14",
+      "license": "cousine-ofl.txt"
+    },
+    {
+      "file": "Cousine-BoldItalic.ttf",
+      "sourceRepository": "google/fonts",
+      "sourceRevision": "1179807583d55291a13604e30b6affd988d08bb4",
+      "sourcePath": "ofl/cousine/Cousine-BoldItalic.ttf",
+      "gitBlobSha1": "2c8731f8a5ab7aa32b966b162d8dc60993dca8e6",
+      "license": "cousine-ofl.txt"
     }
   ]
 }

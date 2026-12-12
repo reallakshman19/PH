@@ -16,7 +16,7 @@ import { tableDataToHtml,tableDataToTsv } from '../select-box-copy/tableReconstr
 import { readExistingTextPageContentStreams } from '../../adapters/pdf-text/PdfLibExistingTextContentStreams';
 import { readExistingTextScopedProgram } from '../existing-text/existingTextPageProgram';
 import { nativeTableRuns } from './nativeTableRuns';
-import { reconcileCrossCellGlyphs } from './nativeTableGlyphReconciliation';
+import { reconcileCrossCellGlyphs,measureNativeMixedGlyphSizes,applyMeasuredNativeTableTypography } from './nativeTableGlyphReconciliation';
 import { exportWriterDocx } from '../writer-v2/export/writerDocxExporter';
 import { exportOcrDocumentDocx } from '../ocr/export/exportOcrDocumentDocx';
 import { partitionRuledComponents } from '../../../packages/table-pro/src/ruledComponents.js';
@@ -205,4 +205,29 @@ describe('shared disconnected native table query on real PDFs',()=>{
   const lines=[{x1:0,y1:0,x2:100,y2:0},{x1:0,y1:20,x2:100,y2:20},{x1:120,y1:0,x2:120,y2:40}];
   expect(partitionRuledComponents(lines,.5)).toEqual([]);
  });
+});
+
+it('uses real decoded mixed-size glyphs without changing source literals or cell identity',async()=>{
+ const pdf=await PDFDocument.create(),sheet=pdf.addPage([500,400]),font=await pdf.embedFont(StandardFonts.Helvetica);
+ // Two actual text shows at the same baseline; independent physical sizes.
+ const a='Engineering ',b='reading',x=100,y=200;
+ sheet.drawText(a,{font,x,y,size:14});sheet.drawText(b,{font,x:x+font.widthOfTextAtSize(a,14),y,size:10});
+ const bytes=await pdf.save(),program=readExistingTextScopedProgram(await readExistingTextPageContentStreams(bytes,0),undefined,true);
+ const glyphs=program!.shows.flatMap(s=>s.glyphs??[]);
+ const width=font.widthOfTextAtSize(a,14)+font.widthOfTextAtSize(b,10);
+ const [run]=nativeTableRuns([{str:a+b,transform:[14,0,0,14,x,y],width}],0);
+ const measured=measureNativeMixedGlyphSizes([run],glyphs,1);
+ expect(measured).toHaveLength(1);expect(measured[0].text).toBe(a+b);
+ expect(measured[0].sizes[0]).toBeCloseTo(14*4/3,6);expect(measured[0].sizes.at(-1)).toBeCloseTo(10*4/3,6);
+ expect(measureNativeMixedGlyphSizes([run],glyphs.slice(1),1)).toEqual([]);
+ expect(measureNativeMixedGlyphSizes([run],[...glyphs,...glyphs],1)).toEqual([]);
+ expect(measureNativeMixedGlyphSizes([{...run,text:'different literal'}],glyphs,1)).toEqual([]);
+ expect(measureNativeMixedGlyphSizes([run],glyphs,2)[0].sizes[0]).toBeCloseTo(28*4/3,6);
+ const table:import('../ocr/types').OcrTableBlock={id:'t',type:'table',source:'native-pdf',pageIndex:0,rect:{x:80,y:170,width:300,height:50},text:a+b,rows:[{id:'r',cells:[{id:'c',text:a+b,confidence:1,bbox:{x:80,y:170,width:300,height:50},sourceRunIds:[run.id],runs:[{text:a+b}],sourceStyle:{alignment:'left'}}]}]};
+ const before=JSON.stringify(table),result=applyMeasuredNativeTableTypography([table],[run],measured,[1,0,0,-1,0,400])[0];
+ const cell=result.rows[0].cells[0];
+ expect(cell.runs!.map(r=>r.text).join('')).toBe(a+b);expect(cell.runs!.map(r=>r.size)).toEqual([14*4/3,10*4/3]);
+ expect(cell.sourceRunIds).toEqual([run.id]);expect(cell.id).toBe('c');expect(JSON.stringify(table)).toBe(before);
+ expect(applyMeasuredNativeTableTypography([table,table],[run],measured,[1,0,0,-1,0,400])[0]).toBe(table);
+ expect(applyMeasuredNativeTableTypography([table],[run],[],[1,0,0,-1,0,400])[0]).toBe(table);
 });

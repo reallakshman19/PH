@@ -5,6 +5,7 @@ import {PDFDocument,PDFDict,PDFName} from 'pdf-lib';
 import {getDocument} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {loadArchivalFontkit} from '../pdfa/lazyFontkit';
 import {embeddedOpenTypeTypography} from './embeddedOpenTypeTypography';
+import {explicitBundledFaceTypography} from './nativeStandard14Typography';
 import {readNativePageStructure} from './nativePageStructure';
 import {convertOcrDocumentToWriterElements} from '../ocr/ocrDocumentToWriterV2';
 import {exportWriterDocx} from '../writer-v2/export/writerDocxExporter';
@@ -40,5 +41,23 @@ describe('anonymous CID native font identity',()=>{
   for(const len of [0,4,11,12,32])expect(embeddedOpenTypeTypography(bytes.subarray(0,len))).toBeUndefined();
   const corrupted=bytes.slice();new DataView(corrupted.buffer).setUint16(4,65535);
   expect(embeddedOpenTypeTypography(corrupted)).toBeUndefined();
+ });
+});
+
+describe('explicit physical catalog faces without extra PDF.js metadata',()=>{
+ for(const style of ['Regular','Bold','Italic','BoldItalic'] as const)it('preserves the actual IBM Plex Sans '+style+' face through native PDF extraction',async()=>{
+  const bytes=new Uint8Array(readFileSync(resolve(process.cwd(),'src/core/pdf-fonts/assets/ibm-plex/IBMPlexSans-'+style+'.ttf')));
+  const kit=await loadArchivalFontkit(),outline=kit.create(bytes),pdf=await PDFDocument.create();pdf.registerFontkit(kit);
+  if(!outline.postscriptName)throw Error('Physical fixture must declare its PostScript face');
+  const font=await pdf.embedFont(bytes,{subset:true,customName:outline.postscriptName});
+  pdf.addPage([400,500]).drawText('Physical catalog face',{x:40,y:400,font,size:12});
+  const proxy=await getDocument({data:(await pdf.save()).slice(),fontExtraProperties:false,useSystemFonts:true}).promise;
+  try{
+   const page=await readNativePageStructure(await proxy.getPage(1),proxy,new AbortController().signal);
+   expect(page?.blocks.flatMap(b=>b.nativeTextRuns??[])).toContainEqual({text:'Physical catalog face',fontSizePt:12,fontFamily:'IBM Plex Sans',bold:style.includes('Bold'),italic:style.includes('Italic')});
+  }finally{await proxy.destroy();}
+ });
+ it('does not mistake unknown or alternate names for known faces',()=>{
+  for(const name of ['IBMPlexSansCondensed','IBMPlexSans-Light','NotoSansTamil','F3','UnknownFont'])expect(explicitBundledFaceTypography({name})).toBeUndefined();
  });
 });

@@ -1,4 +1,5 @@
 import {embeddedOpenTypeTypography} from './embeddedOpenTypeTypography';
+import {BUNDLED_PDF_FAMILIES} from '../pdf-fonts/fontCatalogMetadata';
 import type {NativeOcrTextRun} from '../ocr/types';
 export type NativeFontTypography=Pick<NativeOcrTextRun,'fontFamily'|'bold'|'italic'>;
 /** Only explicit, resolved Standard-14 base font names. PDF.js generic
@@ -24,6 +25,20 @@ export function embeddedFontTypography(font:unknown):NativeFontTypography|undefi
  const variant=match[2]??'';
  return {fontFamily:family,bold:variant.includes('Bold'),italic:variant.includes('Italic')||variant.includes('Oblique')};
 }
+/** A known explicit physical catalog face remains recognizable if the
+ * PDF.js proxy does not expose optional sanitized font data. Do not infer
+ * families from generic style, prefixes or unknown PostScript names. */
+export function explicitBundledFaceTypography(font:unknown):NativeFontTypography|undefined{
+ if(!font||typeof font!=='object'||!('name' in font)||typeof font.name!=='string')return;
+ const name=font.name.replace(/^[A-Z]{6}\+/u,'').toLowerCase();
+ for(const family of BUNDLED_PDF_FAMILIES){
+  if(!family.nativeRecovery)continue;
+  for(const style of family.styles){
+   const ids=[family.id,family.label].flatMap(base=>style==='Regular'?[base,base+'-Regular']:[base+'-'+style,base+style]);
+   if(ids.some(id=>id.toLowerCase()===name))return {fontFamily:family.label,bold:style.includes('Bold'),italic:style.includes('Italic')};
+  }
+ }
+}
 const typographyCache=new WeakMap<object,NativeFontTypography|undefined>();
 export function readNativeFontTypography(page:object,fontName:string|undefined):NativeFontTypography|undefined{
  if(!fontName)return;
@@ -33,7 +48,7 @@ export function readNativeFontTypography(page:object,fontName:string|undefined):
   const face=objects.get(fontName);
   if(!face||typeof face!=='object')return;
   if(typographyCache.has(face))return typographyCache.get(face);
-  const actual=standard14Typography(face)??embeddedFontTypography(face)??embeddedOpenTypeTypography((face as {data?:unknown}).data);
+  const actual=standard14Typography(face)??embeddedFontTypography(face)??embeddedOpenTypeTypography((face as {data?:unknown}).data)??explicitBundledFaceTypography(face);
   typographyCache.set(face,actual);
   return actual;
  }catch{return undefined;}
