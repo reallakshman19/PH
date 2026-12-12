@@ -5,6 +5,7 @@ import { createSourceBlockGeometryMeasurer } from '../layout/sourceBlockGeometry
 import { sortPageBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
+import {projectSourceColumns} from './sourceColumnProjection';
 import {sourceLeaderProjection} from './sourceLeaderProjection';
 import {projectSourceCellInk} from './sourceCellInkProjection';
 import {projectSourceMultilineCellOrigin} from './sourceMultilineCellOrigin';
@@ -29,6 +30,8 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const entries=buildPhysicalExportEntries(canonical);
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
  const furniture=inferRunningFurniture(source.result.pages);
+ const columnPlans=options.preserveSourcePageGeometry?projectSourceColumns(source.result.pages):new Map();
+ for(const [page,plan] of columnPlans)furniture.set(page,plan);
  const layoutPages=source.result.pages.map(page=>{
   const f=furniture.get(page),remove=options.preserveSourcePageGeometry?f?.ids:f?.duplicateIds;
   const projected=remove?.size?{...page,blocks:page.blocks.filter(b=>!remove.has(b.id))}:page;
@@ -108,7 +111,9 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   const measured=element.type==='imageBox'?page.sourceImageRegions?.[Number(element.id.split(':').at(-1))]:sourceBlock?.rect;
   if(!measured)return [];
   const projected=projectRectWithAffineTransform(measured,page.viewportTransform);
-  return [[element.id,sourceBlock&&sourcePage&&element.type!=='imageBox'?(geometryMeasurers?.get(entry.sourcePageIndex)?.(sourceBlock,projected)??projected):projected] as const];
+  const rect=sourceBlock&&sourcePage&&element.type!=='imageBox'?(geometryMeasurers?.get(entry.sourcePageIndex)?.(sourceBlock,projected)??projected):projected;
+  const column=columnPlans.get(originalByIndex.get(entry.sourcePageIndex))?.columns.get(sourceBlock?.id??'');
+  return [[element.id,{...rect,...(column!==undefined?{sourceColumn:column}:{})}] as const];
  }));
  if(options.preserveSourcePageGeometry&&furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
  const duplicateFurnitureCount=[...furniture.values()].reduce((count,item)=>count+item.duplicateIds.size,0);

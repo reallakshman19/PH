@@ -28,6 +28,8 @@ export interface PortableInlineText {
 }
 
 export interface PortableBlockSource {
+  /** Source-layout only, measured physical column membership. */
+  sourceColumn?:0|1;
   elementId?: string;
   elementType?: WriterElementKind;
   pageIndex?: number;

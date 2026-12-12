@@ -1,12 +1,12 @@
 import {fitSourceTableLineBoxes,fitSourceParagraphAdvances,fitSourceVerticalInsets} from './sourceTableLineBoxes';
 import type {PortableExportBlock,PortableTableBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
-export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number;exactNativeLines?:boolean;repeatedMarker?:boolean;lineAdvances?:readonly {text:string;width:number}[]}
+export interface SourceBlockRect extends PdfRect {sourceColumn?:0|1;laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number;exactNativeLines?:boolean;repeatedMarker?:boolean;lineAdvances?:readonly {text:string;width:number}[]}
 /** Keep native Word flow editable. Apply measured horizontal indentation and
  * table width; vertical gaps are only between consecutive nonoverlapping
  * measured blocks, never invented absolute positioning. */
 export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:ReadonlyMap<string,SourceBlockRect>,setups:readonly (WriterPageSetupV2|undefined)[],loadedFonts?:ReadonlyMap<string,string>):PortableExportBlock[]{
- let previous:{page:number;bottom:number;extraLeading:number}|undefined;
+ let previous:{page:number;bottom:number;extraLeading:number;column?:0|1}|undefined;
  const seen=new Set<string>();
  let pendingSourcePage:number|undefined;
  const bodyRects=new Map<number,PdfRect[]>();
@@ -19,19 +19,23 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   if(!block.elementId||block.pageIndex===undefined||seen.has(block.elementId))return block;
   const r=rects.get(block.elementId),s=setups[block.pageIndex];if(!r||!s||r.width<=0||r.height<=0)return block;
   seen.add(block.elementId);
-  const usable=s.width-s.marginLeft-s.marginRight;
-  const left=Math.max(0,Math.min(usable,r.x-s.marginLeft));
+  const columns=s.sourceDocxColumns,column=columns?r.sourceColumn:undefined;
+  const columnLeading=column===1&&(previous?.page!==block.pageIndex||previous.column!==1);
+  if(column!==undefined){block={...block,sourceColumn:column};if(previous?.column!==column)previous=undefined;}
+  const usable=column!==undefined&&columns?columns.width:s.width-s.marginLeft-s.marginRight;
+  const origin=column!==undefined&&columns?(column===0?columns.left:columns.right):s.marginLeft;
+  const left=Math.max(0,Math.min(usable,r.x-origin));
   // A physically disjoint lateral or vertical image can retain its source
   // anchor. Captioned or intersecting content remains in normal flow.
   const body=bodyRects.get(block.pageIndex)??[];
-  if(block.type==='image'&&!block.caption&&!block.keepWithSourceCaption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height||r.x+r.width<=b.x||r.x>=b.x+b.width)){
+  if(column===undefined&&block.type==='image'&&!block.caption&&!block.keepWithSourceCaption&&body.length&&r.x>=0&&r.y>=0&&r.x+r.width<=s.width&&r.y+r.height<=s.height&&body.every(b=>r.y+r.height<=b.y||r.y>=b.y+b.height||r.x+r.width<=b.x||r.x>=b.x+b.width)){
    return {...block,sourceAnchor:{x:r.x,y:r.y},sourceIndent:undefined,sourceBefore:undefined};
   }
-  const pageLeading=pendingSourcePage===block.pageIndex;
+  const pageLeading=pendingSourcePage===block.pageIndex||columnLeading;
   pendingSourcePage=undefined;
   const gap=previous?.page===block.pageIndex?Math.max(0,r.y-previous.bottom-previous.extraLeading):Math.max(0,r.y-s.marginTop);
   const advances=previous?.page!==block.pageIndex||r.y+r.height>=previous.bottom;
-  if(advances)previous={page:block.pageIndex,bottom:r.y+r.height,extraLeading:0};
+  if(advances)previous={page:block.pageIndex,bottom:r.y+r.height,extraLeading:0,column};
   if(block.type==='paragraph'||block.type==='heading'){
    const available=usable-left;
    // A reconstructed source line already has a physical width. Word rounds
@@ -39,7 +43,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    // one measured line envelope of spare blank right margin only when the
    // source occupies the lane and no other measured block claims that space.
    // This does not shrink any font or override an adjacent column boundary.
-   const reserve=r.laneRight===undefined&&(r.lineCount??0)>1&&r.lineInkHeight&&r.width+r.lineInkHeight>=available?
+   const reserve=column===undefined&&r.laneRight===undefined&&(r.lineCount??0)>1&&r.lineInkHeight&&r.width+r.lineInkHeight>=available?
     Math.max(0,Math.min(r.exactNativeLines?s.marginRight:r.lineInkHeight,s.marginRight)):0;
    const width=Math.max(1,Math.min(available+reserve,r.laneRight===undefined?available+reserve:Math.max(r.width,r.laneRight-r.x)));
    const maxFont=Math.max(0,...block.children.map(run=>run.style.fontSize??0));

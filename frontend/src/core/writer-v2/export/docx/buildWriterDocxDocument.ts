@@ -2,6 +2,7 @@ import { throwIfAborted } from '../../../cancellation/operationCancellation';
 import { writerFooterAppearance, WRITER_FOOTER_BOTTOM, WRITER_FOOTER_MIN_BOTTOM_MARGIN, WRITER_FOOTER_SEPARATOR } from '../../writerRunningFooter';
 import {
   AlignmentType,
+  ColumnBreak,
   BorderStyle,
   Header,
   Footer,
@@ -68,10 +69,13 @@ export async function buildWriterDocxDocument(
   const clearance=(points:number)=>new Paragraph({spacing:{before:0,after:0,line:Math.max(1,ptToTwip(points)),lineRule:LineRuleType.EXACT},keepNext:true});
   const flush=()=>{if(!children.length)children.push(new Paragraph(''));sections.push({children,setup});children=[];};
   throwIfAborted(input.signal,'build Word sections');
-  let nextTextPageBreak=false,consumedImageIndex=-1;
+  let nextTextPageBreak=false,consumedImageIndex=-1,activeColumn=0;
   for (const [blockIndex,block] of input.blocks.entries()) {
     if(blockIndex===consumedImageIndex)continue;
     throwIfAborted(input.signal,'build Word content');
+    if(setup?.sourceDocxColumns&&block.sourceColumn===1&&activeColumn===0){
+      children.push(new Paragraph({children:[new ColumnBreak()],spacing:{before:0,after:0,line:1,lineRule:LineRuleType.EXACT}}));activeColumn=1;
+    }
     if (block.type === 'paragraph'||block.type==='heading') {
       // Word can suppress paragraph spacing at the beginning of a page.
       // Explicit measured clearance retains the physical source top gap.
@@ -112,8 +116,8 @@ export async function buildWriterDocxDocument(
       // Yield at physical page boundaries to allow UI cancellation.
       if(input.signal){await new Promise<void>(resolve=>setTimeout(resolve,0));throwIfAborted(input.signal,'build Word pages');}
       const next=setupAt(block.toPageIndex);
-      if(input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&sectionLayoutKey(next)!==sectionLayoutKey(setup)){
-        flush();setup=next;
+      if(input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&(!!setup?.sourceDocxColumns||!!next?.sourceDocxColumns||sectionLayoutKey(next)!==sectionLayoutKey(setup))){
+        flush();setup=next;activeColumn=0;
       }else if(input.sourceFlowBoundaries&&!input.sourcePageSetups&&block.fromPageIndex!==block.toPageIndex&&
         (input.blocks[blockIndex+1]?.type==='paragraph'||input.blocks[blockIndex+1]?.type==='heading')&&
         input.blocks[blockIndex-1]?.type!=='pageBreak'&&children.length){
@@ -231,6 +235,7 @@ export async function buildWriterDocxDocument(
       return {
         properties: {
           page: createDocxPageProperties(setup),
+          ...(setup?.sourceDocxColumns?{column:{count:2,equalWidth:true,space:ptToTwip(setup.sourceDocxColumns.gap)}}:{}),
         },
         ...(runningHeader ? {
           headers: { default: new Header({ children: [new Paragraph({

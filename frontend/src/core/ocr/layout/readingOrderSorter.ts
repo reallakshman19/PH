@@ -195,7 +195,7 @@ function sortByRowBaselineThenX(
 /** A persistent body gutter can survive a short running header/footer that
  * crosses it. Require simultaneous, broad prose on both sides and reject
  * a crossing body object. Complex bands stay with the existing XY-cut. */
-function edgeSeparatedColumns(items:SpatialItem[],minGutter:number,vTolerance:number,spanningRatio:number){
+function edgeSeparatedColumnGroups(items:SpatialItem[],minGutter:number,vTolerance:number,spanningRatio:number){
  if(items.length<6)return;
  const minX=Math.min(...items.map(i=>i.x)),maxX=Math.max(...items.map(i=>i.right)),width=maxX-minX;
  if(!Number.isFinite(width)||width<=0)return;
@@ -226,7 +226,19 @@ function edgeSeparatedColumns(items:SpatialItem[],minGutter:number,vTolerance:nu
  const trailing=[...after,...left.filter(i=>i.y>=bottom+vTolerance),...right.filter(i=>i.y>=bottom+vTolerance)];
  const edges=new Set([...leading,...trailing]);
  // Preserve more complex multi-lane arrangements inside either side.
- return [...sortByRowBaselineThenX(leading,vTolerance),...sortByRowBaselineThenX(left.filter(i=>!edges.has(i)),vTolerance),...sortByRowBaselineThenX(right.filter(i=>!edges.has(i)),vTolerance),...sortByRowBaselineThenX(trailing,vTolerance)];
+ return {before:sortByRowBaselineThenX(leading,vTolerance),left:sortByRowBaselineThenX(left.filter(i=>!edges.has(i)),vTolerance),right:sortByRowBaselineThenX(right.filter(i=>!edges.has(i)),vTolerance),after:sortByRowBaselineThenX(trailing,vTolerance)};
+}
+
+function edgeSeparatedColumns(items:SpatialItem[],minGutter:number,vTolerance:number,spanningRatio:number){
+ const g=edgeSeparatedColumnGroups(items,minGutter,vTolerance,spanningRatio);
+ return g?[...g.before,...g.left,...g.right,...g.after]:undefined;
+}
+
+/** Measured source lanes for consumers of the existing shared reading-order kernel. */
+export function measureEdgeSeparatedColumns(page:OcrPageResult){
+ const transform=cloneOcrAffineTransform(page.viewportTransform);
+ if(!transform||page.geometryProvenance!=='pdf-user-space-v2')return;
+ return edgeSeparatedColumnGroups(page.blocks.map(b=>toSpatialItem(b,transform)),12,4,.65);
 }
 
 /** Recheck the final native paragraph geometry after physical line grouping.
