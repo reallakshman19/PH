@@ -7,6 +7,7 @@ import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import {collectOcrDocxMathGroups} from './ocrDocxMathGroups';
 import {projectSourceColumns} from './sourceColumnProjection';
+import {projectRasterSourceColumns} from './rasterColumnProjection';
 import {sourceLeaderProjection} from './sourceLeaderProjection';
 import {projectSourceCellInk} from './sourceCellInkProjection';
 import {projectSourceMultilineCellOrigin} from './sourceMultilineCellOrigin';
@@ -34,6 +35,11 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const ordinal=new Map(entries.map((entry,index)=>[entry.sourcePageIndex,index]));
  const furniture=inferRunningFurniture(source.result.pages);
  const columnPlans=options.preserveSourcePageGeometry?projectSourceColumns(source.result.pages):new Map();
+ if(options.preserveSourcePageGeometry)for(const page of source.result.pages){
+  if(columnPlans.has(page))continue;
+  const plan=projectRasterSourceColumns(page,furniture.get(page));
+  if(plan)columnPlans.set(page,plan);
+ }
  for(const [page,plan] of columnPlans)furniture.set(page,plan);
  const layoutPages=source.result.pages.map(page=>{
   const f=furniture.get(page),remove=options.preserveSourcePageGeometry?f?.ids:f?.duplicateIds;
@@ -118,7 +124,8 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
   const column=columnPlans.get(originalByIndex.get(entry.sourcePageIndex))?.columns.get(sourceBlock?.id??'');
   return [[element.id,{...rect,...(column!==undefined?{sourceColumn:column}:{})}] as const];
  }));
- if(options.preserveSourcePageGeometry&&furniture.size)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniture.size+' source pages.');
+ const furniturePages=[...furniture.values()].filter(f=>f.ids.size>0).length;
+ if(options.preserveSourcePageGeometry&&furniturePages)warnings.push('Repeated page furniture reconstructed as editable Word headers and footers from '+furniturePages+' source pages.');
  const duplicateFurnitureCount=[...furniture.values()].reduce((count,item)=>count+item.duplicateIds.size,0);
  if(duplicateFurnitureCount)warnings.push(duplicateFurnitureCount+' coincident duplicate page-furniture reading(s) omitted from Word projection; original OCR evidence retained.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');

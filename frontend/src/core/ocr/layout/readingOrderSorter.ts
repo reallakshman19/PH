@@ -195,7 +195,7 @@ function sortByRowBaselineThenX(
 /** A persistent body gutter can survive a short running header/footer that
  * crosses it. Require simultaneous, broad prose on both sides and reject
  * a crossing body object. Complex bands stay with the existing XY-cut. */
-function edgeSeparatedColumnGroups(items:SpatialItem[],minGutter:number,vTolerance:number,spanningRatio:number){
+function edgeSeparatedColumnGroups(items:SpatialItem[],minGutter:number,vTolerance:number,spanningRatio:number,allowUnobstructed=false){
  if(items.length<6)return;
  const minX=Math.min(...items.map(i=>i.x)),maxX=Math.max(...items.map(i=>i.right)),width=maxX-minX;
  if(!Number.isFinite(width)||width<=0)return;
@@ -209,7 +209,7 @@ function edgeSeparatedColumnGroups(items:SpatialItem[],minGutter:number,vToleran
  const left=items.filter(i=>i.right<=cut);
  const right=items.filter(i=>i.right>cut&&i.x>=cut);
  const crossing=items.filter(i=>i.x<cut&&i.right>cut);
- if(!crossing.length)return; // Existing XY-cut already handles unobstructed gutters.
+ if(!crossing.length&&!allowUnobstructed)return; // Existing XY-cut already orders unobstructed gutters.
  const wideLeft=broad.filter(i=>i.right<=cut),wideRight=broad.filter(i=>i.right>cut&&i.x>=cut);
  if(wideLeft.length<3||wideRight.length<3||!left.length||!right.length)return;
  if(Math.min(...right.map(i=>i.x))-Math.max(...left.map(i=>i.right))<minGutter)return;
@@ -239,6 +239,14 @@ export function measureEdgeSeparatedColumns(page:OcrPageResult){
  const transform=cloneOcrAffineTransform(page.viewportTransform);
  if(!transform||page.geometryProvenance!=='pdf-user-space-v2')return;
  return edgeSeparatedColumnGroups(page.blocks.map(b=>toSpatialItem(b,transform)),12,4,.65);
+}
+
+/** Source consumers can measure the same persistent gutter without requiring
+ * a crossing header. Reading-order behavior itself remains unchanged. */
+export function measureBodyColumnGroups(page:OcrPageResult){
+ const transform=cloneOcrAffineTransform(page.viewportTransform);
+ if(!transform||page.geometryProvenance!=='pdf-user-space-v2')return;
+ return edgeSeparatedColumnGroups(page.blocks.map(b=>toSpatialItem(b,transform)),12,4,.65,true);
 }
 
 /** Recheck the final native paragraph geometry after physical line grouping.
