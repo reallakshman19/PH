@@ -214,3 +214,9 @@ describe('physical row budget without horizontal compression',()=>{
  it('GF1 preserves original horizontal and source style',()=>{const s={padding:6,sourceInsets:{left:1,right:2,top:4}};const before=JSON.stringify(s);expect(fitSourceVerticalInsets(12,20,s)?.sourceInsets).toEqual({left:1,right:2,top:4,bottom:4});expect(JSON.stringify(s)).toBe(before);});
  it('GF2 nonfinite and nonpositive budgets return no projection',()=>{expect(fitSourceVerticalInsets(NaN,20,undefined)).toBeUndefined();expect(fitSourceVerticalInsets(1,0,undefined)).toBeUndefined();});
 });
+
+it('CF: measured physical row keeps horizontal padding when vertical space is tighter',()=>{
+ const table:PortableTableBlock={type:'table',elementId:'table',pageIndex:0,columnWidths:[100],rows:[{minHeight:18,cells:[{width:100,rowSpan:1,style:{padding:6,sourceInsets:{top:2}},children:[para('cell')]}]}]};
+ const fixed=applySourceBlockLayout([table],map([['table',{x:100,y:100,width:100,height:18}]]),[setup])[0] as PortableTableBlock;
+ const style=fixed.rows[0].cells[0].style!;expect(style.padding).toBe(6);expect(style.sourceInsets?.top).toBe(2);expect(style.sourceInsets?.bottom).toBeLessThan(6);expect(table.rows[0].cells[0].style?.sourceInsets).toEqual({top:2});
+});

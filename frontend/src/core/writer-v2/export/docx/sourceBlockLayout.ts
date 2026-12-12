@@ -1,4 +1,4 @@
-import {fitSourceTableLineBoxes,fitSourceParagraphAdvances} from './sourceTableLineBoxes';
+import {fitSourceTableLineBoxes,fitSourceParagraphAdvances,fitSourceVerticalInsets} from './sourceTableLineBoxes';
 import type {PortableExportBlock} from './types';
 import type {PdfRect,WriterPageSetupV2} from '../../types';
 export interface SourceBlockRect extends PdfRect {laneRight?:number;linePitch?:number;lineCount?:number;lineInkHeight?:number;hangingBodyX?:number;exactNativeLines?:boolean;repeatedMarker?:boolean;lineAdvances?:readonly {text:string;width:number}[]}
@@ -53,10 +53,14 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   }
   if(block.type==='image')return {...block,sourceIndent:left,sourceBefore:gap};
   if(block.type==='table'&&r.width<=usable+.5&&left+r.width<=usable+.5)return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map(row=>({...row,cells:row.cells.map(cell=>{
+   const fitted=fitSourceTableLineBoxes(cell,row.minHeight,loadedFonts);
+   if(fitted!==cell||!Number.isFinite(row.minHeight)||(cell.rowSpan??1)>1||cell.children.some(c=>c.type!=='paragraph'))return fitted;
+   // The old rough fallback reduced all four margins, changing line wrap
+   // before the measured fit. Limit it to unknown vertical clearance.
    const paragraphs=cell.children.filter(c=>c.type==='paragraph');
    const height=paragraphs.reduce((total,p)=>total+Math.max(1,...p.children.map(c=>c.style.fontSize??cell.style?.fontSize??11))*Math.max(1,p.children.map(c=>c.text).join('').split('\n').length),0);
-   const padding=Number.isFinite(row.minHeight)&&!cell.rowSpan?Math.min(cell.style?.padding??6,Math.max(0,(row.minHeight!-height)/2)):cell.style?.padding;
-   return fitSourceTableLineBoxes({...cell,style:{...cell.style,padding}},row.minHeight,loadedFonts);
+   const vertical=fitSourceVerticalInsets(height,row.minHeight!,cell.style);
+   return vertical?{...cell,style:{...cell.style,...vertical}}:cell;
   })}))};
   return block;
  });

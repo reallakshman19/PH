@@ -24,7 +24,7 @@ export function cellRetryReading(page:OcrPageResult,rect:PdfRect):string|undefin
 }
 /** Explicit review action only. The normal Save corrections flow remains
  * responsible for committing a draft. Never apply to a foreign or covered slot. */
-export function useCellRetryReading(model:OcrTableReviewModel,tableId:string,cellId:string,text:string):OcrTableReviewModel{
+export function applyCellRetryReading(model:OcrTableReviewModel,tableId:string,cellId:string,text:string):OcrTableReviewModel{
  if(model.sourceBlockId!==tableId||!text.trim())return model;
  const headers=model.columns.flatMap((c,i)=>c.sourceCellId===cellId?[i]:[]);
  const cells=model.rows.flatMap(row=>row.cells.filter(c=>c.sourceCellId===cellId&&!c.mergedInto));

@@ -62,7 +62,7 @@ export function OcrCellRetry({table,pdfBytes,documentFingerprint,onUse}:{table:O
    {active?.text&&<div className="mt-2 space-y-1">
     <p className="whitespace-pre-wrap break-words" data-testid="ocr-cell-retry-reading">{active.text}</p>
     <p>Engine: {active.engine}</p>
-    <Button type="button" size="sm" onClick={()=>{if(isDocumentMutationOwnerCurrent(active.owner)&&!useOcrStore.getState().sourceFingerprintMismatch){onUse(cell.id,active.text!);setAttempt(null);}}}>Use in table draft</Button>
+    <Button type="button" size="sm" onClick={()=>{if(isDocumentMutationOwnerCurrent(active.owner)&&!useOcrStore.getState().sourceFingerprintMismatch&&useOcrStore.getState().correctedResult?.documentFingerprint===documentFingerprint){onUse(cell.id,active.text!);setAttempt(null);}}}>Use in table draft</Button>
    </div>}
   </>}
  </details>;
