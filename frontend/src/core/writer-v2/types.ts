@@ -136,7 +136,7 @@ export interface WriterPageSetupV2 {
   footerPageNumbers?: boolean;
   sourceDocxFooter?:WriterSourceDocxFooter;
   /** Export-only native two-column geometry in source points. */
-  sourceDocxColumns?:{left:number;right:number;width:number;rightWidth?:number;gap:number};
+  sourceDocxColumns?:{left:number;right:number;width:number;rightWidth?:number;gap:number;bandTop?:number};
   /** Export-only measured native running-header placement. */
   sourceDocxHeader?:{top:number;bottom:number;left:number;right:number;fontSize?:number;fontFamily?:string;bold?:boolean;italic?:boolean};
   pageTemplate?: WriterPageTemplateOptions;
