@@ -40,7 +40,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   const advances=!previous||previous.page!==pageIndex||r.y+r.height>=previous.bottom;
   if(advances)previous={page:pageIndex,bottom:r.y+r.height,extraLeading:0,column};
   if(block.type==='paragraph'||block.type==='heading'){
-   block=fitRasterTypography(block,r.rasterText,usable-left);
+   block=fitRasterTypography(block,r.rasterText,usable-left,loadedFonts);
    const available=usable-left;
    // A reconstructed source line already has a physical width. Word rounds
    // font sizes and may choose a metrically different installed face. Permit
@@ -65,7 +65,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
    // Debit only the next existing source whitespace, never force row height.
    if(advances&&previous)previous.extraLeading=estimateSourceTableOverflow(block);
    return {...block,sourceWidth:r.width,sourceIndent:left,sourceBefore:gap,rows:block.rows.map((row,ri)=>({...row,cells:row.cells.map((cell,ci)=>{
-   cell=fitRasterCell(cell,r.rasterCells?.[ri]?.[ci]);
+   cell=fitRasterCell(cell,r.rasterCells?.[ri]?.[ci],loadedFonts);
    const fitted=fitSourceTableLineBoxes(cell,row.minHeight,loadedFonts);
    if(fitted!==cell||!Number.isFinite(row.minHeight)||(cell.rowSpan??1)>1||cell.children.some(c=>c.type!=='paragraph'))return fitted;
    // The old rough fallback reduced all four margins, changing line wrap

@@ -65,22 +65,25 @@ export async function exportWriterDocx(
     return block;
   });
   const reflow=input.sourceTableContinuations?.length&&!input.sourcePageSetups?reflowContinuedSourceTables(prepared,input.sourceTableContinuations,input.sourceContinuationCaptionsOutsideTable):{blocks:prepared,joined:0};
-  const loadedFonts=input.sourcePageSetups&&input.sourceRects?await prepareSourceLayoutFonts(reflow.blocks):undefined;
+  // Bind witnessed math before typography so a measured line reflow cannot
+  // invalidate a valid literal span. The existing renderer still rechecks it.
+  const semanticBlocks=reflow.blocks.map(block=>{
+    const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;
+    if(block.type!=='paragraph')return block;
+    const text=block.children.map(run=>run.text).join('');
+    if(equationText&&text===equationText)return {...block,equationText};
+    const math=block.elementId?input.sourceMathProjections?.get(block.elementId):undefined;
+    return math&&text===math.text?{...block,sourceMath:math}:block;
+  });
+  const loadedFonts=input.sourcePageSetups&&input.sourceRects?await prepareSourceLayoutFonts(semanticBlocks):undefined;
   const blocks=(()=>{
     try{
       throwIfAborted(input.signal,'measure Word source fonts');
-      return input.sourcePageSetups&&input.sourceRects?applySourceBlockLayout(reflow.blocks,input.sourceRects,input.sourcePageSetups,loadedFonts?.families):reflow.blocks;
+      return input.sourcePageSetups&&input.sourceRects?applySourceBlockLayout(semanticBlocks,input.sourceRects,input.sourcePageSetups,loadedFonts?.families):semanticBlocks;
     }finally{loadedFonts?.release();}
   })();
   const documentResult = await buildWriterDocxDocument({
-    blocks: blocks.map(block=>{
-      const equationText=block.elementId?input.sourceEquations?.get(block.elementId):undefined;
-      if(block.type!=='paragraph')return block;
-      const text=block.children.map(run=>run.text).join('');
-      if(equationText&&text===equationText)return {...block,equationText};
-      const math=block.elementId?input.sourceMathProjections?.get(block.elementId):undefined;
-      return math&&text===math.text?{...block,sourceMath:math}:block;
-    }),
+    blocks,
     assets: createWriterDocxAssetResolver(input.assets),
     title: input.title,
     pageSetup: input.documentMeta?.pageSetup,

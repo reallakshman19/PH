@@ -9,7 +9,7 @@ const valid=(b:PdfRect)=>[b.x,b.y,b.width,b.height].every(Number.isFinite)&&b.wi
 const within=(a:PdfRect,b:PdfRect)=>b.x>=a.x-.1&&b.y>=a.y-.1&&b.x+b.width<=a.x+a.width+.1&&b.y+b.height<=a.y+a.height+.1;
 /** Physical raster measurements are not native font identities. They are
  * consumed only by Layout; original source readings and Flow stay intact. */
-export function createRasterTypographyEvidence(page:OcrPageResult){
+export function createRasterTypographyEvidence(page:OcrPageResult):(block:OcrAnyBlock)=>{rasterText?:RasterTextEvidence;rasterCells?:Array<Array<RasterCellEvidence|undefined>>}{
  const t=page.viewportTransform;
  if(page.pageType!=='scanned'||page.geometryProvenance!=='pdf-user-space-v2'||!t)return ()=>({});
  const words=new Map((page.words??[]).map(w=>[w.id,w])),lines=new Map((page.lines??[]).map(l=>[l.id,l]));

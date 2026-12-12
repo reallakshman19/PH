@@ -10,6 +10,7 @@ import {collectOcrDocxMathGroups} from './ocrDocxMathGroups';
 import {projectSourceColumns} from './sourceColumnProjection';
 import {projectRasterSourceColumns,orderRasterRegions} from './rasterColumnProjection';
 import {reconcileRasterProse} from '../layout/rasterRegionModel';
+import {projectRasterHeadings} from '../layout/rasterHeadingProjection';
 import {associateDocxFigureCaptions} from './ocrDocxFigureCaptions';
 import {sourceLeaderProjection} from './sourceLeaderProjection';
 import {projectSourceCellInk} from './sourceCellInkProjection';
@@ -33,7 +34,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const visual=await collectOcrDocxSourceImages(canonical,options);
  // Image custody is resolved in original coordinates before selecting the
  // corrected analysis plane for text/table layout.
- const analysisPages=visual.result.pages.map(projectScanAnalysisPage).map(reconcileRasterProse).map(orderRasterRegions);
+ const analysisPages=visual.result.pages.map(projectScanAnalysisPage).map(reconcileRasterProse).map(projectRasterHeadings).map(orderRasterRegions);
  const correctedCount=analysisPages.filter((p,i)=>p!==visual.result.pages[i]).length;
  const grouped=await collectOcrDocxMathGroups({...visual.result,pages:analysisPages},options);
  const source={...visual,result:grouped.result,warnings:[...visual.warnings,...grouped.warnings]};
