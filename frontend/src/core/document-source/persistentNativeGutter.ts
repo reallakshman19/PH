@@ -16,10 +16,28 @@ export function persistentNativeGutter(rows:readonly (readonly RunBox[])[]){
   });
  });
  const bands=gaps.flatMap(g=>{
-  const center=(g.lo+g.hi)/2,matching=gaps.filter(h=>h.lo<=center&&h.hi>=center).sort((a,b)=>a.y-b.y);
-  const groups:typeof matching[]=[];
-  for(const h of matching){const last=groups.at(-1);if(last&&h.y-last.at(-1)!.y<=3*Math.max(h.size,last.at(-1)!.size))last.push(h);else groups.push([h]);}
-  return groups.flatMap(group=>new Set(group.map(h=>h.y)).size>=3?[{center,top:group[0].y-2*group[0].size,bottom:group.at(-1)!.y+2*group.at(-1)!.size}]:[]);
+  const center=(g.lo+g.hi)/2;
+  // Extend a witnessed gutter through staggered body baselines, not across
+  // a spanning run. This also separates a short heading next to wide prose.
+  const groups:{y:number;size:number}[][]=[];
+  let group:{y:number;size:number}[]=[];
+  for(const row of rows){
+   if(!row.length)continue;
+   const broad=row.filter(p=>p.height>0&&p.box.width>=8*p.height);
+   if(broad.some(p=>p.box.x<center&&right(p.box)>center)){
+    if(group.length)groups.push(group);group=[];continue;
+   }
+   if(!broad.length)continue;
+   const y=row[0].baseline,size=Math.max(...row.map(p=>p.height)),last=group.at(-1);
+   if(last&&y-last.y>3*Math.max(size,last.size)){groups.push(group);group=[];}
+   group.push({y,size});
+  }
+  if(group.length)groups.push(group);
+  return groups.flatMap(group=>{
+   const top=group[0].y,bottom=group.at(-1)!.y;
+   const matching=gaps.filter(h=>h.lo<=center&&h.hi>=center&&h.y>=top&&h.y<=bottom);
+   return new Set(matching.map(h=>h.y)).size>=3?[{center,top:top-group[0].size,bottom:bottom+group.at(-1)!.size}]:[];
+  });
  });
  return (a:RunBox,b:RunBox)=>bands.some(g=>a.baseline>=g.top&&a.baseline<=g.bottom&&right(a.box)<=g.center&&b.box.x>=g.center);
 }
