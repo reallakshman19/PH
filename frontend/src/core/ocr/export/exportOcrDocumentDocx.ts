@@ -8,7 +8,9 @@ import { sourceDocxPageSetup } from './ocrDocxPageSetup';
 import {projectScanAnalysisPage} from './scanAnalysisProjection';
 import {collectOcrDocxMathGroups} from './ocrDocxMathGroups';
 import {projectSourceColumns} from './sourceColumnProjection';
-import {projectRasterSourceColumns} from './rasterColumnProjection';
+import {projectRasterSourceColumns,orderRasterRegions} from './rasterColumnProjection';
+import {reconcileRasterProse} from '../layout/rasterRegionModel';
+import {associateDocxFigureCaptions} from './ocrDocxFigureCaptions';
 import {sourceLeaderProjection} from './sourceLeaderProjection';
 import {projectSourceCellInk} from './sourceCellInkProjection';
 import {projectSourceMultilineCellOrigin} from './sourceMultilineCellOrigin';
@@ -31,7 +33,7 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  const visual=await collectOcrDocxSourceImages(canonical,options);
  // Image custody is resolved in original coordinates before selecting the
  // corrected analysis plane for text/table layout.
- const analysisPages=visual.result.pages.map(projectScanAnalysisPage);
+ const analysisPages=visual.result.pages.map(projectScanAnalysisPage).map(reconcileRasterProse).map(orderRasterRegions);
  const correctedCount=analysisPages.filter((p,i)=>p!==visual.result.pages[i]).length;
  const grouped=await collectOcrDocxMathGroups({...visual.result,pages:analysisPages},options);
  const source={...visual,result:grouped.result,warnings:[...visual.warnings,...grouped.warnings]};
@@ -136,6 +138,9 @@ export async function exportOcrDocumentDocx(result:OcrDocumentResult,title?:stri
  if(duplicateFurnitureCount)warnings.push(duplicateFurnitureCount+' coincident duplicate page-furniture reading(s) omitted from Word projection; original OCR evidence retained.');
  if(sourcePageSetups?.some(setup=>!setup))warnings.push('Some source sheet dimensions are unavailable or too small for existing Word margins; those pages use the current Word layout.');
  // Require the associated caption to remain the actual next projected block.
+ for(const [index,page] of layoutOrderByIndex){
+  for(const [id,caption] of associateDocxFigureCaptions(page,page.blocks,new Set(orderedImages.filter(image=>image.pageIndex===index).map(image=>image.id))))source.captionPairs.set(id,caption.id);
+ }
  const sourceCaptionedImages=new Set<string>();
  for(const image of orderedImages){
   const page=layoutOrderByIndex.get(image.pageIndex);

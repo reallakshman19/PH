@@ -9,7 +9,7 @@ type Furniture=Omit<SourceColumnPlan,'columns'>;
  * projection handles witnessed two-lane pages, including a single page
  * without running furniture. Unknown spanning blocks stay in normal text.
  * Never label raster readings as native glyphs or remove unproven headings. */
-export function projectRasterSourceColumns(page:OcrPageResult,furniture?:Furniture):SourceColumnPlan|undefined{
+function legacyRasterSourceColumns(page:OcrPageResult,furniture?:Furniture):SourceColumnPlan|undefined{
  if(page.pageType!=='scanned'||page.geometryProvenance!=='pdf-user-space-v2'||!page.viewportTransform)return;
  const width=page.width,height=page.height;
  if(typeof width!=='number'||typeof height!=='number'||!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)return;
@@ -45,3 +45,27 @@ export function projectRasterSourceColumns(page:OcrPageResult,furniture?:Furnitu
  for(const i of lanes.right)columns.set(i.block.id,1);
  return {ids,duplicateIds:new Set(furniture?.duplicateIds??[]),columns,setup:{...furniture?.setup,marginLeft:left,marginRight,marginTop,sourceDocxColumns:{left,right,width:columnWidth,gap}}};
 }
+
+import {rasterBodyPlan} from '../layout/rasterRegionModel';
+/** Project the common line-derived region model into native Word columns.
+ * Keep measured unequal widths and edge text; never compress or crop content. */
+function sharedRasterSourceColumns(page:OcrPageResult,furniture?:Furniture):SourceColumnPlan|undefined{
+ const p=rasterBodyPlan(page);if(!p||!page.width||!page.height)return;
+ const edges=[...p.header,...p.footer];
+ if(edges.some(i=>!i.b.text?.trim()||!['paragraph','heading','caption'].includes(i.b.type)))return;
+ const header=p.header.slice().sort((a,b)=>a.r.x-b.r.x),footer=p.footer.slice().sort((a,b)=>a.r.x-b.r.x);
+ const headerText=header.map(i=>i.b.text).join(' '),footerText=footer.map(i=>i.b.text).join(' ');
+ const top=header.length?Math.min(...header.map(i=>i.r.y)):0,bottom=header.length?Math.max(...header.map(i=>i.r.y+i.r.height)):0;
+ const footerTop=footer.length?Math.min(...footer.map(i=>i.r.y)):page.height,footerBottom=footer.length?Math.max(...footer.map(i=>i.r.y+i.r.height)):page.height;
+ return {ids:new Set(edges.map(i=>i.b.id)),duplicateIds:new Set(furniture?.duplicateIds??[]),columns:p.columns,setup:{...furniture?.setup,
+  marginLeft:p.x0,marginRight:page.width-p.x1-p.rightWidth,marginTop:p.top,
+  marginBottom:footer.length?page.height-footerTop+(footerBottom-footerTop):Math.max(0,page.height-p.bottom),
+  ...(header.length?{runningHeader:headerText,runningHeaderAlignment:'left',runningHeaderRule:false,sourceDocxHeader:{top,bottom,left:header[0].r.x,right:Math.max(...header.map(i=>i.r.x+i.r.width)),fontSize:bottom-top}}:{}),
+  ...(footer.length?{runningFooter:footerText,runningFooterAlignment:'center',footerPageNumbers:false,sourceDocxFooter:{top:footerTop,bottom:footerBottom,fontSize:footerBottom-footerTop}}:{}),
+  sourceDocxColumns:{left:p.x0,right:p.x1,width:p.width,rightWidth:p.rightWidth,gap:p.gap}}};
+}
+export function orderRasterRegions(page:OcrPageResult):OcrPageResult{
+ const p=rasterBodyPlan(page);return p?{...page,blocks:[...p.header,...p.left,...p.right,...p.footer].map(i=>i.b),structureReadingOrder:true}:page;
+}
+
+export function projectRasterSourceColumns(page:OcrPageResult,furniture?:Furniture):SourceColumnPlan|undefined{return sharedRasterSourceColumns(page,furniture)??legacyRasterSourceColumns(page,furniture);}

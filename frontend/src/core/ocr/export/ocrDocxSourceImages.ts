@@ -1,3 +1,4 @@
+import {rasterFigureLabelOwners} from '../layout/rasterRegionModel';
 import { imageOwnedTextForLayout } from '../layout/imageRegionOwnership';
 import { associateDocxFigureCaptions } from './ocrDocxFigureCaptions';
 import { resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
@@ -97,8 +98,8 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
     const blocks=ordered.map(b=>physical.get(b.id)??b);
     // Keep the actual styled caption and its source identities.
     const consumed=new Set<string>();
-    const imageOwned=options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
-    if(imageOwned.size)warnings.push('Page '+(pageIndex+1)+': '+imageOwned.size+' image-owned OCR text block(s) represented by their source image in layout mode. Editable OCR remains available in auto-flow and OCR review.');
+    const imageOwned=page.pageType==='scanned'?rasterFigureLabelOwners(page,successfulOrdinals):options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
+    if(imageOwned.size)warnings.push('Page '+(pageIndex+1)+': '+imageOwned.size+' image-owned OCR text block(s) represented once by the source image in this export. Original editable OCR evidence remains available in OCR review.');
     const captionIds=new Set([...captions.values()].map(c=>c.id));
     for(const id of imageOwned)if(!captionIds.has(id))consumed.add(id);
     const retained=blocks.filter(block=>!consumed.has(block.id));

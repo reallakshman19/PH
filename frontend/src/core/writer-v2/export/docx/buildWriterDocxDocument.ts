@@ -2,6 +2,7 @@ import { throwIfAborted } from '../../../cancellation/operationCancellation';
 import { writerFooterAppearance, WRITER_FOOTER_BOTTOM, WRITER_FOOTER_MIN_BOTTOM_MARGIN, WRITER_FOOTER_SEPARATOR } from '../../writerRunningFooter';
 import {
   AlignmentType,
+  Column,
   ColumnBreak,
   BorderStyle,
   Header,
@@ -235,7 +236,7 @@ export async function buildWriterDocxDocument(
       return {
         properties: {
           page: createDocxPageProperties(setup),
-          ...(setup?.sourceDocxColumns?{column:{count:2,equalWidth:true,space:ptToTwip(setup.sourceDocxColumns.gap)}}:{}),
+          ...(setup?.sourceDocxColumns?{column:setup.sourceDocxColumns.rightWidth!==undefined?{count:2,equalWidth:false,children:[new Column({width:ptToTwip(setup.sourceDocxColumns.width),space:ptToTwip(setup.sourceDocxColumns.gap)}),new Column({width:ptToTwip(setup.sourceDocxColumns.rightWidth),space:0})]}:{count:2,equalWidth:true,space:ptToTwip(setup.sourceDocxColumns.gap)}}:{}),
         },
         ...(runningHeader ? {
           headers: { default: new Header({ children: [new Paragraph({

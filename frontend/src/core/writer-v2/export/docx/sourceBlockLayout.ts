@@ -23,7 +23,7 @@ export function applySourceBlockLayout(blocks:PortableExportBlock[],rects:Readon
   const columns=s.sourceDocxColumns,column=columns?r.sourceColumn:undefined;
   const columnLeading=column===1&&(!previous||previous.page!==pageIndex||previous.column!==1);
   if(column!==undefined){block={...block,sourceColumn:column};if(previous?.column!==column)previous=undefined;}
-  const usable=column!==undefined&&columns?columns.width:s.width-s.marginLeft-s.marginRight;
+  const usable=column!==undefined&&columns?(column===1?columns.rightWidth??columns.width:columns.width):s.width-s.marginLeft-s.marginRight;
   const origin=column!==undefined&&columns?(column===0?columns.left:columns.right):s.marginLeft;
   const left=Math.max(0,Math.min(usable,r.x-origin));
   // A physically disjoint lateral or vertical image can retain its source
