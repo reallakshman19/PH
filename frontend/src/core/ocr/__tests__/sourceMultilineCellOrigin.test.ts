@@ -1,0 +1,21 @@
+import {describe,it,expect} from 'vitest';
+import {projectSourceMultilineCellOrigin as project} from '../export/sourceMultilineCellOrigin';
+import type {OcrPageResult,OcrTableBlock,OcrWord,OcrTableCell} from '../types';
+const box={x:10,y:20,width:100,height:30};
+const word=(id:string,text:string,x:number,y:number,width:number):OcrWord=>({id,text,normalizedText:text,pageIndex:0,source:'native-pdf',blockId:'table',confidence:1,bbox:{x,y,width,height:8}});
+const words=[word('a','LONG REFERENCE',15,40,80),word('b','NOTE',15,28,20)];
+const style={alignment:'center' as const,borders:{top:{style:'single' as const,width:.5},bottom:{style:'single' as const,width:.5}}};
+const cell:OcrTableCell={id:'cell',text:'LONG REFERENCE\nNOTE',bbox:box,confidence:1,sourceRunIds:['a','b'],sourceStyle:style};
+const table:OcrTableBlock={id:'table',type:'table',source:'native-pdf',pageIndex:0,rect:box,rows:[{id:'r',cells:[cell]}]};
+const page:OcrPageResult={pageIndex:0,pageNumber:1,status:'success',geometryProvenance:'pdf-user-space-v2',viewportTransform:[1,0,0,-1,0,800],blocks:[table],words};
+const read=(p:OcrPageResult)=>(project(p).blocks[0] as OcrTableBlock).rows[0].cells[0];
+const change=(patch:Partial<OcrTableCell>)=>({...page,blocks:[{...table,rows:[{id:'r',cells:[{...cell,...patch}]}]}]});
+describe('measured native multiline cell origin',()=>{
+ it('CF1 physical left line origin overrides false union center without text change',()=>expect(read(page)).toMatchObject({text:cell.text,sourceStyle:{alignment:'center',sourceAlignment:'left',sourceInsets:{left:5,right:0}}}));
+ it('CF2 duplicate word or competing cell owner rejected',()=>{expect(read({...page,words:[...words,words[0]]}).sourceStyle).toEqual(style);expect(read({...page,blocks:[table,{...table,id:'other'}]}).sourceStyle).toEqual(style);});
+ it('CF3 foreign page rejected',()=>expect(read({...page,words:[{...words[0],pageIndex:1},words[1]]}).sourceStyle).toEqual(style));
+ it('CF4 changed reading and line order rejected',()=>{expect(read(change({text:'OTHER\nNOTE'})).sourceStyle).toEqual(style);expect(read(change({text:'NOTE\nLONG REFERENCE'})).sourceStyle).toEqual(style);});
+ it('CF5 true center or conflicting origins unchanged',()=>expect(read({...page,words:[words[0],{...words[1],bbox:{...words[1].bbox,x:45}}]}).sourceStyle).toEqual(style));
+ it('GF1 excludes suppressed and spanning source',()=>{expect(read(change({sourceVisibility:'suppressed'})).sourceStyle).toEqual(style);expect(read(change({rowSpan:2})).sourceStyle).toEqual(style);});
+ it('GF2 source and non-native pages unchanged',()=>{const original=JSON.stringify(page);project(page);expect(JSON.stringify(page)).toBe(original);const raster={...page,blocks:[{...table,source:undefined}]};expect(project(raster)).toBe(raster);});
+});

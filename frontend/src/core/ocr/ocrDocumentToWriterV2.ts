@@ -1,3 +1,6 @@
+import {createRasterNumericFractionProjector} from './layout/rasterNumericFractionProjection';
+import {createRasterMathProjector} from './layout/rasterMathProjection';
+import {createNativeMathProjector,type SourceMathProjection} from '../document-source/nativeMathProjection';
 import { throwIfAborted } from '../cancellation/operationCancellation';
 import { findContinuedTablePairs } from './ocrContinuedTableHeaders';
 import { reflowSourceParagraph,sourceTextEditorState } from './nativeOcrTextRuns';
@@ -10,6 +13,7 @@ import type {
 } from '../writer-v2/types';
 import type { OcrDocumentResult, OcrTableBlock } from './types';
 import { sortPageBlocksInReadingOrder } from './layout/readingOrderSorter';
+import type {SourceLeaderEntry} from './export/sourceLeaderProjection';
 
 export interface OcrWriterConversionOptions {
   /**
@@ -41,6 +45,10 @@ export interface OcrWriterConversionOptions {
   reflowSourceParagraphs?:boolean;
   /** Export-only namespace: deterministic IDs for the same physical source. */
   sourceProjectionNamespace?:string;
+  /** Export-only measured semantic projection; never changes stored OCR. */
+  sourceLeaderEntries?:ReadonlyMap<number,ReadonlyMap<string,SourceLeaderEntry>>;
+  /** Measured spatial math groups are export-only, keyed by current physical page and block. */
+  sourceMathGroups?:ReadonlyMap<number,ReadonlyMap<string,SourceMathProjection>>;
 }
 
 export interface OcrDocumentToWriterConversionResult {
@@ -52,6 +60,8 @@ export interface OcrDocumentToWriterConversionResult {
   warnings?: string[];
   /** Export-only verified linear equation text, keyed by created element. */
   sourceEquations?: ReadonlyMap<string,string>;
+  /** Export-only native source math spans, with exact text evidence. */
+  sourceMathProjections?:ReadonlyMap<string,SourceMathProjection>;
   sourceRepeatHeaders?: ReadonlySet<string>;
   sourceTableContinuations?: readonly {previous:string;next:string;caption:string}[];
   /** Conflicting readings retained as source records, not positioned overlays. */
@@ -110,6 +120,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
   let lowConfidenceCount=0;
 
   const sourceEquations=new Map<string,string>();
+  const sourceMathProjections=new Map<string,SourceMathProjection>();
   const sourceRepeatHeaders=new Set<string>();
   const continuations=includeTables?findContinuedTablePairs(options.continuationEvidence??result):[];
   const elementIds=new Map<string,string|null>();
@@ -122,9 +133,13 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     firstPage=false;
     const page = sortPageBlocksInReadingOrder(rawPage);
     const blocks = page.blocks ?? [];
+    const mathProjector=options.sourceProjectionNamespace?createNativeMathProjector(page):undefined;
+    const rasterMath=options.sourceProjectionNamespace?createRasterMathProjector(page):undefined;
+    const numericFractions=options.sourceProjectionNamespace?createRasterNumericFractionProjector(page):undefined;
 
     blocks.forEach((sourceBlock, bIdx) => {
-      const block=options.reflowSourceParagraphs&&sourceBlock.type==='paragraph'?reflowSourceParagraph(sourceBlock):sourceBlock;
+      const leader=options.sourceLeaderEntries?.get(pageIndex)?.get(sourceBlock.id);
+      const block=leader?.block??(options.reflowSourceParagraphs&&sourceBlock.type==='paragraph'?reflowSourceParagraph(sourceBlock):sourceBlock);
       const confidence = block.confidence ?? 1.0;
       if (block.type !== 'table' && confidence < minConfidence) lowConfidenceCount++;
 
@@ -189,16 +204,22 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
         if (!includeText) return;
 
         const plainText = block.type === 'equation'
-          ? (block.latex ?? block.text ?? '')
+          ? (block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'?(block.latex??block.text??''):(block.text?.trim()?block.text:(block.latex??'')))
           : (block.text ?? '');
 
         if (!plainText.trim()) return;
         const verifiedEquation=block.type==='equation'&&block.latexVerified===true&&block.verificationStatus!=='draft'&&block.verificationStatus!=='unverified'&&isLinearSourceEquation(plainText)?plainText:undefined;
+        const groupedMath=options.sourceMathGroups?.get(pageIndex)?.get(sourceBlock.id);
+        const measuredRaster=rasterMath?.(block);
+        const ordinaryMath=groupedMath?.text===plainText?groupedMath:mathProjector?.(block)??(measuredRaster?.text===plainText?measuredRaster:undefined);
+        const math=numericFractions?.(block,ordinaryMath)??ordinaryMath;
+        if(math!==ordinaryMath)warnings.push('Page '+(pageIndex+1)+': numeric fraction rendered from two agreeing OCR observations. Surrounding OCR literals remain unverified; original reading is retained in source review.');
         if(block.type==='equation'){
           if(verifiedEquation)sourceEquations.set(baseId,verifiedEquation);
-          else warnings.push('Page '+(pageIndex+1)+': equation retained as editable source text; structured math is not verified or supported.');
+          else warnings.push('Page '+(pageIndex+1)+(math?': equation rendered from measured OCR literals; review recognition against source.':': equation retained as editable source text; structured math is not verified or supported.'));
         }
-        const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading');
+        if(math)sourceMathProjections.set(baseId,math);
+        const editorStateJson=sourceTextEditorState(block,plainText,block.type==='heading',leader?.tabPosition);
         elements.push({
           id: baseId,
           docxOrder:bIdx,
@@ -249,6 +270,7 @@ function* projectOcrDocument(result:OcrDocumentResult,options:OcrWriterConversio
     elements,
     ...(warnings.length?{warnings:[...new Set(warnings)]}:{}),
     sourceEquations,
+    sourceMathProjections,
     sourceRepeatHeaders,
     sourceTableContinuations,
     sourceAlternatives: alternatives,

@@ -22,6 +22,7 @@ import type {
   PortableTableCellStyle,
 } from './types';
 import { renderParagraphBlock } from './renderParagraphBlock';
+import {sourceRowMinimum} from './sourceRowMinimum';
 import { renderPortableBlockChildren } from './renderPortableBlockChildren';
 import {
   cssColorToDocxHex,
@@ -29,7 +30,7 @@ import {
   ptToTwip,
 } from './docxUnits';
 
-export function renderTableBlock(block: PortableTableBlock): Table {
+export function renderTableBlock(block: PortableTableBlock,sourceFlow=false): Table {
   const columnTotalWidth = estimateTableWidth(block);
 
   return new Table({
@@ -40,7 +41,7 @@ export function renderTableBlock(block: PortableTableBlock): Table {
       new TableRow({
         tableHeader: row.repeatHeader,
         cantSplit: row.cantSplit,
-        height: Number.isFinite(row.minHeight) && row.minHeight! > 0 ? { value: ptToTwip(row.minHeight!), rule: HeightRule.ATLEAST } : undefined,
+        height: Number.isFinite(row.minHeight) && row.minHeight! > 0 ? { value: ptToTwip(sourceRowMinimum(block,row)!), rule: HeightRule.ATLEAST } : undefined,
         children: row.cells.map((cell) =>
           new TableCell({
             columnSpan: cell.colSpan,
@@ -59,9 +60,9 @@ export function renderTableBlock(block: PortableTableBlock): Table {
                   color: 'auto',
                 }
               : undefined,
-            margins: toDocxCellMargins(cell.style,block.sourceWidth!==undefined),
+            margins: toDocxCellMargins(cell.style,block.sourceWidth!==undefined||sourceFlow&&!!cell.style?.sourceInsets),
             borders: toDocxCellBorders(cell.style),
-            children: cellChildrenToDocxParagraphs(cell.children, row.keepWithNext,block.sourceWidth!==undefined,cell.style?.sourceAlignment),
+            children: cellChildrenToDocxParagraphs(cell.children,row.keepWithNext,block.sourceWidth!==undefined||sourceFlow&&!!cell.style?.sourceInsets,cell.style?.sourceAlignment,block.sourceWidth!==undefined),
           }),
         ),
       }),
@@ -74,9 +75,10 @@ function cellChildrenToDocxParagraphs(
   keepWithNext?: boolean,
   measuredLayout?:boolean,
   sourceAlignment?:PortableTableCellStyle['sourceAlignment'],
+  physicalCell?:boolean,
 ): (Paragraph | Table)[] {
   if(measuredLayout&&blocks.every(block=>block.type==='paragraph')){
-    return blocks.length?blocks.map(block=>renderParagraphBlock({...block,...(sourceAlignment?{alignment:sourceAlignment}:{}),typography:{firstLine:undefined,line:undefined,linePoints:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...block.typography,before:0,after:0}},keepWithNext)): [new Paragraph({spacing:{before:0,after:0}})];
+    return blocks.length?blocks.map(block=>renderParagraphBlock({...block,...(sourceAlignment?{alignment:sourceAlignment}:{}),typography:{firstLine:undefined,line:undefined,linePoints:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...block.typography,before:0,after:0}},keepWithNext,undefined,physicalCell)): [new Paragraph({spacing:{before:0,after:0}})];
   }
   if (keepWithNext && blocks.every(block => block.type === 'paragraph')) {
     return blocks.length ? blocks.map(block => renderParagraphBlock(block, true)) : [new Paragraph({ keepNext: true })];

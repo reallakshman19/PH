@@ -153,3 +153,18 @@ export function selectBestRecognitionPass(
 
   return scoreB > scoreA ? 'B' : 'A';
 }
+
+/** Cell/region override is explicit, local to one crop and text-producing.
+ * Auto uses the existing geometry policy; no page-wide settings are mutated. */
+export const REGION_SEGMENTATION_CHOICES=[
+ {value:'3',label:'Automatic layout'},
+ {value:'6',label:'Single text block'},
+ {value:'7',label:'Single text line'},
+ {value:'8',label:'Single word'},
+ {value:'11',label:'Sparse text'},
+] as const;
+export type RegionSegmentationMode=typeof REGION_SEGMENTATION_CHOICES[number]['value'];
+export function resolveRegionSegmentation(value:unknown,hasRegion:boolean):RegionSegmentationMode|undefined{
+ if(!hasRegion)return;
+ return REGION_SEGMENTATION_CHOICES.find(choice=>choice.value===value)?.value;
+}

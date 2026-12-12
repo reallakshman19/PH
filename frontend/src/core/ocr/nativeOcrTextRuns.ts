@@ -36,7 +36,7 @@ export function editNativeTextRuns(original:string,runs:readonly NativeOcrTextRu
  const adjacent=(replaced?slice(start,start+1)[0]:undefined)??slice(Math.max(0,start-1),start)[0]??slice(start,start+1)[0];
  return compactNativeTextRuns([...slice(0,start),{...adjacent,text:text.slice(start,text.length-end)},...slice(original.length-end,original.length)]);
 }
-export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},plainText:string,heading:boolean):string|undefined{
+export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},plainText:string,heading:boolean,leaderTabPosition?:number):string|undefined{
  const valid=block.nativeTextRuns?.length&&block.nativeTextRuns.map(r=>r.text).join('')===plainText;
  const strong=plainText.match(/\p{L}/u)?.[0];
  const rtl=!!strong&&/[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(strong);
@@ -58,7 +58,8 @@ export function sourceTextEditorState(block:OcrBaseBlock&{type?:OcrBlockType},pl
   return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[{type:'list',version:1,listType:'bullet',tag:'ul',start:1,format:'',indent:0,direction:rtl?'rtl':null,children}]}});
  }
  const node={type:heading?'heading':'paragraph',version:1,...(heading?{tag:'h'+(block.headingLevel??2)}:{}),
-  format:'',indent:0,direction:rtl?'rtl':null,children:runs.map(textNode)};
+  format:'',indent:0,direction:rtl?'rtl':null,children:runs.map(textNode),
+  ...(leaderTabPosition!==undefined&&Number.isFinite(leaderTabPosition)&&leaderTabPosition>0?{$:{writerTypography:'--writer-tab-stops:right dot '+leaderTabPosition+'pt'}}:{})};
  return JSON.stringify({root:{type:'root',version:1,format:'',indent:0,direction:null,children:[node]}});
 }
 
@@ -76,6 +77,12 @@ export function explicitBulletItems(text:string){
  return items.every(item=>item.prefix>0&&item.raw.slice(item.prefix).trim())?items:undefined;
 }
 
+/** An explicit leader and terminal integer identify a physical entry, not a prose wrap.
+ * Retain literal text; do not infer a table of contents from numbering alone. */
+export function isSourceLeaderEntry(text:string):boolean{
+ return /^[^\n]*\p{L}[^\n]*?(?:\.{3,}|…{2,})[ \t]*\d+[ \t]*$/u.test(text)&&!text.includes('\n');
+}
+
 /** The source paragraph classifier already establishes the shared owner.
  * Auto-flow may remove physical line wrapping, but must not guess whether
  * a hyphen is discretionary or join a source note/tabular sequence. */
@@ -84,7 +91,7 @@ export function reflowSourceParagraph<T extends OcrBaseBlock&{type?:OcrBlockType
    !block.text||block.text.includes('\t')||!block.nativeTextRuns?.length||
    block.nativeTextRuns.map(r=>r.text).join('')!==block.text)return block;
  const lines=block.text.split('\n');
- if(lines.length!==block.lineIds?.length||lines.some(line=>!line.trim()||/^[\s]*[•*†‡]/u.test(line)))return block;
+ if(lines.length!==block.lineIds?.length||lines.some(line=>!line.trim()||/^[\s]*[•*†‡]/u.test(line)||isSourceLeaderEntry(line)))return block;
  const joins=new Set<number>();let offset=0;
  for(let i=0;i<lines.length-1;i++){
   offset+=lines[i].length;
@@ -95,4 +102,16 @@ export function reflowSourceParagraph<T extends OcrBaseBlock&{type?:OcrBlockType
  let index=0;
  const runs=compactNativeTextRuns(block.nativeTextRuns.map(run=>({...run,text:run.text.split('').map(c=>{const n=index++;return joins.has(n)?' ':c;}).join('')})));
  return {...block,text:runs.map(run=>run.text).join(''),nativeTextRuns:runs};
+}
+
+/** Export-only replacement of the measured leader span. Prefix and terminal
+ * integer retain their original per-run typography and literal characters. */
+export function projectNativeLeaderRuns(original:string,runs:readonly NativeOcrTextRun[]|undefined,prefixLength:number,suffixStart:number,suffixLength:number){
+ if(!runs?.length||runs.map(run=>run.text).join('')!==original||prefixLength<=0||suffixStart<=prefixLength||suffixLength<=0||suffixStart+suffixLength>original.length)return;
+ const slice=(a:number,b:number)=>{let offset=0;return runs.flatMap(run=>{
+  const start=Math.max(0,a-offset),end=Math.min(run.text.length,b-offset);offset+=run.text.length;
+  return end>start?[{...run,text:run.text.slice(start,end)}]:[];
+ });};
+ const prefix=slice(0,prefixLength),suffix=slice(suffixStart,suffixStart+suffixLength);
+ return compactNativeTextRuns([...prefix,{...prefix.at(-1),text:'\t'},...suffix]);
 }

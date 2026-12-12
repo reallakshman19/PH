@@ -1,3 +1,4 @@
+import {rasterFigureLabelOwners} from '../layout/rasterRegionModel';
 import { imageOwnedTextForLayout } from '../layout/imageRegionOwnership';
 import { associateDocxFigureCaptions } from './ocrDocxFigureCaptions';
 import { resolveOcrSourcePageIndex } from '../ocrPageSourceIndex';
@@ -11,6 +12,7 @@ import { computeMarkdownZipCropScale,isPngByteHeader } from './ocrMarkdownZipExp
 import { sortOcrBlocksInReadingOrder } from '../layout/readingOrderSorter';
 import { projectRectWithAffineTransform } from '../ocrViewportGeometry';
 import { throwIfAborted } from '../../cancellation/operationCancellation';
+import {projectScanAnalysisPage} from '../preprocessing/scanAnalysisGeometry';
 
 export interface OcrDocxSourceOptions {
  pdfBytes?:Uint8Array|null;
@@ -22,6 +24,10 @@ export interface OcrDocxSourceOptions {
  /** Opt-in continuous editable tables; physical source records stay unchanged. */
  reflowContinuedTables?:boolean;
  continuationCaptionsOutsideTable?:boolean;
+ /** User-selected local receipt; no source strings or image data. */
+ downloadReceipt?:boolean;
+ /** Identifies the real entry point in an optional local receipt. */
+ entryPoint?:'file-convert'|'ocr-download';
  /** Explicit layout-mode choice; default leaves OCR editable. */
  deduplicateImageText?:boolean;
 }
@@ -38,11 +44,12 @@ function pngDataUrl(bytes:Uint8Array){
 export async function collectOcrDocxSourceImages(result:OcrDocumentResult,options:OcrDocxSourceOptions={}){
  const assets=new Map<string,WriterAssetRecordV2>(),images:WriterElementV2[]=[],warnings:string[]=[];
  const pages=result.pages.slice();
+ const captionPairs=new Map<string,string>();
  const hasRegions=pages.some(page=>page.sourceImageRegions?.length);
- if(!hasRegions)return {result,images,assets:[...assets.values()],warnings};
+ if(!hasRegions)return {result,images,assets:[...assets.values()],warnings,captionPairs};
  if(!options.pdfBytes||options.sourceFingerprintMismatch){
   warnings.push('Source image crops unavailable: the matching original PDF is not loaded. Editable text and tables retained.');
-  return {result,images,assets:[...assets.values()],warnings};
+  return {result,images,assets:[...assets.values()],warnings,captionPairs};
  }
  let document:Awaited<ReturnType<typeof loadPdfDocumentForOcrRasterizer>>|undefined;
  try{
@@ -74,7 +81,7 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
        dataUrl:pngDataUrl(crop.imageBytes),width:crop.rasterWidth,height:crop.rasterHeight,createdAt:result.createdAt,updatedAt:result.createdAt});
      const id='source-image-'+(page.pageId??pageIndex)+':'+ordinal;
      const display=page.viewportTransform?projectRectWithAffineTransform(rect,page.viewportTransform):rect;
-     markers.push({id,type:'figure',rect,bbox:rect,source:'native-image-placement'});
+     markers.push({id,type:'figure',rect,bbox:rect,source:page.pageType==='scanned'?'ocr-raster-figure':'native-image-placement',...(page.scanAnalysisImageRegions?.[ordinal]?{scanAnalysisBox:{...page.scanAnalysisImageRegions[ordinal]}}:{})});
      successfulOrdinals.add(ordinal);
      byMarker.set(id,{id,documentFingerprint:result.documentFingerprint,pageIndex,...(page.pageId?{pageId:page.pageId}:{}),
        type:'imageBox',imageAssetId:assetId,rect:{...rect,width:display.width,height:display.height},
@@ -82,23 +89,30 @@ export async function collectOcrDocxSourceImages(result:OcrDocumentResult,option
     }catch(cause){throwIfAborted(options.signal,'export source image placement');warnings.push('Page '+(pageIndex+1)+', image '+(ordinal+1)+': '+String(cause));}
    }
    if(markers.length){
-    const blocks=sortOcrBlocksInReadingOrder([...page.blocks,...markers],{viewportTransform:page.viewportTransform,geometryProvenance:page.geometryProvenance});
-    const captions=associateDocxFigureCaptions(page,blocks,new Set(byMarker.keys()));
-    const consumed=new Set([...captions.values()].map(c=>c.id));
-    const imageOwned=options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
-    if(imageOwned.size)warnings.push('Page '+(pageIndex+1)+': '+imageOwned.size+' image-owned OCR text block(s) represented by their source image in layout mode. Editable OCR remains available in auto-flow and OCR review.');
-    for(const id of imageOwned)consumed.add(id);
+    const original=[...page.blocks,...markers];
+    const layout=projectScanAnalysisPage({...page,blocks:original});
+    const ordered=sortOcrBlocksInReadingOrder(layout.blocks,{viewportTransform:layout.viewportTransform,geometryProvenance:layout.geometryProvenance});
+    const captions=associateDocxFigureCaptions(layout,ordered,new Set(byMarker.keys()));
+    // Use corrected ordering while returning original physical rectangles.
+    const physical=new Map(original.map(b=>[b.id,b]));
+    const blocks=ordered.map(b=>physical.get(b.id)??b);
+    // Keep the actual styled caption and its source identities.
+    const consumed=new Set<string>();
+    const imageOwned=page.pageType==='scanned'?rasterFigureLabelOwners(page,successfulOrdinals):options.preserveSourcePageGeometry&&options.deduplicateImageText?imageOwnedTextForLayout(page,successfulOrdinals):new Set<string>();
+    if(imageOwned.size)warnings.push('Page '+(pageIndex+1)+': '+imageOwned.size+' image-owned OCR text block(s) represented once by the source image in this export. Original editable OCR evidence remains available in OCR review.');
+    const captionIds=new Set([...captions.values()].map(c=>c.id));
+    for(const id of imageOwned)if(!captionIds.has(id))consumed.add(id);
     const retained=blocks.filter(block=>!consumed.has(block.id));
     pages[index]={...page,blocks:retained,structureReadingOrder:true};
     for(const [order,block] of retained.entries()){
      const image=byMarker.get(block.id),caption=captions.get(block.id);
-     if(image)images.push({...image,docxOrder:order,...(caption?.text?{imageCaption:caption.text}:{})});
+     if(image){images.push({...image,docxOrder:order});if(caption?.text)captionPairs.set(image.id,caption.id);}
     }
    }
   }
  }catch(cause){
   throwIfAborted(options.signal,'export source image crops');warnings.push('Source image extraction incomplete: '+String(cause));
  }finally{await document?.destroy?.().catch(()=>undefined);}
- if(images.length)warnings.push('Included '+images.length+' rendered source image placement(s). OCR text remains editable; graphical crops may include nearby overlaid text. Original PDF image objects are not reconstructed; only unambiguous, explicitly classified figure captions are attached.');
- return {result:{...result,pages},images,assets:[...assets.values()],warnings};
+ if(images.length)warnings.push('Included '+images.length+' rendered source image placement(s). OCR text remains editable; graphical crops may include nearby overlaid text. Original PDF image objects are not reconstructed; only unambiguous, explicitly classified captions receive a keep-with-figure relationship.');
+ return {result:{...result,pages},images,assets:[...assets.values()],warnings,captionPairs};
 }

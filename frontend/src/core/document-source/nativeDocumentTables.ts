@@ -1,4 +1,5 @@
-import type { PDFDocumentProxy,PDFPageProxy } from 'pdfjs-dist';
+import { OPS,type PDFDocumentProxy,type PDFPageProxy } from 'pdfjs-dist';
+import { applyMeasuredNativeTableTypography } from './nativeTableGlyphReconciliation';
 import type { PdfRect,OcrTableBlock,OcrAffineTransform } from '../ocr/types';
 import { getCachedNativeEvidence,rememberNativeEvidence } from './nativeEvidenceCache';
 import { nativeEvidenceExecution } from './nativeEvidenceExecution';
@@ -48,8 +49,12 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
    const run=(request:NativeTableStructureRequest)=>runNativeEvidenceWorker(()=>new Worker(new URL('./nativeTableStructure.worker.ts',import.meta.url),{type:'module'}),request,work,()=>inspectNativeTableStructure(request));
    const request={scene,transform,words,pageIndex:page.pageNumber-1,imageBounds};
    let structure=await run(request);
-   if(structure.unresolved.length&&document){
-    try{const sourceBytes=await raceWithAbort(document.getData(),work,'read original bytes for ambiguous native glyph placement');structure=await run({...request,sourceBytes});}
+   // More painted text shows than extracted items is a cheap coalescence
+   // hint, not proof of mixed sizes. Only native ruled-table pages take the
+   // existing source-editor worker path; scanned/ordinary pages do not.
+   const recoverMixedTypography=structure.tables.length>0&&operators.fnArray.filter(op=>op===OPS.showText||op===OPS.showSpacedText).length>words.length;
+   if((structure.unresolved.length||recoverMixedTypography)&&document){
+    try{const sourceBytes=await raceWithAbort(document.getData(),work,'read original bytes for ambiguous native glyph placement');structure=await run({...request,sourceBytes,recoverMixedTypography});}
     catch(error){work.throwIfAborted();void error;}
    }
    // An image intersecting a grid may contain missing cell readings. Leave
@@ -60,7 +65,8 @@ export async function readNativeDocumentTables(page:PDFPageProxy,selection:PdfRe
     rows:table.rows.map(row=>({...row,cells:row.cells.map(cell=>({...cell,bbox:projectRectWithAffineTransform(cell.bbox,transform)}))})),
    }));
    const tolerance=Math.max(.25,Math.min(2,Math.min(scene.width,scene.height)*.003));
-   const candidates=[...structure.tables,...paired].map(table=>applyNativeTableAppearance(table,scene,tolerance,words,transform));
+   const styled=[...structure.tables,...paired].map(table=>applyNativeTableAppearance(table,scene,tolerance,words,transform));
+   const candidates=applyMeasuredNativeTableTypography(styled,words,structure.mixedTypography,transform);
    const found=images.hasRasterImage?candidates.filter(table=>{
     const b=table.bbox??table.rect;
     return !imageBounds!.some(i=>i.x<b.x+b.width&&i.x+i.width>b.x&&i.y<b.y+b.height&&i.y+i.height>b.y);

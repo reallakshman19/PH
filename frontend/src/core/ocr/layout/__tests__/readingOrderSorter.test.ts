@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   sortOcrBlocksInReadingOrder,
   sortPageBlocksInReadingOrder,
+  sortEdgeSeparatedPageBlocks,
 } from '../readingOrderSorter';
 import type { OcrAffineTransform, OcrBlock, OcrPageResult, OcrTableBlock } from '../../types';
 
@@ -299,4 +300,18 @@ describe('readingOrderSorter', () => {
     expect(reverseOrder).toEqual(forwardOrder);
     expect(forwardOrder).toEqual(['blk-wide', 'blk-narrow', 'blk-below']);
   });
+});
+
+describe('body gutter independent of short crossing edge furniture',()=>{
+ const left=[0,1,2,3].map(i=>createBlock('L'+i,48,100+i*35,236,20));
+ const right=[0,1,2,3].map(i=>createBlock('R'+i,308,90+i*35,237,20));
+ const header=createBlock('H',48,25,253,9),footer=createBlock('F',156,300,284,11);
+ const source=[header,...left,...right,footer],expected=source.map(b=>b.id);
+ it('CF1 short crossing edge bands retain complete column order',()=>expect(sortOcrBlocksInReadingOrder([...source].reverse()).map(b=>b.id)).toEqual(expected));
+ it('CF2 crossing body table is not classified as edge furniture',()=>expect(sortEdgeSeparatedPageBlocks([...source,{...createBlock('T',48,140,497,20),type:'table'}])).toBeUndefined());
+ it('CF3 distinct nonoverlapping vertical ranges cannot establish columns',()=>expect(sortEdgeSeparatedPageBlocks([header,...left,...right.map(b=>({...b,rect:{...b.rect,y:b.rect.y+500}})),footer])).toBeUndefined());
+ it('CF4 missing PDF transform preserves recorded order',()=>expect(sortEdgeSeparatedPageBlocks(source,{geometryProvenance:'pdf-user-space-v2'})).toBeUndefined());
+ it('CF5 source PDF transform projects lanes without changing source bounds',()=>{const pdf=source.map(b=>({...b,rect:{...b.rect,y:792-b.rect.y-b.rect.height}}));expect(sortEdgeSeparatedPageBlocks(pdf,{geometryProvenance:'pdf-user-space-v2',viewportTransform:[1,0,0,-1,0,792]})?.map(b=>b.id)).toEqual(expected);});
+ it('GF1 no source object or geometry mutation',()=>{const before=JSON.stringify(source);expect(sortOcrBlocksInReadingOrder(source)).toEqual(source);expect(JSON.stringify(source)).toBe(before);});
+ it('GF2 ordinary single column stays on established order',()=>expect(sortEdgeSeparatedPageBlocks(left)).toBeUndefined());
 });

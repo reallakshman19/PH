@@ -1,6 +1,8 @@
 import type { OcrAffineTransform, OcrAnyBlock, OcrLine, OcrWord,OcrTableBlock } from '../types';
 import { detectOcrTables } from '../tables/ocrTableDetector';
 import { unionBoundingBoxes } from '../search/ocrSearchIndexEngine';
+import {measureRasterRegions} from './rasterRegionModel';
+import {createRasterProseTableConflict} from './rasterProseOwnership';
 import { detectOcrEquationCandidates } from './ocrEquationCandidates';
 
 export function structureRecognizedOcrPage(input: {
@@ -18,14 +20,22 @@ export function structureRecognizedOcrPage(input: {
 }): OcrAnyBlock[] {
   const ruled=input.detectTables?input.ruledTables??[]:[];
   const ruledIds=new Set(ruled.flatMap(t=>t.wordIds??[]));
+  // Unassigned words within a measured ruled frame remain ordinary OCR
+  // readings, not a second overlapping inferred table or equation.
+  const residualInFrame=new Set(input.words.filter(w=>w.pageIndex===input.pageIndex&&!ruledIds.has(w.id)&&ruled.some(t=>{
+    const b=t.bbox??t.rect,x=w.bbox.x+w.bbox.width/2,y=w.bbox.y+w.bbox.height/2;
+    return x>=b.x&&x<=b.x+b.width&&y>=b.y&&y<=b.y+b.height;
+  })).map(w=>w.id));
   const inferred = input.detectTables ? detectOcrTables({
-    words: input.words.filter(w=>!ruledIds.has(w.id)), lines: input.lines, pageWidth: input.width, pageHeight: input.height,
+    words: input.words.filter(w=>!ruledIds.has(w.id)&&!residualInFrame.has(w.id)), lines: input.lines, pageWidth: input.width, pageHeight: input.height,
     pageIndex: input.pageIndex, coordinateOrigin: input.coordinateOrigin, minRows: input.minTableRows, viewportTransform:input.viewportTransform,
   }) : [];
-  const tables=[...ruled,...inferred];
+  const proseConflict=createRasterProseTableConflict({...input,blocks:input.blocks??[]});
+  const regions=measureRasterRegions({pageIndex:input.pageIndex,pageNumber:input.pageIndex+1,status:'success',pageType:'scanned',geometryProvenance:'pdf-user-space-v2',width:input.width,height:input.height,viewportTransform:input.viewportTransform,words:input.words,lines:input.lines,blocks:[...(input.blocks??[]),...ruled]});
+  const tables=[...ruled,...inferred.filter(table=>!regions?.conflict(table)&&!proseConflict(table))];
   const tableWordIds = new Set(tables.flatMap(({ wordIds }) => wordIds ?? []));
   const equations = detectOcrEquationCandidates({
-    pageIndex: input.pageIndex, words: input.words, lines: input.lines, tableWordIds,
+    pageIndex: input.pageIndex, words: input.words, lines: input.lines, tableWordIds:new Set([...tableWordIds,...residualInFrame]),
     orientation: input.coordinateOrigin,
     viewportTransform: input.viewportTransform,
   });

@@ -1,6 +1,7 @@
 import type {OcrPageResult,OcrTableBlock,PdfRect} from '../types';
 import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
 import {unionBoundingBoxes} from '../search/ocrSearchIndexEngine';
+import {appendNativeStoredReadingReferences,captureNativeStoredReadingReference,indexNativeReadingWords,type NativeStoredReadingReference} from '../nativeStoredReadingRefs';
 
 export type NativeRegionPaint='uniform'|'nonuniform'|'unknown';
 type Sample=(rect:PdfRect)=>NativeRegionPaint;
@@ -30,7 +31,12 @@ export function nativePaintNeedsReconciliation(page:OcrPageResult|undefined){
  * Partial runs are not reconstructed from guessed glyphs. The source PDF
  * remains unchanged and can be inspected in its original viewer. */
 export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):OcrPageResult{
- const words=page.words??[],byId=new Map(words.map(w=>[w.id,w]));
+ const words=page.words??[],byId=indexNativeReadingWords(page);
+ const readingReferences:NativeStoredReadingReference[]=[];
+ const capture=(blockId:string,rect:PdfRect,ids:readonly string[],omitted:readonly string[],cellId?:string)=>{
+  const ref=captureNativeStoredReadingReference(page,blockId,rect,ids,omitted,byId,cellId);
+  if(ref)readingReferences.push(ref);
+ };
  const hidden=new Set<string>(),cache=new Map<string,NativeRegionPaint>();
  const partialCells=new Set<string>();
  const uniform=(id:string)=>{
@@ -41,11 +47,12 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
  const allUniform=(ids:readonly string[]|undefined)=>!!ids?.length&&ids.every(uniform);
  const blocks=page.blocks.flatMap(block=>{
   if(block.type!=='table'){
-   if(allUniform(block.wordIds)){block.wordIds!.forEach(id=>hidden.add(id));return [];}
+   if(allUniform(block.wordIds)){capture(block.id,block.bbox??block.rect,block.wordIds!,block.wordIds!);block.wordIds!.forEach(id=>hidden.add(id));return [];}
    const ids=block.wordIds??[];
    if(!ids.length||!ids.every(id=>byId.has(id)))return [block];
    const omitted=ids.filter(uniform);
    if(!omitted.length)return [block];
+   capture(block.id,block.bbox??block.rect,ids,omitted);
    omitted.forEach(id=>hidden.add(id));
    const retained=ids.filter(id=>!hidden.has(id)).map(id=>byId.get(id)!);
    if(!retained.length)return [];
@@ -56,10 +63,11 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
   let changed=false;
   const rows=t.rows.map(row=>({...row,cells:row.cells.map(cell=>{
    if(!allUniform(cell.sourceRunIds)){
-    if(cell.sourceRunIds?.some(uniform))partialCells.add(cell.id);
+    const omitted=(cell.sourceRunIds??[]).filter(uniform);
+    if(omitted.length){partialCells.add(cell.id);capture(t.id,cell.bbox,cell.sourceRunIds!,omitted,cell.id);}
     return cell;
    }
-   changed=true;cell.sourceRunIds!.forEach(id=>hidden.add(id));
+   changed=true;capture(t.id,cell.bbox,cell.sourceRunIds!,cell.sourceRunIds!,cell.id);cell.sourceRunIds!.forEach(id=>hidden.add(id));
    return {...cell,text:'',runs:undefined,sourceRunIds:[],...(cell.wordIds?{wordIds:[]}:{}),sourceVisibility:'suppressed' as const};
   })}));
   if(!changed)return [block];
@@ -76,7 +84,8 @@ export function reconcileNativeRegionPaint(page:OcrPageResult,sample:Sample):Ocr
  });
  const retainedLineIds=new Set(lines.map(line=>line.id));
  const projected=blocks.map(block=>({...block,...(block.lineIds?{lineIds:block.lineIds.filter(id=>retainedLineIds.has(id))}:{})}));
- return {...page,blocks:projected,words:retainedWords,lines,diagnostics:[...(page.diagnostics??[]),
+ return {...page,blocks:projected,words:retainedWords,lines,
+  nativeStoredReadingReferences:appendNativeStoredReadingReferences(page.nativeStoredReadingReferences,readingReferences),diagnostics:[...(page.diagnostics??[]),
   ...(hidden.size?[{level:'warning' as const,code:'OCR_NATIVE_RENDER_DISAGREEMENT' as const,pageIndex:page.pageIndex,
    message:hidden.size+' stored native text run(s) had uniform rendered regions and were omitted from the visible document reading. Inspect the original source if needed.'}]:[]),
   ...Array.from(partialCells,targetId=>({level:'warning' as const,code:'OCR_NATIVE_RENDER_DISAGREEMENT' as const,pageIndex:page.pageIndex,targetId,

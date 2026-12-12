@@ -9,7 +9,7 @@ async function inspect(source:OcrDocumentResult){
  expect(out.fatal).toBe(false);
  const xml=await(await JSZip.loadAsync(out.bytes)).file('word/document.xml')!.async('string');
  expect(out.sourcePageCount).toBe(source.pages.length);
- expect(xml.match(/<w:br\s+w:type="page"\s*\/>/g)?.length??0).toBe(source.pages.length-1);
+ expect(xml.match(/<w:br\s+w:type="page"\s*\/>|<w:pageBreakBefore\s*\/>/g)?.length??0).toBe(source.pages.length-1);
  const actual=Array.from(xml.matchAll(new RegExp(source.documentFingerprint+'-\\d{4}','g')),m=>m[0]);
  expect(actual).toEqual(source.pages.map(p=>p.blocks[0].text));
  process.stdout.write('DOCX_SCALE '+JSON.stringify({tag:source.documentFingerprint,pages:source.pages.length,elapsedMs:Math.round(performance.now()-started),docxBytes:out.bytes.length})+'\n');

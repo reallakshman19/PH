@@ -4,7 +4,7 @@ import type { OcrTableBlock, OcrAffineTransform } from '@/core/ocr/types';
 import type { OcrRegion } from '@/core/ocr/ocrRegionModel';
 import type { WriterElementV2 } from '@/core/writer-v2/types';
 import { createReviewedOcrTableWriterElement } from '@/core/ocr/ocrWriterInsertion';
-import { saveOcrTableReviewCorrections } from './saveOcrTableReviewCorrections';
+import { saveOcrTableReviewCorrections,revertOcrTableReviewCorrections,readCurrentOcrTableReview } from './saveOcrTableReviewCorrections';
 import { OcrTableReviewPanel } from '../OcrTableReviewPanel';
 
 export interface OcrTableReviewWorkspaceProps {
@@ -16,6 +16,8 @@ export interface OcrTableReviewWorkspaceProps {
   viewportTransform?: OcrAffineTransform;
   geometryProvenance?: 'pdf-user-space-v2';
   persistSourceCorrections?: boolean;
+  focusCell?:{id:string;request:number};
+  pdfBytes?:Uint8Array|null;
 }
 
 export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = ({
@@ -24,7 +26,7 @@ export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = (
   selectedRegion,
   onAcceptTableElement,
   directInsertion=false,
-  viewportTransform, geometryProvenance, persistSourceCorrections=false,
+  viewportTransform, geometryProvenance, persistSourceCorrections=false,focusCell,pdfBytes,
 }) => {
   const [lastAcceptedSummary, setLastAcceptedSummary] = React.useState<string | null>(null);
   const [failure,setFailure]=React.useState('');
@@ -44,7 +46,11 @@ export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = (
       <OcrTableReviewPanel
         tableBlock={tableBlock}
         viewportTransform={viewportTransform}
+        focusCell={focusCell}
+        sourceRetry={persistSourceCorrections&&geometryProvenance==='pdf-user-space-v2'&&pdfBytes?{pdfBytes,documentFingerprint}:undefined}
+        readCurrentTable={persistSourceCorrections?()=>readCurrentOcrTableReview(documentFingerprint,tableBlock):undefined}
         onSaveCorrections={persistSourceCorrections?model=>saveOcrTableReviewCorrections(documentFingerprint,tableBlock,model):undefined}
+        onRevertCorrections={persistSourceCorrections?()=>revertOcrTableReviewCorrections(documentFingerprint,tableBlock):undefined}
         inserting={inserting}
         directInsertion={directInsertion}
         onAcceptTable={(tableData) => {

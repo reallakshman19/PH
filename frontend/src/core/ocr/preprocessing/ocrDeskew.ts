@@ -2,8 +2,12 @@ import type { OcrEnginePageInput } from '../engines/ocrEngineContract';
 import type { OcrAffineTransform } from '../types';
 import { rgbaToGrayscale } from './ocrImagePreprocessor';
 import { visitOcrInkComponents } from './ocrInkComponents';
+import {estimateRegionalScanOrientation} from './regionalScanOrientation';
+import {estimateScanBoundaryMap} from './scanBoundaryMap';
+import {resampleScanBoundary} from './scanBoundaryResampler';
 
-const ANALYSIS_MAX_SIDE = 900;
+// Resolve ordinary printed glyphs before the connected-component filter.
+const ANALYSIS_MAX_SIDE = 1600;
 const MAX_ANGLE = 15;
 const MIN_ANGLE = 1.25;
 const MIN_PROJECTION_GAIN = 1.18;
@@ -14,6 +18,15 @@ export function estimateOcrDeskewAngle(
   height: number,
 ): number {
   const samples = collectTextInk(gray, width, height);
+  const regional=estimateRegionalScanOrientation(samples,width,height);
+  if(regional.kind==='uniform')return regional.angle;
+  if(regional.kind==='nonuniform'||regional.kind==='straight')return 0;
+  // Keep the established sparse-text path only when regional evidence is
+  // genuinely insufficient, not when different regions disagree.
+  return estimateSparseDeskewAngle(samples,width,height);
+}
+
+function estimateSparseDeskewAngle(samples:readonly number[],width:number,height:number):number {
   if (samples.length < 200) return 0;
 
   const rows = new Uint32Array(height);
@@ -149,7 +162,23 @@ export async function deskewOcrPage(
     sampleContext.fillRect(0, 0, width, height);
     sampleContext.drawImage(bitmap, 0, 0, width, height);
     const rgba = sampleContext.getImageData(0, 0, width, height).data;
-    const angle = estimateOcrDeskewAngle(rgbaToGrayscale(rgba, width, height), width, height);
+    const gray=rgbaToGrayscale(rgba,width,height);
+    const samples=collectTextInk(gray,width,height);
+    const regional=estimateRegionalScanOrientation(samples,width,height);
+    if(regional.kind==='nonuniform'&&page.nativePageResult?.pageType!=='mixed'){
+      const map=estimateScanBoundaryMap(gray,width,height);
+      if(map){
+        const canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext('2d',{willReadFrequently:true});
+        if(ctx){ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0);
+          const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+          image.data.set(resampleScanBoundary(image.data,canvas.width,canvas.height,map,signal));ctx.putImageData(image,0,0);
+          const blob=await canvas.convertToBlob({type:'image/png'});signal?.throwIfAborted();
+          return {...page,imageBytes:new Uint8Array(await blob.arrayBuffer()),rasterWidth:canvas.width,rasterHeight:canvas.height,scanBoundaryCorrection:{map,width:canvas.width,height:canvas.height,pixelToPdf:page.pixelToPdfTransform},scanOrientationWarning:'Measured page-boundary correction applied; residual perspective or book curvature may remain.'};
+        }
+      }
+    }
+    if(regional.kind==='nonuniform')return {...page,scanOrientationWarning:'Local text orientations disagree; global deskew was not applied. Perspective or curved-page correction may be needed. OCR continues on the original raster.'};
+    const angle=regional.kind==='uniform'?regional.angle:regional.kind==='straight'?0:estimateSparseDeskewAngle(samples,width,height);
     if (!angle) return page;
 
     const geometry = getOcrDeskewGeometry(bitmap.width, bitmap.height, angle, page.pixelToPdfTransform);

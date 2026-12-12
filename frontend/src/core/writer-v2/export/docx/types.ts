@@ -1,3 +1,4 @@
+import type {SourceMathProjection} from '../../../document-source/nativeMathProjection';
 import type { WriterParagraphTypography } from '../richTextRenderer';
 import type { WriterElementKind } from '../../types';
 
@@ -28,6 +29,8 @@ export interface PortableInlineText {
 }
 
 export interface PortableBlockSource {
+  /** Source-layout only, measured physical column membership. */
+  sourceColumn?:0|1;
   elementId?: string;
   elementType?: WriterElementKind;
   pageIndex?: number;
@@ -37,6 +40,7 @@ export interface PortableParagraphBlock extends PortableBlockSource {
   type: 'paragraph';
   /** Verified linear source equation; ordinary paragraphs do not set this. */
   equationText?: string;
+  sourceMath?:SourceMathProjection;
   sourceRightIndent?: number;
   /** Source-derived spacing must expand to fit Word glyphs. */
   sourceLineMinimum?:boolean;
@@ -153,6 +157,8 @@ export interface PortableTableBlock extends PortableBlockSource {
 }
 
 export interface PortableImageBlock extends PortableBlockSource {
+  /** Keep the immediately following, independently styled source caption with this image. */
+  keepWithSourceCaption?:boolean;
   sourceIndent?:number;
   sourceBefore?:number;
   /** Physical page-relative position for independently placed leading images. */

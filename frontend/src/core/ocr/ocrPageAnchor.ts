@@ -2,8 +2,10 @@ import { detachChartLocations } from '../chart/chartCodec';
 import type { PageGraph, PageId, PageNode, PageRotation } from '../pages/types';
 import type { PdfRect } from '../writer-v2/types';
 import { finalizeCoverageSnapshot } from './ocrCoverage';
+import {bindNativeReadingReferences,cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
 import {
   cloneOcrAffineTransform,
+  cloneNativeLineBaseline,
   rotateViewportTransformClockwise,
 } from './ocrViewportGeometry';
 import type { OcrCorrection } from './ocrCorrections';
@@ -449,11 +451,14 @@ export function transformOcrPageResult(
       ? { ...rect }
       : crop ? { ...rect, x: rect.x + crop.shift.x, y: rect.y + crop.shift.y }
         : transformRectForRotation(rect, width, height, rotationDelta);
-  const swapsDimensions =
-    !nativePdfSpace && (rotationDelta === 90 || rotationDelta === 270);
   const existingViewport = cloneOcrAffineTransform(page.viewportTransform);
-  const beforeVpW = fallbackWidth > 0 ? fallbackWidth : width;
-  const beforeVpH = fallbackHeight > 0 ? fallbackHeight : height;
+  // PDF-space objects stay fixed, but width/height describe the display
+  // viewport when its transform is measured (including PDF UserUnit).
+  const measuredNativeViewport = nativePdfSpace && !!existingViewport;
+  const swapsDimensions =
+    (!nativePdfSpace || measuredNativeViewport) && (rotationDelta === 90 || rotationDelta === 270);
+  const beforeVpW = measuredNativeViewport && width > 0 ? width : fallbackWidth > 0 ? fallbackWidth : width;
+  const beforeVpH = measuredNativeViewport && height > 0 ? height : fallbackHeight > 0 ? fallbackHeight : height;
   const viewportTransform =
     existingViewport
       ? (nativePdfSpace && rotationDelta !== 0
@@ -482,6 +487,7 @@ export function transformOcrPageResult(
     bbox: rotateRect(line.bbox),
     rect: line.rect ? rotateRect(line.rect) : undefined,
     wordIds: [...line.wordIds],
+    nativeBaseline: nativePdfSpace&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
   }));
 
   const blocks = page.blocks.map((block) => {
@@ -516,10 +522,11 @@ export function transformOcrPageResult(
     pageId,
     pageIndex,
     pageNumber: pageIndex + 1,
-    width: crop && !nativePdfSpace ? crop.displayWidth : swapsDimensions ? height : width,
-    height: crop && !nativePdfSpace ? crop.displayHeight : swapsDimensions ? width : height,
+    width: crop && (!nativePdfSpace || measuredNativeViewport) ? crop.displayWidth : swapsDimensions ? height : width,
+    height: crop && (!nativePdfSpace || measuredNativeViewport) ? crop.displayHeight : swapsDimensions ? width : height,
     ...(viewportTransform ? { viewportTransform } : {}),
     orientationDeg: page.orientationDeg,
+    nativeStoredReadingReferences:bindNativeReadingReferences(page,pageId),
     words,
     lines,
     blocks,
@@ -536,12 +543,7 @@ function cloneOcrPageResult(
   patch: Pick<OcrPageResult, 'pageId' | 'pageIndex' | 'pageNumber'>,
 ): OcrPageResult {
   return transformOcrPageResult(
-    {
-      ...page,
-      pageId: patch.pageId,
-      pageIndex: patch.pageIndex,
-      pageNumber: patch.pageNumber,
-    },
+    page,
     patch.pageId as PageId,
     patch.pageIndex ?? patch.pageNumber - 1,
     0,
@@ -566,6 +568,7 @@ function cloneOcrDocumentResult(document: OcrDocumentResult): OcrDocumentResult 
       return {
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
+        nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
         words: page.words?.map((word) => ({
           ...word,
           bbox: { ...word.bbox },
@@ -575,6 +578,7 @@ function cloneOcrDocumentResult(document: OcrDocumentResult): OcrDocumentResult 
           bbox: { ...line.bbox },
           rect: line.rect ? { ...line.rect } : undefined,
           wordIds: [...line.wordIds],
+          nativeBaseline: page.geometryProvenance==='pdf-user-space-v2'&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
         })),
         blocks: page.blocks.map((block) => ({
           ...block,

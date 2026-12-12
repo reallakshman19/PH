@@ -114,7 +114,7 @@ export interface WriterPageTemplateOptions {
 }
 
 /** Export-only physical footer evidence; ordinary Writer page settings unchanged. */
-export interface WriterSourceDocxFooter {top:number;bottom:number;fontSize?:number;textLeft?:number;numberRight?:number;numberFormat?:'page-of'|'slash'}
+export interface WriterSourceDocxFooter {top:number;bottom:number;fontSize?:number;textLeft?:number;numberRight?:number;numberFormat?:'page-of'|'slash';fontFamily?:string;bold?:boolean;italic?:boolean}
 export interface WriterPageSetupV2 {
   preset: WriterPagePreset;
   width: number;
@@ -135,6 +135,10 @@ export interface WriterPageSetupV2 {
   runningFooterAlignment?: 'left' | 'center' | 'right';
   footerPageNumbers?: boolean;
   sourceDocxFooter?:WriterSourceDocxFooter;
+  /** Export-only native two-column geometry in source points. */
+  sourceDocxColumns?:{left:number;right:number;width:number;rightWidth?:number;gap:number};
+  /** Export-only measured native running-header placement. */
+  sourceDocxHeader?:{top:number;bottom:number;left:number;right:number;fontSize?:number;fontFamily?:string;bold?:boolean;italic?:boolean};
   pageTemplate?: WriterPageTemplateOptions;
   pageTemplates?: Record<number, WriterPageTemplateOptions>;
 }

@@ -11,6 +11,8 @@ export const FREE_TEXT_FONTS = {
   liberationSans: { label: 'Liberation Sans', css: '"Liberation Sans", sans-serif', pdf: 'LiberationSans' },
   carlito: { label: 'Carlito', css: 'Carlito, sans-serif', pdf: 'Carlito' },
   caladea: { label: 'Caladea', css: 'Caladea, serif', pdf: 'Caladea' },
+  tinos: { label: 'Tinos', css: 'Tinos, serif', pdf: 'Tinos' },
+  cousine: { label: 'Cousine', css: 'Cousine, monospace', pdf: 'Cousine' },
   notoSans: { label: 'Noto Sans', css: '"Noto Sans", sans-serif', pdf: 'NotoSans' },
   notoSerif: { label: 'Noto Serif', css: '"Noto Serif", serif', pdf: 'NotoSerif' },
 } as const;

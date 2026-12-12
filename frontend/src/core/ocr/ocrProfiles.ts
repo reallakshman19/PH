@@ -1,4 +1,5 @@
 import type { OcrRecognitionSettings } from './ocrAreaProcessing';
+import type {RegionSegmentationMode} from './engines/tesseractPsmStrategy';
 
 export type OcrProfileId =
   | 'clean-scan'
@@ -19,6 +20,8 @@ export interface OcrProfile {
   detectLayout: boolean;
   preservePdfText: boolean;
   languageHints: string[];
+  /** Explicit one-region Tesseract segmentation; does not change page settings. */
+  regionSegmentation?:RegionSegmentationMode;
   multiPass?: boolean;
   domainLexicon?: 'general' | 'engineering' | 'none';
   preserveInterwordSpaces?: boolean;

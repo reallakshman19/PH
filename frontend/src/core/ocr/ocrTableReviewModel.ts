@@ -4,6 +4,7 @@ import { recoverWriterTableDataForLayout } from '../writer-v2/table-pro/writerTa
 import type { PdfRect } from '../writer-v2/types';
 import type {
   WriterTableCell,
+  WriterTableCellStyle,
   WriterTableData,
   WriterTableRow,
 } from '../writer-v2/types';
@@ -16,6 +17,8 @@ export interface OcrTableReviewColumn {
   label: string;
   width: number;
   sourceCellId?: string;
+  originalLabel?:string;
+  style?: WriterTableCellStyle;
 }
 
 export interface OcrTableReviewCell {
@@ -25,6 +28,7 @@ export interface OcrTableReviewCell {
   columnIndex: number;
   originalText: string;
   originalRuns?: WriterTableCell['runs'];
+  style?: WriterTableCellStyle;
   runs?: WriterTableCell['runs'];
   text: string;
   confidence: number;
@@ -54,7 +58,10 @@ export interface OcrTableReviewModel {
   columns: OcrTableReviewColumn[];
   rows: OcrTableReviewRow[];
   sourceBlockId: string;
+  sourcePageId?:OcrTableBlock['pageId'];
   sourceText: string;
+  defaultCellStyle?: WriterTableCellStyle;
+  headerCellStyle?: WriterTableCellStyle;
 }
 
 export interface CreateOcrTableReviewModelOptions {
@@ -74,16 +81,20 @@ export function createOcrTableReviewModel(
     id:`ocr-table-review-${tableBlock.id}`,pageIndex:tableBlock.pageIndex??0,
     bbox:tableBlock.bbox??tableBlock.rect,confidence:tableBlock.confidence??0,
     hasHeaderRow:data.hasHeaderRow===true,sourceHeaderInLabels:data.hasHeaderRow===true,
+    defaultCellStyle: data.defaultCellStyle ? structuredClone(data.defaultCellStyle) : undefined,
+    headerCellStyle: data.headerCellStyle ? structuredClone(data.headerCellStyle) : undefined,
     columns:data.columns.map(c=>({id:c.id,label:c.label??'',width:c.width??120,
-      sourceCellId:headerSources.get(c.id)?.id})),
+      style:c.style ? structuredClone(c.style) : undefined,
+      sourceCellId:headerSources.get(c.id)?.id,originalLabel:c.label??''})),
     rows:data.rows.map((row,r)=>({id:row.id,sourceRowId:row.id,height:row.height,rowIndex:r,cells:row.cells.map((cell,c)=>{
       const source=sources.get(cell.id);
       return {id:cell.id,sourceCellId:source?.id,rowIndex:r,columnIndex:c,originalText:cell.text,text:cell.text,
+        style:cell.style ? structuredClone(cell.style) : undefined,
         originalRuns:cell.runs ? runsFor(cell.text,cell.runs) : undefined,
         runs:cell.runs ? runsFor(cell.text,cell.runs) : undefined,
         confidence:source?.confidence??1,bbox:source?.bbox,rowSpan:cell.rowSpan,colSpan:cell.colSpan,mergedInto:cell.mergedInto,edited:false};
     })})),
-    sourceBlockId:tableBlock.id,sourceText:tableBlock.text??'',
+    sourceBlockId:tableBlock.id,sourcePageId:tableBlock.pageId,sourceText:tableBlock.text??'',
   };
 }
 
@@ -171,9 +182,7 @@ export function ocrTableReviewModelToWriterTableData(
     id: column.id,
     label: column.label,
     width: column.width,
-    style: {
-      alignment: 'left' as const,
-    },
+    style: column.style ? structuredClone(column.style) : {alignment:'left' as const},
   }));
 
   const rows: WriterTableRow[] = model.rows.map((row) => ({
@@ -197,7 +206,7 @@ export function ocrTableReviewModelToWriterTableData(
     hasHeaderRow: model.hasHeaderRow,
     columns,
     rows,
-    defaultCellStyle: {
+    defaultCellStyle: model.defaultCellStyle ? structuredClone(model.defaultCellStyle) : {
       fontFamily: 'Aptos',
       fontSize: 10,
       textColor: '#111827',
@@ -212,7 +221,7 @@ export function ocrTableReviewModelToWriterTableData(
       },
     },
     headerCellStyle: model.hasHeaderRow
-      ? {
+      ? model.headerCellStyle ? structuredClone(model.headerCellStyle) : {
           bold: true,
           alignment: 'center',
           verticalAlign: 'middle',
@@ -261,11 +270,7 @@ function reviewCellToWriterCell(
     colSpan: cell.colSpan,
     rowSpan: cell.rowSpan,
     mergedInto:cell.mergedInto,
-    style: {
-      backgroundColor: cell.confidence < 0.7
-        ? '#FEF3C7'
-        : undefined,
-    },
+    style: cell.style ? structuredClone(cell.style) : cell.confidence < 0.7 && cell.text.trim() && !cell.mergedInto ? {backgroundColor:'#FEF3C7'} : undefined,
   };
 }
 

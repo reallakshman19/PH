@@ -69,7 +69,8 @@ export function createSkippedPageResult(input: {
     });
   }
 
-  if (input.nativePageResult && Array.isArray(input.nativePageResult.words) && input.nativePageResult.words.length > 0) {
+  if (input.nativePageResult && ((input.nativePageResult.words?.length??0)>0||input.nativePageResult.blocks.length>0||
+      (input.nativePageResult.nativeStoredReadingReferences?.length??0)>0||(input.nativePageResult.sourceImageRegions?.length??0)>0)) {
     const viewportTransform = cloneOcrAffineTransform(
       input.nativePageResult.viewportTransform ?? input.viewportTransform,
     );

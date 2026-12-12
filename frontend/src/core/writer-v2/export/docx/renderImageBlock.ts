@@ -4,11 +4,13 @@ import {
   HorizontalPositionRelativeFrom,
   VerticalPositionRelativeFrom,
   TextWrappingType,
+  Tab,TabStopType,
   LineRuleType,
   Paragraph,
   TextRun,
 } from 'docx';
 import type { PortableImageBlock, WriterDocxExportDiagnostic } from './types';
+import type {SourceFlowImagePair} from './sourceFlowImagePair';
 import { layoutDocxFigure, FIGURE_CAPTION_FONT_PT, FIGURE_CAPTION_LINE_PT } from './docxFigureLayout';
 import { ptToTwip } from './docxUnits';
 import { renderInlineTextRuns } from './renderTextRuns';
@@ -22,6 +24,7 @@ export async function renderImageBlock(
   assets: WriterDocxAssetResolver,
   diagnostics: WriterDocxExportDiagnostic[],
   pageSetup?: WriterPageSetupV2,
+  capture?: (run:ImageRun,widthPt:number)=>void,
 ): Promise<Paragraph[]> {
   const caption = block.caption?.replace(/\r\n?/g, '\n').trim() ?? '';
   const resolved = await resolveImageBytes(block, assets, diagnostics);
@@ -69,28 +72,24 @@ export async function renderImageBlock(
   }
 
   const anchor=block.sourceAnchor;
+  const imageRun = new ImageRun({
+        type: imageType,
+        data: resolved.bytes,
+        transformation: {width:size.width,height:size.height},
+        ...(anchor?{floating:{horizontalPosition:{relative:HorizontalPositionRelativeFrom.PAGE,offset:Math.round(anchor.x*12700)},verticalPosition:{relative:VerticalPositionRelativeFrom.PAGE,offset:Math.round(anchor.y*12700)},wrap:{type:TextWrappingType.NONE},allowOverlap:true,layoutInCell:false}}:{}),
+        altText:{title:block.altText??'Writer image',description:block.altText??'',name:block.altText??'Writer image'},
+  });
+  capture?.(imageRun,size.width*72/96);
+  const keepCaption=!!caption||block.keepWithSourceCaption===true;
   const imageParagraph = new Paragraph({
     ...(block.sourceIndent!==undefined?{alignment:AlignmentType.LEFT,indent:{left:ptToTwip(block.sourceIndent)},...(caption?{keepNext:true}:{})}:caption?{alignment:AlignmentType.CENTER,keepNext:true}:{}),
+    ...(keepCaption?{keepNext:true}:{}),
     keepLines: true,
     spacing: anchor?{before:0,after:0,line:20,lineRule:LineRuleType.EXACT}:{
       before: block.sourceBefore===undefined?120:ptToTwip(block.sourceBefore),
-      after: caption ? 40 : 120,
+      after: keepCaption ? 40 : 120,
     },
-    children: [
-      new ImageRun({
-        type: imageType,
-        data: resolved.bytes,
-        transformation: {
-          width: size.width,
-          height: size.height,
-        },
-        ...(anchor?{floating:{horizontalPosition:{relative:HorizontalPositionRelativeFrom.PAGE,offset:Math.round(anchor.x*12700)},verticalPosition:{relative:VerticalPositionRelativeFrom.PAGE,offset:Math.round(anchor.y*12700)},wrap:{type:TextWrappingType.NONE},allowOverlap:true,layoutInCell:false}}:{}),
-        altText: {
-          title: block.altText ?? 'Writer image',
-          description: block.altText ?? '',
-          name: block.altText ?? 'Writer image',
-        },
-      }),
+    children: [imageRun,
     ],
   });
 
@@ -177,4 +176,18 @@ function mimeTypeToDocxImageType(
   if (normalized.includes('bmp')) return 'bmp';
 
   return undefined;
+}
+
+/** Pair only successful normal inline image runs. If either asset fails or
+ * intrinsic fitting invalidates the measured lane, retain the two normal
+ * paragraphs including their existing advisory placeholder. */
+export async function renderSourceFlowImagePair(pair:SourceFlowImagePair,assets:WriterDocxAssetResolver,diagnostics:WriterDocxExportDiagnostic[],setup?:WriterPageSetupV2){
+ const runs:{run:ImageRun;widthPt:number}[]=[];
+ const capture=(run:ImageRun,widthPt:number)=>runs.push({run,widthPt});
+ const left=await renderImageBlock(pair.left,assets,diagnostics,setup,capture);
+ const right=await renderImageBlock(pair.right,assets,diagnostics,setup,capture);
+ if(runs.length!==2||runs[0].widthPt>pair.tabPt||pair.tabPt+runs[1].widthPt>pair.bodyWidth)return [...left,...right];
+ return [new Paragraph({alignment:AlignmentType.LEFT,keepLines:true,spacing:{before:120,after:120},
+  tabStops:[{type:TabStopType.LEFT,position:ptToTwip(pair.tabPt)}],
+  children:[runs[0].run,new TextRun({children:[new Tab()]}),runs[1].run]})];
 }

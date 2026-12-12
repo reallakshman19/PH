@@ -2,7 +2,12 @@ import { decodeChartDraft } from '../chart/chartCodec';
 import { isOcrTestRuntime, ocrOutputIssue, UNVERIFIED_OCR_NOTICE } from './ocrOutputPolicy';
 import JSZip from 'jszip';
 import type { OcrDocumentResult, OcrBlock, OcrTableBlock } from './types';
-import { cloneOcrAffineTransform } from './ocrViewportGeometry';
+import {cloneScanBoundaryCorrection} from './preprocessing/scanSourceGeometry';
+import {cloneNumericCellAlternative} from './engines/normalizedCellEvidence';
+import {cloneNumericFractionEvidence} from './engines/numericFractionEvidence';
+import {cloneRasterWordEvidence,cloneRasterLineBaseline} from './engines/rasterSymbolEvidence';
+import { cloneOcrAffineTransform, cloneNativeLineBaseline } from './ocrViewportGeometry';
+import {cloneNativeStoredReadingReferences} from './nativeStoredReadingRefs';
 import type { OcrCorrection } from './ocrCorrections';
 import { isOcrRegionImageCleanup, type OcrRegion } from './ocrRegionModel';
 import type { OcrWriterInsertionQueueState } from './ocrWriterInsertion';
@@ -437,22 +442,36 @@ export function normalizeOcrDocumentResultFingerprint(
       return {
         ...page,
         ...(viewportTransform ? { viewportTransform } : {}),
+        rasterNumericFractions:page.pageType==='scanned'&&page.geometryProvenance==='pdf-user-space-v2'?cloneNumericFractionEvidence(page.rasterNumericFractions):undefined,
+        scanBoundaryCorrection:page.geometryProvenance==='pdf-user-space-v2'?cloneScanBoundaryCorrection(page.scanBoundaryCorrection):undefined,
+        nativeStoredReadingReferences:cloneNativeStoredReadingReferences(page.nativeStoredReadingReferences),
+        ...(page.sourceImageRegions?{sourceImageRegions:page.sourceImageRegions.map(region=>({...region}))}:{}),
+        ...(page.scanAnalysisImageRegions?{scanAnalysisImageRegions:page.scanAnalysisImageRegions.map(region=>({...region}))}:{}),
         unlocatedText: Array.isArray(page.unlocatedText) ? page.unlocatedText.filter((text) => typeof text === 'string') : undefined,
         words: page.words?.map((word) => ({
         ...word,
         bbox: { ...word.bbox },
+        scanAnalysisBox:word.scanAnalysisBox?{...word.scanAnalysisBox}:undefined,
+        rasterEvidence:page.geometryProvenance==='pdf-user-space-v2'&&word.source!=='native-pdf'?cloneRasterWordEvidence(word.rasterEvidence):undefined,
         ...(word.engineeringScriptAlternative?{engineeringScriptAlternative:{...word.engineeringScriptAlternative,raised:[...word.engineeringScriptAlternative.raised],lowered:[...word.engineeringScriptAlternative.lowered]}}:{}),
       })),
       lines: page.lines?.map((line) => ({
         ...line,
         bbox: { ...line.bbox },
+        scanAnalysisBox:line.scanAnalysisBox?{...line.scanAnalysisBox}:undefined,
         wordIds: [...line.wordIds],
+        rasterBaseline:page.geometryProvenance==='pdf-user-space-v2'&&line.source!=='native-pdf'?cloneRasterLineBaseline(line.rasterBaseline):undefined,
+        nativeBaseline: page.geometryProvenance==='pdf-user-space-v2'&&line.source==='native-pdf'?cloneNativeLineBaseline(line.nativeBaseline):undefined,
       })),
       blocks: page.blocks.map((block) => {
         if (block.type === 'table') {
           const tableBlock = block as OcrTableBlock;
           return {
             ...tableBlock,
+            rect:{...tableBlock.rect},
+            scanAnalysisBox:tableBlock.scanAnalysisBox?{...tableBlock.scanAnalysisBox}:undefined,
+            ...(tableBlock.nativeTextRuns?{nativeTextRuns:tableBlock.nativeTextRuns.map(run=>({...run}))}:{}),
+            ...(tableBlock.readingWarnings?{readingWarnings:[...tableBlock.readingWarnings]}:{}),
             bbox: tableBlock.bbox ? { ...tableBlock.bbox } : undefined,
             lineIds: tableBlock.lineIds ? [...tableBlock.lineIds] : undefined,
             wordIds: tableBlock.wordIds ? [...tableBlock.wordIds] : undefined,
@@ -460,9 +479,15 @@ export function normalizeOcrDocumentResultFingerprint(
               ...row,
               cells: row.cells.map((cell) => ({
                 ...cell,
+                rasterNumericAlternative:cloneNumericCellAlternative(cell.rasterNumericAlternative),
                 bbox: { ...cell.bbox },
+                scanAnalysisBox:cell.scanAnalysisBox?{...cell.scanAnalysisBox}:undefined,
                 ...(cell.wordIds?{wordIds:[...cell.wordIds]}:{}),
                 ...(cell.sourceRunIds?{sourceRunIds:[...cell.sourceRunIds]}:{}),
+                // A captured save must not share mutable styling or rich text
+                // with a live Table Review/Writer edit while ZIP packing yields.
+                ...(cell.sourceStyle?{sourceStyle:structuredClone(cell.sourceStyle)}:{}),
+                ...(cell.runs?{runs:cell.runs.map(run=>({...run}))}:{}),
               })),
             })),
           } as OcrTableBlock;
@@ -471,6 +496,9 @@ export function normalizeOcrDocumentResultFingerprint(
         const standardBlock = block as OcrBlock;
         return {
           ...standardBlock,
+          rect:{...standardBlock.rect},
+          scanAnalysisBox:standardBlock.scanAnalysisBox?{...standardBlock.scanAnalysisBox}:undefined,
+          ...(standardBlock.nativeTextRuns?{nativeTextRuns:standardBlock.nativeTextRuns.map(run=>({...run}))}:{}),
           bbox: standardBlock.bbox ? { ...standardBlock.bbox } : undefined,
           lineIds: standardBlock.lineIds ? [...standardBlock.lineIds] : undefined,
           wordIds: standardBlock.wordIds ? [...standardBlock.wordIds] : undefined,

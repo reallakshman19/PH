@@ -50,6 +50,17 @@ export function cloneOcrAffineTransform(
   ];
 }
 
+/** Copy optional measured line evidence without sharing mutable coordinate
+ * arrays or accepting malformed values from older project archives. */
+export function cloneNativeLineBaseline(value: unknown): {origin:[number,number];axis:[number,number]} | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const {origin, axis} = value as {origin?:unknown;axis?:unknown};
+  const pair = (v: unknown): v is [number,number] =>
+    Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
+  if (!pair(origin) || !pair(axis) || Math.hypot(...axis) === 0) return undefined;
+  return {origin:[...origin],axis:[...axis]};
+}
+
 /**
  * Captures a plain 6-number affine transform from a scale-one PDF.js viewport.
  * Prefers `viewport.transform`; if a mock viewport provides `convertToPdfPoint`

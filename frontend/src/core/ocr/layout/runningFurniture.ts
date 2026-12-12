@@ -2,7 +2,7 @@ import type {OcrPageResult,OcrAnyBlock} from '../types';
 import type {WriterPageSetupV2,WriterSourceDocxFooter} from '../../writer-v2/types';
 import {projectRectWithAffineTransform} from '../ocrViewportGeometry';
 type Entry={page:OcrPageResult;block:OcrAnyBlock;top:number;left:number;right:number;bottom:number;role:'header'|'footer';numberFormat?:'page-of'|'slash'};
-type Furniture={ids:Set<string>;setup:Partial<WriterPageSetupV2>};
+type Furniture={ids:Set<string>;duplicateIds:Set<string>;setup:Partial<WriterPageSetupV2>};
 const norm=(s:string)=>s.replace(/\s+/g,' ').trim();
 const index=(p:OcrPageResult)=>p.pageIndex??p.pageNumber-1;
 const parseNumber=(text:string)=>{
@@ -17,10 +17,14 @@ function addFooter(record:Furniture,e:Entry,isNumber:boolean){
  const size=e.block.nativeFontSizePt??(e.bottom-e.top)*height;
  const existing=record.setup.sourceDocxFooter;
  const fontSize=Number.isFinite(size)&&size>=1&&size<=24?size:undefined;
+ const runs=e.block.nativeTextRuns??[];
  const source:WriterSourceDocxFooter={...existing,
   top:Math.min(existing?.top??Infinity,e.top*height),
   bottom:Math.max(existing?.bottom??0,e.bottom*height),
   fontSize:existing?.fontSize??fontSize,
+  fontFamily:existing?.fontFamily??(runs.length&&runs.every(r=>r.fontFamily===runs[0].fontFamily)?runs[0].fontFamily:undefined),
+  bold:existing?.bold??(runs.length&&runs.every(r=>r.bold===runs[0].bold)?runs[0].bold:undefined),
+  italic:existing?.italic??(runs.length&&runs.every(r=>r.italic===runs[0].italic)?runs[0].italic:undefined),
   ...(isNumber?{numberFormat:e.numberFormat,numberRight:e.right*width}:{textLeft:e.left*width})};
  record.setup.sourceDocxFooter=source;
 }
@@ -46,18 +50,48 @@ export function inferRunningFurniture(pages:readonly OcrPageResult[]){
  }
  const output=new Map<OcrPageResult,Furniture>();
  const pageCount=new Set(physical.map(index)).size;
- const groupsAccepted=[...groups].filter(([,g])=>{
+ // Same text elsewhere on a page is NOT a duplicate. Require an identical
+ // physical lane and strongly overlapping ink. Retain distinct occurrences.
+ const coincident=(a:Entry,b:Entry)=>{
+  const w=Math.min(a.right,b.right)-Math.max(a.left,b.left),h=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+  const largest=Math.max((a.right-a.left)*(a.bottom-a.top),(b.right-b.left)*(b.bottom-b.top));
+  return w>0&&h>0&&largest>0&&w*h/largest>=.75;
+ };
+ const duplicateOwners=new Map<Entry,Entry[]>();
+ const distinctGroups=[...groups].map(([key,entries])=>{
+  const byPage=new Map<number,Entry[]>();
+  for(const entry of entries){const list=byPage.get(index(entry.page))??[];list.push(entry);byPage.set(index(entry.page),list);}
+  const unique:Entry[]=[];
+  for(const list of byPage.values()){
+   const primary=list.find(e=>e.block.source==='native-pdf')??list[0];
+   if(list.every(e=>e.page===primary.page&&coincident(primary,e))){
+    unique.push(primary);duplicateOwners.set(primary,list.filter(e=>e!==primary));
+   }else unique.push(...list);
+  }
+  return [key,unique] as const;
+ });
+ const groupsAccepted=distinctGroups.filter(([,g])=>{
   const ids=new Set(g.map(e=>index(e.page)));
   if(ids.size!==g.length||ids.size<3||ids.size*2<pageCount)return false;
   const spread=(n:number[])=>Math.max(...n)-Math.min(...n);
   return spread(g.map(e=>e.top))<=.012&&spread(g.map(e=>e.left))<=.018;
  });
  const addRecord=(e:Entry,isNumber:boolean)=>{
-  const record=output.get(e.page)??{ids:new Set<string>(),setup:{}};
+  const record=output.get(e.page)??{ids:new Set<string>(),duplicateIds:new Set<string>(),setup:{}};
   if(isNumber){if(record.setup.footerPageNumbers)return;record.setup.footerPageNumbers=true;addFooter(record,e,true);}
-  else if(e.role==='header'){if(record.setup.runningHeader)return;record.setup.runningHeader=e.block.text;record.setup.runningHeaderAlignment=alignment(e);record.setup.runningHeaderRule=false;}
+  else if(e.role==='header'){if(record.setup.runningHeader)return;record.setup.runningHeader=e.block.text;record.setup.runningHeaderAlignment=alignment(e);record.setup.runningHeaderRule=false;
+   const size=e.block.nativeFontSizePt??(e.bottom-e.top)*e.page.height!;
+   const runs=e.block.nativeTextRuns??[];
+   record.setup.sourceDocxHeader={top:e.top*e.page.height!,bottom:e.bottom*e.page.height!,left:e.left*e.page.width!,right:e.right*e.page.width!,
+    ...(Number.isFinite(size)&&size>=1&&size<=144?{fontSize:size}:{}),
+    ...(runs.length&&runs.every(r=>r.fontFamily===runs[0].fontFamily)&&runs[0].fontFamily?{fontFamily:runs[0].fontFamily}:{}),
+    ...(runs.length&&runs.every(r=>r.bold===runs[0].bold)&&runs[0].bold!==undefined?{bold:runs[0].bold}:{}),
+    ...(runs.length&&runs.every(r=>r.italic===runs[0].italic)&&runs[0].italic!==undefined?{italic:runs[0].italic}:{})};
+  }
   else {if(record.setup.runningFooter)return;record.setup.runningFooter=e.block.text;record.setup.runningFooterAlignment=alignment(e);addFooter(record,e,false);}
-  record.ids.add(e.block.id);output.set(e.page,record);
+  record.ids.add(e.block.id);
+  for(const duplicate of duplicateOwners.get(e)??[]){record.ids.add(duplicate.block.id);record.duplicateIds.add(duplicate.block.id);}
+  output.set(e.page,record);
  };
  for(const [key,g] of groupsAccepted)for(const e of g)addRecord(e,key.includes(':@page-number:'));
  // Cover or final-sheet alternate footer: match an established repeated

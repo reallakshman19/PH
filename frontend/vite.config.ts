@@ -7,6 +7,7 @@ import { bundledOcrAssets } from './scripts/vite-ocr-assets';
 export default defineConfig({
   base: process.env.VITE_BASE_PATH ?? '/Pdf-Hub/',
   plugins: [react(), bundledOcrAssets()],
+  define: {'import.meta.env.VITE_DOCPLANE_BUILD_SHA':JSON.stringify(process.env.VITE_DOCPLANE_BUILD_SHA??process.env.GITHUB_SHA??null)},
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
