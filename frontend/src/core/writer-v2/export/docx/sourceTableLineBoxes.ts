@@ -91,15 +91,28 @@ export function fitSourceTableLineBoxes(cell:Cell,rowHeight:number|undefined,loa
   return {pitch,count:measured.count};
  });
  if(measures.some(m=>!m))return cell;
- const total=measures.reduce((n,m)=>n+m!.pitch*m!.count,0)+(cell.style?.sourceInsets?.top??0)+(cell.style?.sourceInsets?.bottom??0);
- if(total>rowHeight)return cell;
- const padding=Math.min(cell.style?.padding??0,Math.max(0,(rowHeight-total)/2));
- return {...cell,style:{...cell.style,padding},children:paragraphs.map((p,i)=>({...p,sourceLineMinimum:true,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...p.typography,before:0,after:0,linePoints: p.typography?.linePoints??measures[i]!.pitch}}))};
+ const total=measures.reduce((n,m)=>n+m!.pitch*m!.count,0);
+ const fitted=fitSourceVerticalInsets(total,rowHeight,cell.style);
+ if(!fitted)return cell;
+ return {...cell,style:{...cell.style,...fitted},children:paragraphs.map((p,i)=>({...p,sourceLineMinimum:true,typography:{firstLine:undefined,line:undefined,tabInterval:undefined,tabStops:undefined,left:undefined,right:undefined,...p.typography,before:0,after:0,linePoints: p.typography?.linePoints??measures[i]!.pitch}}))};
 }
 
 /** Use available browser font metrics in physical points. If the font is
  * unavailable or the cell geometry is unmeasured, keep the established
  * explicit-line estimate; Word is always allowed to grow the row. */
+/** Preserve horizontal inset geometry; reduce only unmeasured vertical clearance.
+ * Measured vertical sides are never shrunk to force a row to fit. */
+export function fitSourceVerticalInsets(textHeight:number,rowHeight:number,style:PortableTableCellStyle|undefined):Pick<PortableTableCellStyle,'sourceInsets'>|undefined {
+ if(!Number.isFinite(textHeight)||textHeight<0||!Number.isFinite(rowHeight)||rowHeight<=0)return;
+ const insets=style?.sourceInsets??{},valid=(v:number|undefined)=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
+ const fixed=(valid(insets.top)?insets.top!:0)+(valid(insets.bottom)?insets.bottom!:0);
+ if(textHeight+fixed>rowHeight)return;
+ const count=Number(!valid(insets.top))+Number(!valid(insets.bottom));
+ // Match the existing Word renderer's padding fallback for unknown sides.
+ const padding=valid(style?.padding)?style!.padding!:6;
+ const available=count?Math.min(padding,(rowHeight-textHeight-fixed)/count):0;
+ return {sourceInsets:{...insets,top:valid(insets.top)?insets.top:available,bottom:valid(insets.bottom)?insets.bottom:available}};
+}
 type Run=Extract<Cell['children'][number],{type:'paragraph'}>['children'][number];
 type LineMetrics={count:number;inkHeight:number};
 let measurementCanvas:HTMLCanvasElement|undefined;
@@ -133,7 +146,7 @@ function sourceWrappedLineMetrics(runs:Run[],width:number|undefined,padding:numb
  };
  for(const run of runs){
   const s=run.style;
-  const font=fontPrefix(s)+s.fontSize+'pt '+fontFamilies(s,loaded);
+  const font=fontPrefix(s)+ptToHalfPoints(s.fontSize!)/2+'pt '+fontFamilies(s,loaded);
   if(!document.fonts.check(font,run.text))return explicit;
   context.font=font;
   for(const token of run.text.split(/(\n|[^\S\n]+)/u)){

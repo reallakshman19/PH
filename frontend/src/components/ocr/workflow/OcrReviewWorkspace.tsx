@@ -319,6 +319,7 @@ export const OcrReviewWorkspace: React.FC<OcrReviewWorkspaceProps> = ({
           viewportTransform={regionTableBlock?undefined:documentTable?.viewportTransform}
           geometryProvenance={regionTableBlock?selectedRegion?.geometryProvenance:documentTable?.geometryProvenance}
           persistSourceCorrections={!regionTableBlock}
+          pdfBytes={!regionTableBlock&&!useOcrStore.getState().sourceFingerprintMismatch?pdfBytes:null}
           focusCell={!regionTableBlock&&cellFocus?.document===documentFingerprint&&cellFocus.key===documentTable?.key?cellFocus:undefined}
           documentFingerprint={documentFingerprint}
           tableBlock={activeTableBlock}

@@ -17,6 +17,7 @@ export interface OcrTableReviewWorkspaceProps {
   geometryProvenance?: 'pdf-user-space-v2';
   persistSourceCorrections?: boolean;
   focusCell?:{id:string;request:number};
+  pdfBytes?:Uint8Array|null;
 }
 
 export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = ({
@@ -25,7 +26,7 @@ export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = (
   selectedRegion,
   onAcceptTableElement,
   directInsertion=false,
-  viewportTransform, geometryProvenance, persistSourceCorrections=false,focusCell,
+  viewportTransform, geometryProvenance, persistSourceCorrections=false,focusCell,pdfBytes,
 }) => {
   const [lastAcceptedSummary, setLastAcceptedSummary] = React.useState<string | null>(null);
   const [failure,setFailure]=React.useState('');
@@ -46,6 +47,7 @@ export const OcrTableReviewWorkspace: React.FC<OcrTableReviewWorkspaceProps> = (
         tableBlock={tableBlock}
         viewportTransform={viewportTransform}
         focusCell={focusCell}
+        sourceRetry={persistSourceCorrections&&geometryProvenance==='pdf-user-space-v2'&&pdfBytes?{pdfBytes,documentFingerprint}:undefined}
         readCurrentTable={persistSourceCorrections?()=>readCurrentOcrTableReview(documentFingerprint,tableBlock):undefined}
         onSaveCorrections={persistSourceCorrections?model=>saveOcrTableReviewCorrections(documentFingerprint,tableBlock,model):undefined}
         onRevertCorrections={persistSourceCorrections?()=>revertOcrTableReviewCorrections(documentFingerprint,tableBlock):undefined}

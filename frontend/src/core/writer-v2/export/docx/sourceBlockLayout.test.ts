@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {applySourceBlockLayout,type SourceBlockRect} from './sourceBlockLayout';
-import {fitSourceParagraphAdvances,sourceSpaceAdvance} from './sourceTableLineBoxes';
+import {fitSourceParagraphAdvances,sourceSpaceAdvance,fitSourceVerticalInsets} from './sourceTableLineBoxes';
 import {WRITER_PAGE_PRESETS} from '../../types';
 import type {PortableExportBlock,PortableParagraphBlock,PortableImageBlock,PortableTableBlock} from './types';
 import {buildWriterDocxDocument} from './buildWriterDocxDocument';
@@ -203,4 +203,14 @@ describe('measured footer field typography',()=>{
  it('GF2 does not add a footer when numbering is disabled',async()=>{
   expect(await build(measured,true,false)).toBe('');
  });
+});
+
+describe('physical row budget without horizontal compression',()=>{
+ it('CF1 one measured vertical side leaves remaining budget to other side',()=>expect(fitSourceVerticalInsets(12,20,{padding:6,sourceInsets:{top:5,left:3}})).toEqual({sourceInsets:{top:5,bottom:3,left:3}}));
+ it('CF2 both measured sides remain unchanged',()=>expect(fitSourceVerticalInsets(12,20,{padding:6,sourceInsets:{top:5,bottom:2}})).toEqual({sourceInsets:{top:5,bottom:2}}));
+ it('CF3 unknown sides share remaining budget',()=>expect(fitSourceVerticalInsets(12,20,{padding:6})).toEqual({sourceInsets:{top:4,bottom:4}}));
+ it('CF4 does not force measured content into smaller row',()=>expect(fitSourceVerticalInsets(18,20,{sourceInsets:{top:5}})).toBeUndefined());
+ it('CF5 preserves explicit zero',()=>expect(fitSourceVerticalInsets(12,20,{padding:6,sourceInsets:{top:0}})?.sourceInsets).toEqual({top:0,bottom:6}));
+ it('GF1 preserves original horizontal and source style',()=>{const s={padding:6,sourceInsets:{left:1,right:2,top:4}};const before=JSON.stringify(s);expect(fitSourceVerticalInsets(12,20,s)?.sourceInsets).toEqual({left:1,right:2,top:4,bottom:4});expect(JSON.stringify(s)).toBe(before);});
+ it('GF2 nonfinite and nonpositive budgets return no projection',()=>{expect(fitSourceVerticalInsets(NaN,20,undefined)).toBeUndefined();expect(fitSourceVerticalInsets(1,0,undefined)).toBeUndefined();});
 });
